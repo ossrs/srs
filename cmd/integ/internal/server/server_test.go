@@ -440,6 +440,7 @@ func TestWithRTC(t *testing.T) {
 		{"RTCToRTMP", RTC{RTCToRTMP: true}, map[string]string{"SRS_VHOST_RTC_RTC_TO_RTMP": "on"}},
 		{"SeqJitterWindow", RTC{SeqJitterWindow: 1000}, map[string]string{"SRS_VHOST_RTC_SEQ_JITTER_WINDOW": "1000"}},
 		{"InitRateFromSDP", RTC{InitRateFromSDP: true}, map[string]string{"SRS_VHOST_RTC_INIT_RATE_FROM_SDP": "on"}},
+		{"SPED", RTC{SPED: true}, map[string]string{"SRS_VHOST_RTC_SPED": "on"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
