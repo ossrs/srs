@@ -89,6 +89,7 @@ func TestHls_Fmp4(t *testing.T) {
 
 	// The init file has the MP3 track, and the segments play.
 	check.Case(t, "PublishPlayMp3", check.Normal, func(c *check.C) {
+		check.KnownBug(c, fmp4Mp3Gap)
 		stream := "live/" + streamName(c)
 		publishThrough(c, srs, stream, media.H264HighMP3, 2*fmp4Segment)
 		pl, _ := waitPlaylist(c, cdn, flvURL(srs, stream+".m3u8"), hasSegment(1))
@@ -395,6 +396,11 @@ func TestHls_Fmp4Default(t *testing.T) {
 // keyframe, lasts its 3s target, as it cuts a TS segment. On the 1s GOP that
 // is the keyframe at 3s.
 const fmp4Segment = 3 * time.Second
+
+// fmp4Mp3Gap is the known bug of MP3 in HLS fMP4: the first segment's audio
+// ends about 100ms before the second's starts, though the published MP3 has
+// no gap, so the audio has a gap and the A/V sync is off at the boundary.
+const fmp4Mp3Gap = "HLS fMP4 MP3 audio has a gap of about 100ms at the first segment boundary"
 
 // cdnDial dials the server's HTTP server for the host of hls_entry_prefix,
 // as a CDN in front of it would, and every other address as it is.

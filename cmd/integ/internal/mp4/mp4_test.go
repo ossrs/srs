@@ -393,7 +393,7 @@ func TestAnalyzeFile(t *testing.T) {
 				t.Fatalf("report %v", r)
 			}
 			v, a := r.Video, r.Audio
-			if v.Codec != tc.vcodec || v.Width != 768 || v.Height != 320 || v.SequenceHeaders != 1 {
+			if v.Codec != tc.vcodec || v.Width != 854 || v.Height != 480 || v.SequenceHeaders != 1 {
 				t.Errorf("video %v", r)
 			}
 			if v.Frames != 750 || v.Keyframes != 30 {

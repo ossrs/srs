@@ -419,8 +419,8 @@ func TestPublishPlay(t *testing.T) {
 		t.Fatalf("%v: %v", res.err, res.r)
 	}
 	v, a := res.r.Video, res.r.Audio
-	if v == nil || a == nil || v.Codec != "h264" || a.Codec != "aac" || v.Width != 768 || v.LeadingFrames != 0 {
-		t.Errorf("report %v, want h264 768x320 from a keyframe and aac", res.r)
+	if v == nil || a == nil || v.Codec != "h264" || a.Codec != "aac" || v.Width != 854 || v.LeadingFrames != 0 {
+		t.Errorf("report %v, want h264 854x480 from a keyframe and aac", res.r)
 	}
 }
 

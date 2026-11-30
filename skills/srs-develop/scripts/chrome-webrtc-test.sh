@@ -52,8 +52,8 @@ if ! chrome_test_loopback_known 'WHEP play of RTMP'; then
   chrome_test_job_assert webrtc whep-rtmp 'latest(.inboundVideo.codec) == "video/H264"
     and latest(.inboundAudio.codec) == "audio/opus"' 'WHEP of RTMP H264/Opus'
   chrome_test_job_assert webrtc whep-rtmp 'rise(.inboundVideo.framesDecoded) >= 40' 'WHEP of RTMP frames decoded +40'
-  chrome_test_job_assert webrtc whep-rtmp 'latest(.inboundVideo.frameWidth) == 768
-    and latest(.inboundVideo.frameHeight) == 320' 'WHEP of RTMP 768x320'
+  chrome_test_job_assert webrtc whep-rtmp 'latest(.inboundVideo.frameWidth) == 854
+    and latest(.inboundVideo.frameHeight) == 480' 'WHEP of RTMP 854x480'
   chrome_test_job_assert webrtc whep-rtmp 'rise(.inboundAudio.totalAudioEnergy) > 0' 'WHEP of RTMP audio energy'
 fi
 

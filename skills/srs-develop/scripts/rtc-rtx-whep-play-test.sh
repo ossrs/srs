@@ -226,7 +226,7 @@ fi
 echo "SRS started: API :$HTTP_API_PORT, WebRTC udp :$RTC_PORT"
 
 echo "=== Step 4: Publishing over WHIP with FFmpeg ==="
-# WebRTC needs H.264 baseline + Opus; source.flv is H.264 High + AAC.
+# WebRTC needs H.264 baseline + Opus; source.flv is H.264 Main + AAC.
 "$FFMPEG_BIN" -hide_banner -loglevel warning -nostats -stream_loop -1 -re -i "$SOURCE_FLV" \
   -c:v libx264 -profile:v baseline -level 3.1 -pix_fmt yuv420p \
   -tune zerolatency -preset ultrafast \

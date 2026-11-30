@@ -130,8 +130,8 @@ func TestFFmpegReceives(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v: %v", err, r)
 	}
-	if v, a := r.Video, r.Audio; v == nil || a == nil || v.Codec != "h264" || a.Codec != "aac" || v.Keyframes < 2 || v.Width != 768 {
-		t.Errorf("ffmpeg got %v, want h264 768x320 with 2 keyframes and aac", r)
+	if v, a := r.Video, r.Audio; v == nil || a == nil || v.Codec != "h264" || a.Codec != "aac" || v.Keyframes < 2 || v.Width != 854 {
+		t.Errorf("ffmpeg got %v, want h264 854x480 with 2 keyframes and aac", r)
 	}
 }
 
@@ -164,7 +164,7 @@ func TestFFmpegSends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v: %v", err, r)
 	}
-	if v, a := r.Video, r.Audio; v.Codec != "h264" || a.Codec != "aac" || v.Width != 768 || a.SampleRate != 44100 {
-		t.Errorf("got %v, want h264 768x320 and aac 44100Hz", r)
+	if v, a := r.Video, r.Audio; v.Codec != "h264" || a.Codec != "aac" || v.Width != 854 || a.SampleRate != 44100 {
+		t.Errorf("got %v, want h264 854x480 and aac 44100Hz", r)
 	}
 }

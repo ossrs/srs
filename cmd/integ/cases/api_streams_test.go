@@ -203,8 +203,8 @@ type audioWant struct {
 }
 
 var (
-	h264High = &videoWant{"H264", "High", 768, 320}
-	hevcMain = &videoWant{"HEVC", "Main", 768, 320}
+	h264High = &videoWant{"H264", "High", 854, 480}
+	hevcMain = &videoWant{"HEVC", "Main", 854, 480}
 	aacLC    = &audioWant{"AAC", "LC", 44100, 2}
 	mp3      = &audioWant{"MP3", "", 44100, 2}
 )
@@ -600,12 +600,12 @@ func apiStreamFields(t *testing.T) {
 	})
 
 	// WhipVideoSize checks the video of a WHIP stream has the size of its
-	// H.264 SPS, 768x320, as RTMP and SRT streams do.
+	// H.264 SPS, 854x480, as RTMP and SRT streams do.
 	check.Case(t, "WhipVideoSize", check.Normal, func(c *check.C) {
 		srs := server.Common(c)
 		h, _ := whipStream(c, srs, streamName(c), time.Second)
 		v := object(c, apiStreamOf(c, srs, h.stream), "video")
-		c.Check(v["width"] == 768.0 && v["height"] == 320.0, "video %vx%v, want 768x320", v["width"], v["height"])
+		c.Check(v["width"] == 854.0 && v["height"] == 480.0, "video %vx%v, want 854x480", v["width"], v["height"])
 	})
 
 	// WhepPlayerFields checks a WHEP player, with the webrtc:// tcUrl of its app.

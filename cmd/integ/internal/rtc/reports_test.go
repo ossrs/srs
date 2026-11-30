@@ -97,8 +97,10 @@ func TestPublishSenderReports(t *testing.T) {
 		for i := 1; i < len(srs); i++ {
 			ms := ntpMillis(srs[i].NTPTime) - ntpMillis(srs[i-1].NTPTime)
 			ticks := int64(srs[i].RTPTime - srs[i-1].RTPTime)
-			if ms < 1000 || ticks != ms*track.clock/1000 {
-				t.Errorf("%v: reports %v and %v are %vms and %v ticks apart, want 1000ms or more at %v ticks a second", track.name, i-1, i, ms, ticks, track.clock)
+			// The NTP times are rounded to the ms, and a sample's decode time,
+			// such as after an Opus packet a few samples short, may not be.
+			if off := ticks - ms*track.clock/1000; ms < 1000 || off < -track.clock/1000 || off > track.clock/1000 {
+				t.Errorf("%v: reports %v and %v are %vms and %v ticks apart, want 1000ms or more at %v ticks a second, within 1ms", track.name, i-1, i, ms, ticks, track.clock)
 			}
 		}
 	}

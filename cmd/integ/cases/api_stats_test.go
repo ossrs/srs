@@ -421,17 +421,30 @@ func TestTimer_Api_Frames(t *testing.T) {
 	srs := server.Shared(t, "SegmentsKeep", sharedSegmentsKeep())
 
 	// WhipFrameCounts publishes 13s of WHIP fast: within a second the
-	// stream counts every one of the 325 video and 650 audio frames, and no
-	// more.
+	// stream counts every one of the video and audio frames sent, 325 and
+	// about 650, as the encoder of the test file may make an Opus packet a
+	// few samples short, and no more.
 	check.Case(t, "WhipFrameCounts", check.Timer, func(c *check.C) {
-		h, _ := whipStream(c, srs, streamName(c), 13*time.Second)
+		const d = 13 * time.Second
+		var videos, audios float64
+		for _, s := range rtcSamples(c) {
+			if s.DTS >= d {
+				continue
+			}
+			if s.Video {
+				videos++
+			} else {
+				audios++
+			}
+		}
+		h, _ := whipStream(c, srs, streamName(c), d)
 		var st map[string]any
 		c.Check(untilEvery(check.Scaled(frameCountsWait), 50*time.Millisecond, func() bool {
 			st = apiStreamOf(c, srs, h.stream)
-			return num(c, st, "video_frames") >= 325 && num(c, st, "audio_frames") >= 650
-		}), "stream frames video %v audio %v, want the 325 and 650 sent", st["video_frames"], st["audio_frames"])
+			return num(c, st, "video_frames") >= videos && num(c, st, "audio_frames") >= audios
+		}), "stream frames video %v audio %v, want the %v and %v sent", st["video_frames"], st["audio_frames"], videos, audios)
 		v, a := num(c, st, "video_frames"), num(c, st, "audio_frames")
-		c.Check(v <= 325 && a <= 650, "frames video %v audio %v, want at most the 325 and 650 sent", v, a)
+		c.Check(v <= videos && a <= audios, "frames video %v audio %v, want at most the %v and %v sent", v, a, videos, audios)
 		c.CheckEqual(num(c, st, "frames"), v+a, "frames")
 	})
 

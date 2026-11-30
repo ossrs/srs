@@ -36,7 +36,7 @@ When it is unclear which server the user means, ask. A new target gets its own r
 - **Flat CBR source:** the server's CPU follows the media bitrate, so a VBR source makes two runs, or two servers at different points of the loop, not comparable. Every measurement, on every target and protocol, uses the flat CBR source in `srs-perf:local`:
   - `/srs/perf/cbr.flv`: 60s, H.264 at 200 kbps CBR with a one-frame buffer, 25 fps, an IDR every 2s, no B frames, and AAC 32 kbps.
   - `/srs/perf/cbr-flatness.json`: its flatness, which every report records. The image fails to build when the source is not flat.
-  - Not `doc/source.flv`: its video runs from a few kbps to over 1 Mbps in one second.
+  - Not `doc/source.flv`: its video is CBR at 800 kbps, but its 128k buffer lets a second run from about 710 to 890 kbps.
   - `bin/srs-perf run` and `smoke` read it by default; `-media <flv>` names another source, which needs its `<name>-flatness.json` beside it. They refuse a source whose flatness record is missing or not flat, and copy the source and its record into each result's setup. `compare` treats two sources as two setups.
   - `make perf-env-check` publishes it too; the containers mount no media.
 - **Per-second samples:** `bin/srs-perf run` and `smoke` sample once a second and keep every sample in `result.json`:

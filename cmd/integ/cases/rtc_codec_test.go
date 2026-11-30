@@ -197,7 +197,7 @@ func checkCodecPlayed(c *check.C, w rtcCodec, r *report.Report) {
 	v, a := r.Video, r.Audio
 	c.CheckEqual(v.Codec, w.report, "video codec")
 	c.CheckEqual(v.Profile, w.profile, "video profile")
-	c.Check(v.Width == 768 && v.Height == 320, "size %vx%v, want 768x320", v.Width, v.Height)
+	c.Check(v.Width == 854 && v.Height == 480, "size %vx%v, want 854x480", v.Width, v.Height)
 	c.CheckEqual(v.SequenceHeaders, 1, "video sequence headers")
 	c.CheckEqual(v.LeadingFrames, 0, "frames before the first keyframe")
 	c.CheckEqual(a.Codec, w.audioReport(), "audio codec")

@@ -569,7 +569,7 @@ func waitPlayed(c *check.C, p rtcReceiver, u report.Until) *report.Report {
 }
 
 // checkRTCPlayed checks the report of a player of the WHIP test file: H.264
-// baseline 768x320 with one sequence header from the first frame, Opus
+// baseline 854x480 with one sequence header from the first frame, Opus
 // 48 kHz stereo, and timestamps that only go forward, without gaps.
 func checkRTCPlayed(c *check.C, r *report.Report) {
 	c.Helper()
@@ -579,7 +579,7 @@ func checkRTCPlayed(c *check.C, r *report.Report) {
 	v, a := r.Video, r.Audio
 	c.CheckEqual(v.Codec, "h264", "video codec")
 	c.CheckEqual(v.Profile, "Baseline", "video profile")
-	c.Check(v.Width == 768 && v.Height == 320, "size %vx%v, want 768x320", v.Width, v.Height)
+	c.Check(v.Width == 854 && v.Height == 480, "size %vx%v, want 854x480", v.Width, v.Height)
 	c.CheckEqual(v.SequenceHeaders, 1, "video sequence headers")
 	c.CheckEqual(v.LeadingFrames, 0, "frames before the first keyframe")
 	c.CheckEqual(a.Codec, "opus", "audio codec")

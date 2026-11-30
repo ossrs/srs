@@ -171,7 +171,7 @@ fi
 echo "SRS: $SRS_BINARY"
 
 echo "=== Step 2: Transcoding the test source into an H.264 baseline and Opus MP4 ==="
-# WebRTC needs H.264 baseline + Opus; source.flv is H.264 High + AAC. One MP4
+# WebRTC needs H.264 baseline + Opus; source.flv is H.264 Main + AAC. One MP4
 # carries both tracks with their real timestamps, and baseline has no B-frames,
 # which the tool refuses because WebRTC sends pictures in decode order.
 "$FFMPEG_BIN" -hide_banner -loglevel error -y -t "$SOURCE_SECONDS" -i "$SOURCE_FLV" \

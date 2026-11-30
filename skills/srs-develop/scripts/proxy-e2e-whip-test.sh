@@ -366,7 +366,7 @@ fi
 echo "SRS origin started and registered."
 
 # --- Step 5: Publish WHIP stream ---
-# WebRTC requires H.264 (baseline-friendly) + Opus. source.flv is H.264 High
+# WebRTC requires H.264 (baseline-friendly) + Opus. source.flv is H.264 Main
 # profile + AAC, so transcode video to baseline and audio to Opus. Use
 # zerolatency/ultrafast so the encoder keeps up with -re.
 # Use a 1s GOP with the origin's 2s HLS fragments, so the first HLS segment
