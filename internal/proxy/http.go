@@ -7,8 +7,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -254,6 +254,8 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 			if spbhid := r.URL.Query().Get("spbhid"); spbhid != "" {
 				if session, ok := v.hlsSessions.Load(spbhid); !ok {
 					http.Error(w, fmt.Sprintf("no HLS session %v", spbhid), http.StatusNotFound)
+				} else if r.Method != http.MethodOptions && !session.hasSegment(r.URL.Path) {
+					http.Error(w, fmt.Sprintf("no %v in HLS session %v", r.URL.Path, spbhid), http.StatusForbidden)
 				} else {
 					session.ServeHTTP(w, r)
 				}
@@ -512,6 +514,8 @@ type hlsSession struct {
 
 	lock          stdSync.Mutex
 	lastRequestAt time.Time
+	// The paths of the segments in the last two playlists the session served.
+	segments, lastSegments map[string]bool
 
 	// Tests replace it.
 	buildBackendURL func(ip string, port int, path string) string
@@ -533,6 +537,32 @@ func (v *hlsSession) idleSince(now time.Time) time.Duration {
 	v.lock.Lock()
 	defer v.lock.Unlock()
 	return now.Sub(v.lastRequestAt)
+}
+
+// Keeps the paths of the segments in a playlist, and those of the previous
+// one, which a player may still be fetching.
+func (v *hlsSession) keepSegments(playlistPath, m3u8 string) {
+	base := &url.URL{Path: playlistPath}
+	segments := make(map[string]bool)
+	for _, line := range strings.Split(m3u8, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if u, err := url.Parse(line); err == nil {
+			segments[base.ResolveReference(u).Path] = true
+		}
+	}
+
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	v.segments, v.lastSegments = segments, v.segments
+}
+
+func (v *hlsSession) hasSegment(path string) bool {
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	return v.segments[path] || v.lastSegments[path]
 }
 
 func (v *hlsSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -621,6 +651,7 @@ func (v *hlsSession) serveByBackend(ctx context.Context, w http.ResponseWriter, 
 	}
 
 	backendM3U8 := string(b)
+	v.keepSegments(r.URL.Path, backendM3U8)
 	m3u8 := backendM3U8
 	if strings.Contains(m3u8, ".ts?") {
 		m3u8 = strings.ReplaceAll(m3u8, ".ts?", fmt.Sprintf(".ts?spbhid=%v&", v.SRSProxyBackendHLSID))

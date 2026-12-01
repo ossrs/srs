@@ -229,7 +229,8 @@ func TestHLSHooks_OnPlayRefuses(t *testing.T) {
 // and segments it fetches, and on_stop when it stops fetching for the TTL.
 func TestHLSHooks_OneSessionPerViewer(t *testing.T) {
 	h := newProxyTestHooks(t, `{"code":0}`)
-	mux, srv, _ := newHooksMux(t, h)
+	mux, srv, lbFake := newHooksMux(t, h)
+	lbFake.PickReturns(newHLSTestOrigin(t, "s-0.ts", nil), nil)
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/live/s.m3u8?token=abc", nil))
@@ -244,7 +245,7 @@ func TestHLSHooks_OneSessionPerViewer(t *testing.T) {
 	for _, target := range []string{location, location, "/live/s-0.ts?spbhid=" + spbhid} {
 		rec = httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com"+target, nil))
-		if rec.Code == http.StatusFound || rec.Code == http.StatusNotFound {
+		if rec.Code != http.StatusOK {
 			t.Fatalf("%v: status %v, want served by the session", target, rec.Code)
 		}
 	}
@@ -266,6 +267,71 @@ func TestHLSHooks_OneSessionPerViewer(t *testing.T) {
 		t.Fatalf("status %v, Location %v, want a new session", rec.Code, rec.Header().Get("Location"))
 	}
 	h.next(t, "on_play", nil)
+}
+
+// A viewer allowed to play live/public must not use its session's spbhid to
+// fetch any other path, such as live/secret as HTTP-FLV or HTTP-TS, which
+// on_play was never asked about.
+func TestHLSHooks_SessionServesOnlyItsSegments(t *testing.T) {
+	h := newProxyTestHooks(t, `{"code":0}`)
+	mux, _, lbFake := newHooksMux(t, h)
+	fetched := make(chan string, 16)
+	lbFake.PickReturns(newHLSTestOrigin(t, "public-0.ts", fetched), nil)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/live/public.m3u8", nil))
+	h.next(t, "on_play", map[string]any{"stream": "public"})
+	location := rec.Header().Get("Location")
+	spbhid := mustQuery(t, location, "spbhid")
+
+	for _, c := range []struct {
+		target string
+		status int
+	}{
+		{"/live/secret.flv?spbhid=" + spbhid, http.StatusForbidden},
+		{"/live/secret-0.ts?spbhid=" + spbhid, http.StatusForbidden},
+		// A segment before the playlist that lists it.
+		{"/live/public-0.ts?spbhid=" + spbhid, http.StatusForbidden},
+		{location, http.StatusOK},
+		{"/live/public-0.ts?spbhid=" + spbhid, http.StatusOK},
+		{"/live/secret.flv?spbhid=" + spbhid, http.StatusForbidden},
+		{"/live/secret-0.ts?spbhid=" + spbhid, http.StatusForbidden},
+	} {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com"+c.target, nil))
+		if rec.Code != c.status {
+			t.Fatalf("%v: status %v body %q, want %v", c.target, rec.Code, rec.Body.String(), c.status)
+		}
+	}
+	h.none(t)
+
+	close(fetched)
+	var paths []string
+	for path := range fetched {
+		paths = append(paths, path)
+	}
+	if got, want := strings.Join(paths, " "), "/live/public.m3u8 /live/public-0.ts"; got != want {
+		t.Fatalf("origin served %v, want %v", got, want)
+	}
+}
+
+// An origin whose playlists list one segment, and which serves any other path
+// with the path as its body. It sends each path it serves to fetched.
+func newHLSTestOrigin(t *testing.T, segment string, fetched chan<- string) *lb.OriginServer {
+	t.Helper()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fetched != nil {
+			fetched <- r.URL.Path
+		}
+		if strings.HasSuffix(r.URL.Path, ".m3u8") {
+			io.WriteString(w, "#EXTM3U\n#EXTINF:2.000\n"+segment+"\n")
+			return
+		}
+		io.WriteString(w, r.URL.Path)
+	}))
+	t.Cleanup(origin.Close)
+	host, port := httptestHostPort(t, origin)
+	return &lb.OriginServer{IP: host, HTTP: []string{port}}
 }
 
 func mustQuery(t *testing.T, target, key string) string {
