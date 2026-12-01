@@ -19,8 +19,6 @@ type memoryLoadBalancer struct {
 	environment  env.ProxyEnvironment
 	servers      sync.Map[string, *OriginServer]
 	picked       sync.Map[string, *OriginServer]
-	hlsStreamURL sync.Map[string, HLSPlayStream]
-	hlsSPBHID    sync.Map[string, HLSPlayStream]
 	rtcStreamURL sync.Map[string, RTCConnection]
 	rtcUfrag     sync.Map[string, RTCConnection]
 	// A field, not a package global, so concurrent tests can each set their own.
@@ -33,8 +31,6 @@ func NewMemoryLoadBalancer(environment env.ProxyEnvironment) OriginLoadBalancer 
 		environment:       environment,
 		servers:           sync.NewMap[string, *OriginServer](),
 		picked:            sync.NewMap[string, *OriginServer](),
-		hlsStreamURL:      sync.NewMap[string, HLSPlayStream](),
-		hlsSPBHID:         sync.NewMap[string, HLSPlayStream](),
 		rtcStreamURL:      sync.NewMap[string, RTCConnection](),
 		rtcUfrag:          sync.NewMap[string, RTCConnection](),
 		keepaliveInterval: 30 * time.Second,
@@ -109,25 +105,6 @@ func (v *memoryLoadBalancer) Pick(ctx context.Context, streamURL string) (*Origi
 	server := servers[rand.Intn(len(servers))]
 	v.picked.Store(streamURL, server)
 	return server, nil
-}
-
-func (v *memoryLoadBalancer) LoadHLSBySPBHID(ctx context.Context, spbhid string) (HLSPlayStream, error) {
-	if actual, ok := v.hlsSPBHID.Load(spbhid); !ok {
-		return nil, errors.Errorf("no HLS streaming for SPBHID %v", spbhid)
-	} else {
-		return actual, nil
-	}
-}
-
-func (v *memoryLoadBalancer) LoadOrStoreHLS(ctx context.Context, streamURL string, value HLSPlayStream) (HLSPlayStream, error) {
-	actual, _ := v.hlsStreamURL.LoadOrStore(streamURL, value)
-	if actual == nil {
-		return nil, errors.Errorf("load or store HLS streaming for %v failed", streamURL)
-	}
-
-	v.hlsSPBHID.Store(value.GetSPBHID(), actual)
-
-	return actual, nil
 }
 
 func (v *memoryLoadBalancer) StoreWebRTC(ctx context.Context, streamURL string, value RTCConnection) error {

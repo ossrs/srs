@@ -511,6 +511,58 @@ func TestNewProxyEnvironment_PreservesPreSetValues(t *testing.T) {
 	}
 }
 
+func TestNewProxyEnvironment_PreservesHooks(t *testing.T) {
+	withFakeEnv(t)
+	withFakeOpen(t, "", os.ErrNotExist)
+	setEnv("PROXY_HOOKS_ON_PUBLISH", "http://127.0.0.1:8085/api/v1/streams http://127.0.0.1:8086/streams")
+	setEnv("PROXY_HOOKS_ON_UNPUBLISH", "http://127.0.0.1:8085/api/v1/streams")
+	setEnv("PROXY_HOOKS_ON_PLAY", "https://hooks.example.com/plays")
+	setEnv("PROXY_HOOKS_ON_STOP", "https://hooks.example.com/stops")
+	setEnv("PROXY_HLS_SESSION_TTL", "30s")
+
+	env, err := NewProxyEnvironment(context.Background())
+	if err != nil {
+		t.Fatalf("NewProxyEnvironment: %v", err)
+	}
+	for name, c := range map[string][2]string{
+		"HooksOnPublish":   {env.HooksOnPublish(), "http://127.0.0.1:8085/api/v1/streams http://127.0.0.1:8086/streams"},
+		"HooksOnUnpublish": {env.HooksOnUnpublish(), "http://127.0.0.1:8085/api/v1/streams"},
+		"HooksOnPlay":      {env.HooksOnPlay(), "https://hooks.example.com/plays"},
+		"HooksOnStop":      {env.HooksOnStop(), "https://hooks.example.com/stops"},
+		"HLSSessionTTL":    {env.HLSSessionTTL(), "30s"},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("%v() = %q, want %q", name, c[0], c[1])
+		}
+	}
+}
+
+// Each hook takes only http or https URLs.
+func TestNewProxyEnvironment_ValidatesHooks(t *testing.T) {
+	for _, tc := range []struct {
+		variable, value, wantError string
+	}{
+		{"PROXY_HOOKS_ON_PUBLISH", "http://127.0.0.1:8085/a https://b.example.com/a", ""},
+		{"PROXY_HOOKS_ON_PLAY", "127.0.0.1:8085/plays", "PROXY_HOOKS_ON_PLAY=127.0.0.1:8085/plays"},
+		{"PROXY_HOOKS_ON_STOP", "http://a/stops rtmp://b/stops", "rtmp://b/stops must be"},
+		{"PROXY_HOOKS_ON_UNPUBLISH", "http:///streams", "PROXY_HOOKS_ON_UNPUBLISH=http:///streams"},
+	} {
+		t.Run(tc.variable, func(t *testing.T) {
+			withFakeEnv(t)
+			withFakeOpen(t, "", os.ErrNotExist)
+			setEnv(tc.variable, tc.value)
+
+			_, err := NewProxyEnvironment(context.Background())
+			if tc.wantError == "" && err != nil {
+				t.Fatalf("NewProxyEnvironment: %v", err)
+			}
+			if tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Fatalf("error = %v, want error containing %q", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestNewProxyEnvironment_LoadEnvFailurePropagates(t *testing.T) {
 	withFakeEnv(t)
 	sentinel := errors.New("open failed")

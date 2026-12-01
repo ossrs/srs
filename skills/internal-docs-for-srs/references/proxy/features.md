@@ -33,11 +33,17 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
 
 **HLS proxy** (`internal/proxy/http.go`)
 
-- Serves `.m3u8` playlists by proxying to the backend, then rewriting TS segment
-  URLs to carry an `spbhid` query parameter (SRS Proxy Backend HLS ID).
-- Subsequent TS segment requests carrying `spbhid` are routed back to the *same*
-  backend, keeping a multi-request HLS session pinned to one origin (with the
-  memory LB; see Notes for the current Redis limitation).
+- One session per viewer: the first `.m3u8` request starts it and is redirected
+  to the playlist with its `spbhid` query parameter (SRS Proxy Backend HLS ID),
+  as SRS does with `hls_ctx`.
+- Serves the playlists of a session by proxying to the backend, then rewriting
+  TS segment URLs to carry its `spbhid`, so its segment requests find it again.
+- A session lives on the proxy that started it, until `PROXY_HLS_SESSION_TTL`
+  (default `120s`) passes with no request.
+- Sessions are always on, with or without hooks. Unlike SRS, the proxy has no
+  mode like `hls_ctx off` and `hls_ts_ctx off` that serves plain playlist and
+  segment URLs, so a cache such as NGINX in front of the proxy misses every
+  segment. The proxy itself caches nothing: each request goes to the origin.
 
 **Static file server** (`internal/proxy/http.go`)
 
@@ -69,6 +75,19 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   `localhost`) and `r=` (app/stream) are used for routing; `m=` is ignored.
 - Relays UDP bidirectionally per connection, keyed by SRT socket ID. Does **not**
   support client address migration (unlike WebRTC).
+
+## HTTP Hooks
+
+(`internal/hooks`, `PROXY_HOOKS_ON_PUBLISH`, `PROXY_HOOKS_ON_UNPUBLISH`,
+`PROXY_HOOKS_ON_PLAY`, `PROXY_HOOKS_ON_STOP`)
+
+- Checks every client of every protocol with the body and reply of the SRS
+  `http_hooks`: `on_publish` or `on_play` before it reaches the origin, which
+  may refuse it, and one `on_unpublish` or `on_stop` when it ends.
+- `Hooks.Start` returns the end hook, which each server calls when its client
+  ends: an RTMP or HTTP connection closes, a WebRTC session closes, an SRT
+  connection gets its shutdown or goes silent for 30s, or an HLS session ends.
+- The env is in [origin-cluster.md](../cpp-docs/doc/origin-cluster.md#http-hooks).
 
 ## HTTP APIs
 
@@ -107,9 +126,6 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   is random for even distribution. The memory LB falls back to all registered
   servers when none are healthy; the Redis LB expires dead servers using the
   configured TTL instead.
-- **HLS session state** — dual-indexed by stream URL and by `spbhid`. In Redis,
-  entries expire after 120s (`HLSAliveDuration`); the memory LB keeps them
-  in-process without expiration.
 - **WebRTC session state** — dual-indexed by stream URL and by ICE ufrag. In
   Redis, entries expire after `PROXY_RTC_SESSION_TTL` (default `120s`); the
   memory LB deletes them when the proxy ends the session: on the client's DELETE,
@@ -176,11 +192,9 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   RTMP-published stream as HLS/HTTP-FLV/WebRTC) is performed by the **backend
   origin**, not the proxy. The proxy's job is to route each protocol's request to
   an origin that can serve it.
-- **Redis LB limitation** — the Redis load balancer cannot yet deserialize HLS
-  and WebRTC session objects back from Redis (`LoadHLSBySPBHID` and
-  `LoadWebRTCByUfrag` return an error). So with
-  `PROXY_LOAD_BALANCER_TYPE=redis`, HLS playback through the proxy fails on TS
-  segment requests, and a WebRTC client is only recognized by the proxy that
-  handled its signaling (no cross-proxy migration). RTMP, HTTP-FLV/TS, and SRT
-  are unaffected.
+- **Redis LB limitation** — the Redis load balancer cannot yet deserialize
+  WebRTC session objects back from Redis (`LoadWebRTCByUfrag` returns an error),
+  so a WebRTC client is only recognized by the proxy that handled its signaling
+  (no cross-proxy migration). An HLS session also lives only on the proxy that
+  started it. RTMP, HTTP-FLV/TS, and SRT are unaffected.
 - Current version: SRS `8.0.x` (Go proxy server, signature `SRSX`).

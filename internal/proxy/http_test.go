@@ -170,11 +170,11 @@ func TestRepairRewrittenResponseHeaders(t *testing.T) {
 }
 
 // =============================================================================
-// newHLSPlayStream
+// newHLSSession
 // =============================================================================
 
-func TestHLSPlayStream_New_DefaultsBuildBackendURL(t *testing.T) {
-	v := newHLSPlayStream()
+func TestHLSSession_New_DefaultsBuildBackendURL(t *testing.T) {
+	v := newHLSSession()
 	if v.buildBackendURL == nil {
 		t.Fatal("buildBackendURL should default to non-nil")
 	}
@@ -183,10 +183,10 @@ func TestHLSPlayStream_New_DefaultsBuildBackendURL(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_New_AppliesOpts(t *testing.T) {
+func TestHLSSession_New_AppliesOpts(t *testing.T) {
 	ctx := context.Background()
 	lbStub := &lbfakes.FakeOriginLoadBalancer{}
-	v := newHLSPlayStream(func(s *hlsPlayStream) {
+	v := newHLSSession(func(s *hlsSession) {
 		s.ctx = ctx
 		s.loadBalancer = lbStub
 		s.SRSProxyBackendHLSID = "spb-id"
@@ -210,8 +210,8 @@ func TestHLSPlayStream_New_AppliesOpts(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_New_OptCanOverrideBuildBackendURL(t *testing.T) {
-	v := newHLSPlayStream(func(s *hlsPlayStream) {
+func TestHLSSession_New_OptCanOverrideBuildBackendURL(t *testing.T) {
+	v := newHLSSession(func(s *hlsSession) {
 		s.buildBackendURL = func(string, int, string) string { return "custom" }
 	})
 	if got := v.buildBackendURL("", 0, ""); got != "custom" {
@@ -223,45 +223,17 @@ func TestHLSPlayStream_New_OptCanOverrideBuildBackendURL(t *testing.T) {
 // Initialize
 // =============================================================================
 
-func TestHLSPlayStream_Initialize_SetsCtxWhenNil(t *testing.T) {
-	v := newHLSPlayStream()
-	ret := v.Initialize(context.Background())
-	if v.ctx == nil {
-		t.Fatal("Initialize should set v.ctx when nil")
-	}
-	if ret != lb.HLSPlayStream(v) {
-		t.Fatal("Initialize should return v")
-	}
-}
-
-func TestHLSPlayStream_Initialize_PreservesExistingCtx(t *testing.T) {
-	type ctxKey struct{}
-	existing := context.WithValue(context.Background(), ctxKey{}, "sentinel")
-	v := newHLSPlayStream(func(s *hlsPlayStream) { s.ctx = existing })
-	v.Initialize(context.Background())
-	if got, _ := v.ctx.Value(ctxKey{}).(string); got != "sentinel" {
-		t.Fatalf("Initialize should not replace existing ctx, value=%q", got)
-	}
-}
-
 // =============================================================================
 // GetSPBHID
 // =============================================================================
-
-func TestHLSPlayStream_GetSPBHID(t *testing.T) {
-	v := newHLSPlayStream(func(s *hlsPlayStream) { s.SRSProxyBackendHLSID = "spb-xyz" })
-	if v.GetSPBHID() != "spb-xyz" {
-		t.Fatalf("GetSPBHID = %q", v.GetSPBHID())
-	}
-}
 
 // =============================================================================
 // ServeHTTP / serve / CORS
 // =============================================================================
 
-func TestHLSPlayStream_ServeHTTP_CORSPreflightShortCircuits(t *testing.T) {
+func TestHLSSession_ServeHTTP_CORSPreflightShortCircuits(t *testing.T) {
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
-	v := newHLSPlayStream(func(s *hlsPlayStream) {
+	v := newHLSSession(func(s *hlsSession) {
 		s.ctx = context.Background()
 		s.loadBalancer = lbFake
 	})
@@ -273,10 +245,10 @@ func TestHLSPlayStream_ServeHTTP_CORSPreflightShortCircuits(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_ServeHTTP_ErrorBranchInvokesApiError(t *testing.T) {
+func TestHLSSession_ServeHTTP_ErrorBranchInvokesApiError(t *testing.T) {
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
 	lbFake.PickReturns(nil, errors.New("pick-fail"))
-	v := newHLSPlayStream(func(s *hlsPlayStream) {
+	v := newHLSSession(func(s *hlsSession) {
 		s.ctx = context.Background()
 		s.loadBalancer = lbFake
 		s.StreamURL = "vhost/app/stream"
@@ -291,10 +263,10 @@ func TestHLSPlayStream_ServeHTTP_ErrorBranchInvokesApiError(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_Serve_PickError(t *testing.T) {
+func TestHLSSession_Serve_PickError(t *testing.T) {
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
 	lbFake.PickReturns(nil, errors.New("pick-fail"))
-	v := newHLSPlayStream(func(s *hlsPlayStream) {
+	v := newHLSSession(func(s *hlsSession) {
 		s.ctx = context.Background()
 		s.loadBalancer = lbFake
 		s.StreamURL = "vhost/app/stream"
@@ -307,12 +279,12 @@ func TestHLSPlayStream_Serve_PickError(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_Serve_WrapsServeByBackendError(t *testing.T) {
+func TestHLSSession_Serve_WrapsServeByBackendError(t *testing.T) {
 	// Backend with empty HTTP slice triggers serveByBackend's "no http server"
 	// error, which serve() then wraps with "serve %v with %v by backend %+v".
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
 	lbFake.PickReturns(&lb.OriginServer{IP: "127.0.0.1"}, nil)
-	v := newHLSPlayStream(func(s *hlsPlayStream) {
+	v := newHLSSession(func(s *hlsSession) {
 		s.ctx = context.Background()
 		s.loadBalancer = lbFake
 		s.StreamURL = "vhost/app/stream"
@@ -326,7 +298,7 @@ func TestHLSPlayStream_Serve_WrapsServeByBackendError(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_Serve_HappyPathRewritesM3U8(t *testing.T) {
+func TestHLSSession_Serve_HappyPathRewritesM3U8(t *testing.T) {
 	m3u8 := "#EXTM3U\n#EXT-X-VERSION:3\nlive-0.ts\n"
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, m3u8)
@@ -337,7 +309,7 @@ func TestHLSPlayStream_Serve_HappyPathRewritesM3U8(t *testing.T) {
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
 	lbFake.PickReturns(&lb.OriginServer{IP: host, HTTP: []string{port}}, nil)
 
-	v := newHLSPlayStream(func(s *hlsPlayStream) {
+	v := newHLSSession(func(s *hlsSession) {
 		s.ctx = context.Background()
 		s.loadBalancer = lbFake
 		s.StreamURL = "vhost/app/stream"
@@ -358,8 +330,8 @@ func TestHLSPlayStream_Serve_HappyPathRewritesM3U8(t *testing.T) {
 // serveByBackend — error paths (no HTTP round-trip needed)
 // =============================================================================
 
-func TestHLSPlayStream_ServeByBackend_NoHTTPEndpoint(t *testing.T) {
-	v := newHLSPlayStream()
+func TestHLSSession_ServeByBackend_NoHTTPEndpoint(t *testing.T) {
+	v := newHLSSession()
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.m3u8", nil)
 	rec := httptest.NewRecorder()
 	err := v.serveByBackend(context.Background(), rec, req, &lb.OriginServer{IP: "127.0.0.1"})
@@ -368,8 +340,8 @@ func TestHLSPlayStream_ServeByBackend_NoHTTPEndpoint(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_ServeByBackend_BadPort(t *testing.T) {
-	v := newHLSPlayStream()
+func TestHLSSession_ServeByBackend_BadPort(t *testing.T) {
+	v := newHLSSession()
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.m3u8", nil)
 	rec := httptest.NewRecorder()
 	err := v.serveByBackend(context.Background(), rec, req,
@@ -379,8 +351,8 @@ func TestHLSPlayStream_ServeByBackend_BadPort(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_ServeByBackend_RequestBuildError(t *testing.T) {
-	v := newHLSPlayStream(func(s *hlsPlayStream) {
+func TestHLSSession_ServeByBackend_RequestBuildError(t *testing.T) {
+	v := newHLSSession(func(s *hlsSession) {
 		s.buildBackendURL = func(string, int, string) string { return "://invalid-url" }
 	})
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.m3u8", nil)
@@ -392,9 +364,9 @@ func TestHLSPlayStream_ServeByBackend_RequestBuildError(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_ServeByBackend_DialError(t *testing.T) {
+func TestHLSSession_ServeByBackend_DialError(t *testing.T) {
 	host, port := reservedClosedPort(t)
-	v := newHLSPlayStream()
+	v := newHLSSession()
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.m3u8", nil)
 	rec := httptest.NewRecorder()
 	err := v.serveByBackend(context.Background(), rec, req,
@@ -411,7 +383,7 @@ func TestHLSPlayStream_ServeByBackend_DialError(t *testing.T) {
 // An origin's error answer, such as a 404 for a playlist SRS has not written
 // yet, reaches the client as the origin sent it, not as the proxy's 500, so
 // a player can tell a stream that is not ready from a broken proxy.
-func TestHLSPlayStream_ServeByBackend_NonOKStatus(t *testing.T) {
+func TestHLSSession_ServeByBackend_NonOKStatus(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		w.WriteHeader(http.StatusNotFound)
@@ -420,7 +392,7 @@ func TestHLSPlayStream_ServeByBackend_NonOKStatus(t *testing.T) {
 	defer ts.Close()
 	host, port := httptestHostPort(t, ts)
 
-	v := newHLSPlayStream(func(s *hlsPlayStream) { s.SRSProxyBackendHLSID = "id" })
+	v := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "id" })
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.m3u8", nil)
 	rec := httptest.NewRecorder()
 	if err := v.serveByBackend(context.Background(), rec, req,
@@ -438,7 +410,7 @@ func TestHLSPlayStream_ServeByBackend_NonOKStatus(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_ServeHTTP_RelaysOriginNotFound(t *testing.T) {
+func TestHLSSession_ServeHTTP_RelaysOriginNotFound(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
@@ -447,7 +419,7 @@ func TestHLSPlayStream_ServeHTTP_RelaysOriginNotFound(t *testing.T) {
 
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
 	lbFake.PickReturns(&lb.OriginServer{IP: host, HTTP: []string{port}}, nil)
-	v := newHLSPlayStream(func(s *hlsPlayStream) {
+	v := newHLSSession(func(s *hlsSession) {
 		s.ctx = context.Background()
 		s.loadBalancer = lbFake
 		s.StreamURL = "vhost/app/stream"
@@ -463,7 +435,7 @@ func TestHLSPlayStream_ServeHTTP_RelaysOriginNotFound(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_ServeByBackend_TSPassthrough(t *testing.T) {
+func TestHLSSession_ServeByBackend_TSPassthrough(t *testing.T) {
 	payload := []byte{0x47, 0x00, 0x01, 0x02, 0x03, 0x04}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "video/mp2t")
@@ -472,7 +444,7 @@ func TestHLSPlayStream_ServeByBackend_TSPassthrough(t *testing.T) {
 	defer ts.Close()
 	host, port := httptestHostPort(t, ts)
 
-	v := newHLSPlayStream()
+	v := newHLSSession()
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.ts", nil)
 	rec := httptest.NewRecorder()
 	if err := v.serveByBackend(context.Background(), rec, req,
@@ -487,7 +459,7 @@ func TestHLSPlayStream_ServeByBackend_TSPassthrough(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_ServeByBackend_M3U8RewritesTSWithoutQuery(t *testing.T) {
+func TestHLSSession_ServeByBackend_M3U8RewritesTSWithoutQuery(t *testing.T) {
 	m3u8 := "#EXTM3U\n#EXT-X-VERSION:3\nlive-0.ts\nlive-1.ts\n"
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, m3u8)
@@ -495,7 +467,7 @@ func TestHLSPlayStream_ServeByBackend_M3U8RewritesTSWithoutQuery(t *testing.T) {
 	defer ts.Close()
 	host, port := httptestHostPort(t, ts)
 
-	v := newHLSPlayStream(func(s *hlsPlayStream) { s.SRSProxyBackendHLSID = "ABC" })
+	v := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC" })
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.m3u8", nil)
 	rec := httptest.NewRecorder()
 	if err := v.serveByBackend(context.Background(), rec, req,
@@ -510,7 +482,7 @@ func TestHLSPlayStream_ServeByBackend_M3U8RewritesTSWithoutQuery(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_ServeByBackend_M3U8RewritesTSWithQuery(t *testing.T) {
+func TestHLSSession_ServeByBackend_M3U8RewritesTSWithQuery(t *testing.T) {
 	m3u8 := "#EXTM3U\nlive-0.ts?token=foo\n"
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, m3u8)
@@ -518,7 +490,7 @@ func TestHLSPlayStream_ServeByBackend_M3U8RewritesTSWithQuery(t *testing.T) {
 	defer ts.Close()
 	host, port := httptestHostPort(t, ts)
 
-	v := newHLSPlayStream(func(s *hlsPlayStream) { s.SRSProxyBackendHLSID = "ABC" })
+	v := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC" })
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.m3u8", nil)
 	rec := httptest.NewRecorder()
 	if err := v.serveByBackend(context.Background(), rec, req,
@@ -533,7 +505,7 @@ func TestHLSPlayStream_ServeByBackend_M3U8RewritesTSWithQuery(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_ServeByBackend_PreservesEndToEndHeaders(t *testing.T) {
+func TestHLSSession_ServeByBackend_PreservesEndToEndHeaders(t *testing.T) {
 	backendM3U8 := "#EXTM3U\n"
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
@@ -546,7 +518,7 @@ func TestHLSPlayStream_ServeByBackend_PreservesEndToEndHeaders(t *testing.T) {
 	defer backend.Close()
 	host, port := httptestHostPort(t, backend)
 
-	stream := newHLSPlayStream(func(s *hlsPlayStream) { s.SRSProxyBackendHLSID = "ABC" })
+	stream := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC" })
 	proxyErr := make(chan error, 1)
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyErr <- stream.serveByBackend(context.Background(), w, r,
@@ -582,7 +554,7 @@ func TestHLSPlayStream_ServeByBackend_PreservesEndToEndHeaders(t *testing.T) {
 	}
 }
 
-func TestHLSPlayStream_ServeByBackend_RewrittenBodyUsesValidFraming(t *testing.T) {
+func TestHLSSession_ServeByBackend_RewrittenBodyUsesValidFraming(t *testing.T) {
 	backendM3U8 := "#EXTM3U\nlive-0.ts\n"
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(backendM3U8)))
@@ -592,7 +564,7 @@ func TestHLSPlayStream_ServeByBackend_RewrittenBodyUsesValidFraming(t *testing.T
 	defer backend.Close()
 	host, port := httptestHostPort(t, backend)
 
-	stream := newHLSPlayStream(func(s *hlsPlayStream) { s.SRSProxyBackendHLSID = "ABC" })
+	stream := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC" })
 	proxyErr := make(chan error, 1)
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyErr <- stream.serveByBackend(context.Background(), w, r,
@@ -629,7 +601,7 @@ func TestHLSPlayStream_ServeByBackend_RewrittenBodyUsesValidFraming(t *testing.T
 	}
 }
 
-func TestHLSPlayStream_ServeByBackend_AppendsRawQueryOnTS(t *testing.T) {
+func TestHLSSession_ServeByBackend_AppendsRawQueryOnTS(t *testing.T) {
 	var seenURL string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenURL = r.URL.String()
@@ -638,7 +610,7 @@ func TestHLSPlayStream_ServeByBackend_AppendsRawQueryOnTS(t *testing.T) {
 	defer ts.Close()
 	host, port := httptestHostPort(t, ts)
 
-	v := newHLSPlayStream()
+	v := newHLSSession()
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.ts?token=foo", nil)
 	rec := httptest.NewRecorder()
 	if err := v.serveByBackend(context.Background(), rec, req,
@@ -1005,7 +977,7 @@ func TestHTTPFlvTsConn_ServeByBackend_DropsHopByHopHeaders(t *testing.T) {
 }
 
 func TestHTTPFlvTsConn_ServeByBackend_DropsRawQuery(t *testing.T) {
-	// Unlike hlsPlayStream.serveByBackend, the FLV/TS path forwards only
+	// Unlike hlsSession.serveByBackend, the FLV/TS path forwards only
 	// r.URL.Path — it does NOT append RawQuery to the backend request.
 	var seenRawQuery string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1139,8 +1111,8 @@ func TestHTTPStreamProxyServer_New_StoresFieldsAndDefaultsSeams(t *testing.T) {
 	if srv.newServer == nil {
 		t.Error("newServer seam should default to non-nil")
 	}
-	if srv.newHLSStream == nil {
-		t.Error("newHLSStream seam should default to non-nil")
+	if srv.createHLSSession == nil {
+		t.Error("createHLSSession seam should default to non-nil")
 	}
 	if srv.newFlvTsConn == nil {
 		t.Error("newFlvTsConn seam should default to non-nil")
@@ -1166,7 +1138,7 @@ func TestHTTPStreamProxyServer_New_AppliesOpts(t *testing.T) {
 func TestHTTPStreamProxyServer_New_OptCanOverrideAllSeams(t *testing.T) {
 	customShutdown := func(context.Context) error { return errors.New("custom") }
 	customNewServer := func(string) (httpServer, *http.ServeMux) { return nil, nil }
-	customNewHLS := func(string, string) *hlsPlayStream { return nil }
+	customNewHLS := func(context.Context, string, string) *hlsSession { return nil }
 	customNewFlv := func(context.Context) *httpFlvTsConnection { return nil }
 
 	srv := NewHTTPStreamProxyServer(
@@ -1176,7 +1148,7 @@ func TestHTTPStreamProxyServer_New_OptCanOverrideAllSeams(t *testing.T) {
 		func(s *httpStreamProxyServer) {
 			s.shutdown = customShutdown
 			s.newServer = customNewServer
-			s.newHLSStream = customNewHLS
+			s.createHLSSession = customNewHLS
 			s.newFlvTsConn = customNewFlv
 		},
 	).(*httpStreamProxyServer)
@@ -1189,8 +1161,8 @@ func TestHTTPStreamProxyServer_New_OptCanOverrideAllSeams(t *testing.T) {
 	if got, _ := srv.newServer(""); got != nil {
 		t.Error("custom newServer not applied")
 	}
-	if srv.newHLSStream("", "") != nil {
-		t.Error("custom newHLSStream not applied")
+	if srv.createHLSSession(context.Background(), "", "") != nil {
+		t.Error("custom createHLSSession not applied")
 	}
 	if srv.newFlvTsConn(context.Background()) != nil {
 		t.Error("custom newFlvTsConn not applied")
@@ -1226,7 +1198,11 @@ func TestHTTPStreamProxyServer_DefaultNewHLSStream_WiresFields(t *testing.T) {
 	srv := NewHTTPStreamProxyServer(&envfakes.FakeProxyEnvironment{}, lbFake,
 		time.Second).(*httpStreamProxyServer)
 
-	got := srv.newHLSStream("vhost/app/stream", "http://example.com/live.m3u8")
+	ctx := context.Background()
+	got := srv.createHLSSession(ctx, "vhost/app/stream", "http://example.com/live.m3u8")
+	if got.ctx != ctx {
+		t.Error("ctx not wired")
+	}
 	if got.loadBalancer != lbFake {
 		t.Error("loadBalancer not wired")
 	}
@@ -1451,71 +1427,71 @@ func TestHTTPStreamProxyServer_Run_HandlerVersionsReturnsJSON(t *testing.T) {
 	}
 }
 
-func TestHTTPStreamProxyServer_Run_HandlerM3U8InvokesNewHLSStream(t *testing.T) {
+// A playlist request without a session starts one: the server makes the
+// session and redirects the player to the same playlist with its spbhid.
+func TestHTTPStreamProxyServer_Run_HandlerM3U8StartsSession(t *testing.T) {
 	env := &envfakes.FakeProxyEnvironment{}
 	env.HttpServerReturns(":0")
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
-
-	// Make LoadOrStoreHLS return whatever was passed in (the stream from newHLSStream).
-	lbFake.LoadOrStoreHLSStub = func(_ context.Context, _ string, s lb.HLSPlayStream) (lb.HLSPlayStream, error) {
-		return s, nil
-	}
 
 	var capturedStreamURL, capturedFullURL string
 	var newHLSCalls int
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	mux, _, _ := captureMuxFromRun(t, env, lbFake, ctx, func(s *httpStreamProxyServer) {
-		// Wrap default newHLSStream to capture args, but return a real
-		// hlsPlayStream so the .(*hlsPlayStream) cast inside Run's handler works.
-		// The returned stream has a fake loadBalancer; ServeHTTP will short-circuit
-		// on the OPTIONS preflight we send below.
-		s.newHLSStream = func(streamURL, fullURL string) *hlsPlayStream {
+	mux, _, srv := captureMuxFromRun(t, env, lbFake, ctx, func(s *httpStreamProxyServer) {
+		create := s.createHLSSession
+		s.createHLSSession = func(ctx context.Context, streamURL, fullURL string) *hlsSession {
 			newHLSCalls++
 			capturedStreamURL, capturedFullURL = streamURL, fullURL
-			return newHLSPlayStream(func(h *hlsPlayStream) {
-				h.loadBalancer = lbFake
-				h.StreamURL, h.FullURL = streamURL, fullURL
-			})
+			return create(ctx, streamURL, fullURL)
 		}
 	})
 
-	req := httptest.NewRequest(http.MethodOptions, "http://example.com/live.m3u8", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/live/s.m3u8?token=abc", nil)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
 	if newHLSCalls != 1 {
-		t.Fatalf("newHLSStream calls = %d, want 1", newHLSCalls)
+		t.Fatalf("createHLSSession calls = %d, want 1", newHLSCalls)
 	}
-	if !strings.HasSuffix(capturedStreamURL, "/live") {
-		t.Errorf("captured streamURL %q should end with /live", capturedStreamURL)
+	if !strings.HasSuffix(capturedStreamURL, "/live/s") || !strings.Contains(capturedFullURL, "live/s.m3u8") {
+		t.Errorf("captured streamURL %q, fullURL %q", capturedStreamURL, capturedFullURL)
 	}
-	if !strings.Contains(capturedFullURL, "live.m3u8") {
-		t.Errorf("captured fullURL %q should contain live.m3u8", capturedFullURL)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302", rec.Code)
+	}
+	location, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil || location.Path != "/live/s.m3u8" || location.Query().Get("token") != "abc" {
+		t.Fatalf("Location %q, want the playlist with its query", rec.Header().Get("Location"))
+	}
+	spbhid := location.Query().Get("spbhid")
+	if session, ok := srv.hlsSessions.Load(spbhid); !ok || session.StreamURL != capturedStreamURL {
+		t.Fatalf("no session %q of %v", spbhid, capturedStreamURL)
+	}
+	if lbFake.PickCallCount() != 0 {
+		t.Errorf("the redirect picked the origin %v times, want 0", lbFake.PickCallCount())
 	}
 }
 
-func TestHTTPStreamProxyServer_Run_HandlerM3U8LoadOrStoreErrorReturns400(t *testing.T) {
+// A CORS preflight of a playlist starts no session.
+func TestHTTPStreamProxyServer_Run_HandlerM3U8PreflightStartsNoSession(t *testing.T) {
 	env := &envfakes.FakeProxyEnvironment{}
 	env.HttpServerReturns(":0")
-	lbFake := &lbfakes.FakeOriginLoadBalancer{}
-	lbFake.LoadOrStoreHLSReturns(nil, errors.New("redis down"))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	mux, _, _ := captureMuxFromRun(t, env, lbFake, ctx)
+	mux, _, srv := captureMuxFromRun(t, env, &lbfakes.FakeOriginLoadBalancer{}, ctx)
 
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.m3u8", nil)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodOptions, "http://example.com/live/s.m3u8", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("status = %d, headers %v", rec.Code, rec.Header())
 	}
-	if !strings.Contains(rec.Body.String(), "load or store hls") {
-		t.Errorf("body should mention 'load or store hls', got %q", rec.Body.String())
-	}
+	srv.hlsSessions.Range(func(spbhid string, _ *hlsSession) bool {
+		t.Fatalf("preflight started session %v", spbhid)
+		return false
+	})
 }
 
 func TestHTTPStreamProxyServer_Run_HandlerFlvInvokesNewFlvTsConn(t *testing.T) {
@@ -1579,39 +1555,38 @@ func TestHTTPStreamProxyServer_Run_HandlerTsInvokesNewFlvTsConn(t *testing.T) {
 	}
 }
 
-func TestHTTPStreamProxyServer_Run_HandlerTsWithSPBHIDLoadsByID(t *testing.T) {
+func TestHTTPStreamProxyServer_Run_HandlerTsWithSPBHIDServesTheSession(t *testing.T) {
 	env := &envfakes.FakeProxyEnvironment{}
 	env.HttpServerReturns(":0")
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
 
-	stub := newHLSPlayStream(func(h *hlsPlayStream) {
-		h.loadBalancer = lbFake
-		h.SRSProxyBackendHLSID = "ABC"
-	})
-	lbFake.LoadHLSBySPBHIDReturns(stub, nil)
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	mux, _, _ := captureMuxFromRun(t, env, lbFake, ctx)
+	mux, _, srv := captureMuxFromRun(t, env, lbFake, ctx)
+	stub := newHLSSession(func(h *hlsSession) {
+		h.ctx = ctx
+		h.loadBalancer = lbFake
+		h.SRSProxyBackendHLSID = "ABC"
+		h.lastRequestAt = time.Unix(1, 0)
+	})
+	srv.hlsSessions.Store("ABC", stub)
 
 	req := httptest.NewRequest(http.MethodOptions, "http://example.com/live-0.ts?spbhid=ABC", nil)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
-	if lbFake.LoadHLSBySPBHIDCallCount() != 1 {
-		t.Fatalf("LoadHLSBySPBHID calls = %d, want 1", lbFake.LoadHLSBySPBHIDCallCount())
+	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("status = %d, want the session's CORS answer", rec.Code)
 	}
-	_, gotID := lbFake.LoadHLSBySPBHIDArgsForCall(0)
-	if gotID != "ABC" {
-		t.Errorf("LoadHLSBySPBHID id = %q, want ABC", gotID)
+	if stub.idleSince(time.Now()) > time.Minute {
+		t.Error("the request did not refresh the session")
 	}
 }
 
-func TestHTTPStreamProxyServer_Run_HandlerTsWithSPBHIDErrorReturns400(t *testing.T) {
+func TestHTTPStreamProxyServer_Run_HandlerTsWithUnknownSPBHIDReturns404(t *testing.T) {
 	env := &envfakes.FakeProxyEnvironment{}
 	env.HttpServerReturns(":0")
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
-	lbFake.LoadHLSBySPBHIDReturns(nil, errors.New("not found"))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1621,8 +1596,8 @@ func TestHTTPStreamProxyServer_Run_HandlerTsWithSPBHIDErrorReturns400(t *testing
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body=%s", rec.Code, rec.Body.String())
 	}
 }
 

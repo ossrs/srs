@@ -12,14 +12,6 @@ import (
 	"srsx/internal/env/envfakes"
 )
 
-// stubHLS is a minimal HLSPlayStream for testing.
-type stubHLS struct {
-	spbhid string
-}
-
-func (s *stubHLS) GetSPBHID() string                            { return s.spbhid }
-func (s *stubHLS) Initialize(ctx context.Context) HLSPlayStream { return s }
-
 // stubRTC is a minimal RTCConnection for testing.
 type stubRTC struct {
 	ufrag string
@@ -211,54 +203,6 @@ func TestMemLB_Pick_OnlyDeadServers_Fallback(t *testing.T) {
 	}
 	if got != s {
 		t.Fatalf("expected dead-server fallback to return %v, got %v", s, got)
-	}
-}
-
-func TestMemLB_LoadHLSBySPBHID_NotFound(t *testing.T) {
-	lb := newMem()
-	_, err := lb.LoadHLSBySPBHID(context.Background(), "missing")
-	if err == nil || !strings.Contains(err.Error(), "no HLS streaming") {
-		t.Fatalf("expected error, got %v", err)
-	}
-}
-
-func TestMemLB_LoadOrStoreHLS_New(t *testing.T) {
-	lb := newMem()
-	s := &stubHLS{spbhid: "abc"}
-	got, err := lb.LoadOrStoreHLS(context.Background(), "url1", s)
-	if err != nil {
-		t.Fatalf("LoadOrStoreHLS: %v", err)
-	}
-	if got != s {
-		t.Fatalf("LoadOrStoreHLS returned %v, want %v", got, s)
-	}
-
-	// Lookup via SPBHID works (dual-index write).
-	bySPBHID, err := lb.LoadHLSBySPBHID(context.Background(), "abc")
-	if err != nil {
-		t.Fatalf("LoadHLSBySPBHID: %v", err)
-	}
-	if bySPBHID != s {
-		t.Fatalf("LoadHLSBySPBHID returned %v, want %v", bySPBHID, s)
-	}
-}
-
-func TestMemLB_LoadOrStoreHLS_Existing(t *testing.T) {
-	lb := newMem()
-	s1 := &stubHLS{spbhid: "first"}
-	s2 := &stubHLS{spbhid: "second"}
-	_, _ = lb.LoadOrStoreHLS(context.Background(), "url1", s1)
-	got, err := lb.LoadOrStoreHLS(context.Background(), "url1", s2)
-	if err != nil {
-		t.Fatalf("LoadOrStoreHLS: %v", err)
-	}
-	if got != s1 {
-		t.Fatalf("expected existing s1, got %v", got)
-	}
-	// SPBHID 'second' (from the rejected s2) maps to the existing s1.
-	bySPBHID, _ := lb.LoadHLSBySPBHID(context.Background(), "second")
-	if bySPBHID != s1 {
-		t.Fatalf("expected SPBHID 'second' to map to s1, got %v", bySPBHID)
 	}
 }
 

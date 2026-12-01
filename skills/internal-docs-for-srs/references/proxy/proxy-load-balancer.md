@@ -29,10 +29,6 @@ Both implementations maintain stream-to-server mappings to ensure stream consist
 
 **Protocol-Specific State**:
 
-- **HLS Streams**: Dual-index storage for M3U8 playlists and TS segments
-  - Index by stream URL for initial playlist requests
-  - Index by SPBHID (SRS Proxy Backend HLS ID) for segment requests
-
 - **WebRTC Connections**: Dual-index for session management
   - Index by stream URL for initial connection setup
   - Index by ufrag (ICE username) for STUN binding requests
@@ -129,8 +125,6 @@ prefix.
 - `srs-proxy-url:{streamURL}` - Stream-to-server mapping (no expiration)
 
 **Session State Keys**:
-- `srs-proxy-hls:{streamURL}` - HLS by URL (120s TTL)
-- `srs-proxy-spbhid:{spbhid}` - HLS by SPBHID (120s TTL)
 - `srs-proxy-rtc:{streamURL}` - WebRTC by URL (`PROXY_RTC_SESSION_TTL`, default 120s)
 - `srs-proxy-ufrag:{ufrag}` - WebRTC by ufrag (`PROXY_RTC_SESSION_TTL`, default 120s)
 
@@ -146,10 +140,11 @@ The configured lifetime must be longer than the origin heartbeat interval, with
 enough margin for transient delays. It accepts Go duration syntax such as `45s`
 or `2m` and must be positive.
 
-**Session State**: HLS 120 seconds; WebRTC `PROXY_RTC_SESSION_TTL` (default 120 seconds)
-- HLS sessions expire after 120 seconds of inactivity, WebRTC sessions after
-  `PROXY_RTC_SESSION_TTL`, a positive Go duration such as `30s`; the proxy
-  refuses to start with another value
+**Session State**: WebRTC `PROXY_RTC_SESSION_TTL` (default 120 seconds)
+- WebRTC sessions expire after `PROXY_RTC_SESSION_TTL`, a positive Go duration
+  such as `30s`; the proxy refuses to start with another value
+- HLS sessions are not in the load balancer: each lives on the proxy that
+  started it, until `PROXY_HLS_SESSION_TTL` passes with no request
 - Automatic cleanup via TTL (Redis) or garbage collection (Memory)
 - Memory WebRTC sessions are deleted when the proxy ends them: on DELETE, after
   `PROXY_RTC_SESSION_TTL` with no client packet, or at shutdown

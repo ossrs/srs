@@ -46,6 +46,7 @@ On Windows:
 Flags, after `-args`:
 
 - `-integ.srs <path>`: another SRS binary.
+- `-integ.proxy <path>`: another srs-proxy binary for the proxy cases; the default is `bin/srs-proxy`, which `make integ`, `make integ-main` and `make integ-timer` build.
 - `-integ.timer`: allocate ports from the timer process's part of the range; `make integ` sets it for the timer process.
 - `-integ.known-bugs fail`: known-bug cases fail like normal cases; the default, `pass`, lets a known bug that fails pass.
 - `-integ.scale N`: run each case N times as separate cases, named `<Case>`, `<Case>-2` to `<Case>-N`, each with its own stream on its group's server; timer cases run once, since each starts a server of its own. The scale check.
@@ -99,6 +100,20 @@ by SIGKILL", which the suite never sends to a running server; on Linux,
 confirm it in the kernel log (`dmesg`, in a privileged container for the
 Docker VM: `docker run --rm --privileged srs:test dmesg | grep -i 'killed
 process'`) before taking the group's failures for flakes.
+
+### Proxy hooks
+
+The proxy hook cases (`cases/proxy_hooks_test.go`) run the Go proxy,
+`bin/srs-proxy`, with its `PROXY_HOOKS_ON_*` on a mock, in front of an SRS
+origin they register by the proxy's API, as an origin's heartbeat does. They
+run in `make integ`, and fail with "build it with make bin/srs-proxy" when the
+binary is missing; on Windows, whose runner builds no proxy, they skip.
+
+```bash
+make bin/srs-proxy
+go -C cmd/integ/cases test -count=1 -run '^TestProxyHooks' -parallel 24
+go -C cmd/integ/cases test -count=1 -run '^TestTimer_ProxyHooks' -parallel 256 -args -integ.timer
+```
 
 ### SRT
 
@@ -383,6 +398,7 @@ checks are in the test files under `cases/`.
 | Forward | Destination, OneDestination, Off, Backend, Retry | Forward to destinations, by a backend, and its retry |
 | Edge | Rtmp, Flv, Failover | Edge pull over RTMP and HTTP-FLV, edge publish, origin failover |
 | Cluster | Origins | The origin cluster and its edge |
+| ProxyHooks | (main), HlsSession | The Go proxy's own HTTP hooks (`PROXY_HOOKS_ON_*`, see [Proxy hooks](#proxy-hooks)) for every protocol: the start hook and its fields, a refused client of each protocol, the end hook, the end of an HLS session |
 | Dvr | Session, SessionMp4, Segment, SegmentNoWait, Apply | DVR to FLV and MP4, session and segment plans, `dvr_apply`, `on_dvr` |
 | HttpStatic | Common, RemuxOff, CtxOff | Static files, ranges, traversal, MIME types, VOD of FLV, MP4 and HLS |
 | Signal | Quit, LogFile, Console | Quit signals, log reopen by SIGUSR1 and by the RAW API |

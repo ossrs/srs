@@ -10,18 +10,33 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path"
 	"strconv"
 	"strings"
 	stdSync "sync"
 	"time"
 
+	"srsx/internal/clock"
 	"srsx/internal/env"
 	"srsx/internal/errors"
+	"srsx/internal/hooks"
 	"srsx/internal/lb"
 	"srsx/internal/logger"
 	"srsx/internal/sync"
 	"srsx/internal/utils"
 )
+
+// How long an SRT connection lives after its client's last packet. A live
+// client sends an ACK or a keepalive at least each second, and libsrt drops a
+// peer silent for 5 seconds.
+const srtSessionTTL = 30 * time.Second
+
+// How often the SRT server looks for connections past their TTL.
+const srtIdleCheckInterval = 10 * time.Second
+
+// The handshake type that rejects a caller with SRT_REJX_FORBIDDEN, 1403, as
+// libsrt's URQFailure adds 1000 to the reason.
+const srtRejectForbidden = 1000 + 1403
 
 type srsSRTProxyServer struct {
 	environment  env.ProxyEnvironment
@@ -31,6 +46,11 @@ type srsSRTProxyServer struct {
 
 	sockets sync.Map[uint32, *SRTConnection]
 	start   time.Time
+	hooks   *hooks.Hooks
+	// How long a connection lives after its client's last packet.
+	sessionTTL time.Duration
+	// Stops the timer that closes idle connections; set by Run.
+	stopTimer context.CancelFunc
 
 	wg stdSync.WaitGroup
 
@@ -44,6 +64,8 @@ func NewSRSSRTProxyServer(environment env.ProxyEnvironment, loadBalancer lb.Orig
 		loadBalancer: loadBalancer,
 		start:        time.Now(),
 		sockets:      sync.NewMap[uint32, *SRTConnection](),
+		hooks:        hooks.NewFromEnv(environment),
+		sessionTTL:   srtSessionTTL,
 	}
 
 	v.listenUDP = func(ctx context.Context, endpoint string) (net.PacketConn, error) {
@@ -61,6 +83,9 @@ func NewSRSSRTProxyServer(environment env.ProxyEnvironment, loadBalancer lb.Orig
 }
 
 func (v *srsSRTProxyServer) Close() error {
+	if v.stopTimer != nil {
+		v.stopTimer()
+	}
 	if v.listener != nil {
 		_ = v.listener.Close()
 	}
@@ -81,6 +106,27 @@ func (v *srsSRTProxyServer) Run(ctx context.Context) error {
 	}
 	v.listener = listener
 	logger.Debug(ctx, "SRT server listen at %v", listener.LocalAddr())
+
+	// A client that leaves without a shutdown only stops sending.
+	timerCtx, stopTimer := context.WithCancel(ctx)
+	v.stopTimer = stopTimer
+	v.wg.Add(1)
+	go func() {
+		defer v.wg.Done()
+		ctx := timerCtx
+
+		ticker := time.NewTicker(min(srtIdleCheckInterval, v.sessionTTL/4))
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				v.closeIdleConnections(time.Time{})
+				return
+			case now := <-ticker.C:
+				v.closeIdleConnections(now)
+			}
+		}
+	}()
 
 	v.wg.Add(1)
 	go func() {
@@ -131,6 +177,8 @@ func (v *srsSRTProxyServer) handleClientUDP(ctx context.Context, addr net.Addr, 
 		c.listenerUDP, c.socketID = v.listener, socketID
 		c.loadBalancer = v.loadBalancer
 		c.start = v.start
+		c.hooks = v.hooks
+		c.closeByServer = func() { v.closeConnection(c) }
 	}))
 
 	ctx = conn.ctx
@@ -142,11 +190,40 @@ func (v *srsSRTProxyServer) handleClientUDP(ctx context.Context, addr net.Addr, 
 		return errors.Wrapf(err, "handle packet")
 	} else if newSocketID != 0 && newSocketID != socketID {
 		// After the handshake, the client sends to the backend's socket ID.
-		// TODO: FIXME: Should cleanup the dead SRT connection.
 		v.sockets.Store(newSocketID, conn)
 	}
 
+	// The client ends the connection, after the backend got its shutdown.
+	if utils.SrtIsShutdown(data) {
+		v.closeConnection(conn)
+	}
+
 	return nil
+}
+
+// Closes the connection and removes it by each of its socket IDs.
+func (v *srsSRTProxyServer) closeConnection(conn *SRTConnection) {
+	if !conn.Close() {
+		return
+	}
+	v.sockets.Range(func(socketID uint32, c *SRTConnection) bool {
+		if c == conn {
+			v.sockets.CompareAndDelete(socketID, c)
+		}
+		return true
+	})
+	logger.Debug(conn.ctx, "SRT connection skt=%v closed", conn.socketID)
+}
+
+// Closes the connections with no client packet for the TTL, or every
+// connection at the zero time, when the server stops.
+func (v *srsSRTProxyServer) closeIdleConnections(now time.Time) {
+	v.sockets.Range(func(_ uint32, c *SRTConnection) bool {
+		if now.IsZero() || c.idleSince(now) >= v.sessionTTL {
+			v.closeConnection(c)
+		}
+		return true
+	})
 }
 
 // Like RTMP, nothing is shared between proxy servers. Unlike WebRTC, the client must keep its
@@ -171,12 +248,30 @@ type SRTConnection struct {
 
 	startReader stdSync.Once
 
+	hooks *hooks.Hooks
+	// Calls the client's on_unpublish or on_stop once the connection closes.
+	endHook func()
+	// The answer to a caller that a hook refused, which its retries get again.
+	rejection *SRTHandshakePacket
+	// Closes the connection and removes it from the server.
+	closeByServer func()
+
+	// The UDP read loop and the timer that closes idle connections reach these.
+	lock         stdSync.Mutex
+	closed       bool
+	lastPacketAt time.Time
+
 	// Tests replace it.
 	dialBackendUDP func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error)
 }
 
 func NewSRTConnection(opts ...func(*SRTConnection)) *SRTConnection {
-	v := &SRTConnection{}
+	v := &SRTConnection{
+		hooks:        hooks.New("", "", "", ""),
+		endHook:      func() {},
+		lastPacketAt: clock.Now(),
+	}
+	v.closeByServer = func() { v.Close() }
 
 	// DialContext lets ctx abort the DNS lookup; UDP has no handshake.
 	v.dialBackendUDP = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
@@ -190,8 +285,41 @@ func NewSRTConnection(opts ...func(*SRTConnection)) *SRTConnection {
 	return v
 }
 
+func (v *SRTConnection) idleSince(now time.Time) time.Duration {
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	return now.Sub(v.lastPacketAt)
+}
+
+// Closes the backend, which ends its reader, and calls the end hook. False
+// when it was closed already.
+func (v *SRTConnection) Close() bool {
+	v.lock.Lock()
+	if v.closed {
+		v.lock.Unlock()
+		return false
+	}
+	v.closed = true
+	backendUDP := v.backendUDP
+	v.lock.Unlock()
+
+	if backendUDP != nil {
+		_ = backendUDP.Close()
+	}
+	v.endHook()
+	return true
+}
+
 func (v *SRTConnection) HandlePacket(pkt *SRTHandshakePacket, addr net.Addr, data []byte) (uint32, error) {
 	ctx := v.ctx
+
+	v.lock.Lock()
+	closed := v.closed
+	v.lastPacketAt = clock.Now()
+	v.lock.Unlock()
+	if closed {
+		return v.socketID, nil
+	}
 
 	if pkt == nil {
 		if v.backendUDP != nil {
@@ -246,6 +374,10 @@ func (v *SRTConnection) handleHandshake(ctx context.Context, pkt *SRTHandshakePa
 		return nil
 	}
 
+	if v.rejection != nil {
+		return v.reject(addr)
+	}
+
 	if v.handshake3 != nil {
 		if b, err := v.handshake3.MarshalBinary(); err != nil {
 			return errors.Wrapf(err, "marshal handshake 3")
@@ -262,6 +394,20 @@ func (v *SRTConnection) handleHandshake(ctx context.Context, pkt *SRTHandshakePa
 
 	v.handshake2 = pkt
 	logger.Debug(ctx, "SRT Handshake 2: %v, sid=%v", v.handshake2, streamID)
+
+	client, err := newSRTHookClient(ctx, addr.String(), streamID)
+	if err != nil {
+		return errors.Wrapf(err, "hook client of %v", streamID)
+	}
+	endHook, err := v.hooks.Start(ctx, client)
+	if err != nil {
+		logger.Warn(ctx, "SRT %v refused by hook, %+v", streamID, err)
+		rejection := *pkt
+		rejection.SocketID, rejection.HandshakeType = pkt.SRTSocketID, srtRejectForbidden
+		v.rejection = &rejection
+		return v.reject(addr)
+	}
+	v.endHook = endHook
 
 	if err := v.connectBackend(ctx, streamID); err != nil {
 		return errors.Wrapf(err, "connect backend for %v", streamID)
@@ -316,15 +462,17 @@ func (v *SRTConnection) handleHandshake(ctx context.Context, pkt *SRTHandshakePa
 		return errors.Wrapf(err, "write handshake 3")
 	}
 
-	// TODO: FIXME: Support close the connection when timeout or client disconnected.
 	v.startReader.Do(func() {
 		go func() {
 			buf := make([]byte, 4096)
 			for ctx.Err() == nil {
 				nn, err := v.backendUDP.Read(buf)
 				if err != nil {
-					// TODO: If backend server closed unexpectedly, we should notice the stream to quit.
-					logger.Warn(ctx, "read from backend failed, err=%v", err)
+					// The connection closes its backend when it ends.
+					if !utils.IsClosedNetworkError(err) {
+						// TODO: If backend server closed unexpectedly, we should notice the stream to quit.
+						logger.Warn(ctx, "read from backend failed, err=%v", err)
+					}
 					return
 				}
 				if _, err = v.listenerUDP.WriteTo(buf[:nn], addr); err != nil {
@@ -332,10 +480,66 @@ func (v *SRTConnection) handleHandshake(ctx context.Context, pkt *SRTHandshakePa
 					logger.Warn(ctx, "write to client failed, err=%v", err)
 					return
 				}
+
+				// The origin ends the connection, after the client got its shutdown.
+				if utils.SrtIsShutdown(buf[:nn]) {
+					v.closeByServer()
+					return
+				}
 			}
 		}()
 	})
 	return nil
+}
+
+// Answers the caller's conclusion with the rejection, which libsrt reports as
+// SRT_REJX_FORBIDDEN.
+func (v *SRTConnection) reject(addr net.Addr) error {
+	if b, err := v.rejection.MarshalBinary(); err != nil {
+		return errors.Wrapf(err, "marshal rejection")
+	} else if _, err = v.listenerUDP.WriteTo(b, addr); err != nil {
+		return errors.Wrapf(err, "write rejection")
+	}
+	return nil
+}
+
+// The hook client of an SRT stream ID, such as
+// #!::r=live/livestream,m=publish,secret=xxx: a publisher with m=publish, else
+// a player, and the keys other than r, h and m as the param, as SRS takes them.
+func newSRTHookClient(ctx context.Context, ip, streamID string) (*hooks.Client, error) {
+	host, resource, err := utils.ParseSRTStreamID(streamID)
+	if err != nil {
+		return nil, errors.Wrapf(err, "parse stream id %v", streamID)
+	}
+	if host == "" {
+		host = "localhost"
+	}
+
+	streamURL, err := utils.BuildStreamURL(fmt.Sprintf("srt://%v/%v", host, resource))
+	if err != nil {
+		return nil, errors.Wrapf(err, "build stream url %v", streamID)
+	}
+
+	hookType := "srt-play"
+	var params []string
+	for _, kv := range strings.Split(strings.TrimPrefix(streamID, "#!::"), ",") {
+		key, value, _ := strings.Cut(kv, "=")
+		switch key {
+		case "r", "h":
+		case "m":
+			if value == "publish" {
+				hookType = "srt-publish"
+			}
+		default:
+			if kv != "" {
+				params = append(params, kv)
+			}
+		}
+	}
+
+	app := path.Dir(resource)
+	tcUrl := fmt.Sprintf("srt://%v/%v", host, app)
+	return hooks.NewClient(ctx, ip, hookType, streamURL, tcUrl, strings.Join(params, "&"))
 }
 
 func (v *SRTConnection) connectBackend(ctx context.Context, streamID string) error {
@@ -371,12 +575,13 @@ func (v *SRTConnection) connectBackend(ctx context.Context, streamID string) err
 		return errors.Wrapf(err, "parse udp port %v of %v for %v", backend.SRT[0], backend, streamURL)
 	}
 
-	// TODO: FIXME: Support close the connection when timeout or client disconnected.
 	backendUDP, err := v.dialBackendUDP(ctx, backend.IP, int(udpPort))
 	if err != nil {
 		return errors.Wrapf(err, "dial udp to %v:%v of %v for %v", backend.IP, udpPort, backend, streamURL)
 	}
+	v.lock.Lock()
 	v.backendUDP = backendUDP
+	v.lock.Unlock()
 
 	return nil
 }

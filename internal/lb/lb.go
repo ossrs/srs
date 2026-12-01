@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-const HLSAliveDuration = 120 * time.Second
-
 // DefaultRTCSessionTTL is how long a WebRTC session lives after the client's last packet, unless
 // PROXY_RTC_SESSION_TTL sets it.
 const DefaultRTCSessionTTL = 120 * time.Second
@@ -23,6 +21,16 @@ func parseOriginServerTTL(value string) (time.Duration, error) {
 // ParseRTCSessionTTL parses PROXY_RTC_SESSION_TTL, a positive Go duration, DefaultRTCSessionTTL when empty.
 func ParseRTCSessionTTL(value string) (time.Duration, error) {
 	return parseTTL("PROXY_RTC_SESSION_TTL", value, DefaultRTCSessionTTL)
+}
+
+// DefaultHLSSessionTTL is how long an HLS session lives after the viewer's last request, unless
+// PROXY_HLS_SESSION_TTL sets it. It is twice the default hls_window of SRS, after which SRS ends
+// its own HLS sessions.
+const DefaultHLSSessionTTL = 120 * time.Second
+
+// ParseHLSSessionTTL parses PROXY_HLS_SESSION_TTL, a positive Go duration, DefaultHLSSessionTTL when empty.
+func ParseHLSSessionTTL(value string) (time.Duration, error) {
+	return parseTTL("PROXY_HLS_SESSION_TTL", value, DefaultHLSSessionTTL)
 }
 
 func parseTTL(name, value string, defaultTTL time.Duration) (time.Duration, error) {
@@ -108,12 +116,6 @@ func NewOriginServer(opts ...func(*OriginServer)) *OriginServer {
 	return v
 }
 
-type HLSPlayStream interface {
-	// The SRS Proxy Backend HLS ID.
-	GetSPBHID() string
-	Initialize(ctx context.Context) HLSPlayStream
-}
-
 type RTCConnection interface {
 	GetUfrag() string
 }
@@ -122,12 +124,6 @@ type OriginService interface {
 	// Called for each registration or heartbeat of an origin server.
 	Update(ctx context.Context, server *OriginServer) error
 	Pick(ctx context.Context, streamURL string) (*OriginServer, error)
-}
-
-// Players fetch the M3U8 by stream URL and the TS files by SPBHID.
-type HLSService interface {
-	LoadOrStoreHLS(ctx context.Context, streamURL string, value HLSPlayStream) (HLSPlayStream, error)
-	LoadHLSBySPBHID(ctx context.Context, spbhid string) (HLSPlayStream, error)
 }
 
 type RTCService interface {
@@ -139,7 +135,6 @@ type RTCService interface {
 
 type OriginLoadBalancer interface {
 	OriginService
-	HLSService
 	RTCService
 	Initialize(ctx context.Context) error
 }

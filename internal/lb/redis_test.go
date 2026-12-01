@@ -536,38 +536,8 @@ func TestRedisLB_Pick_StoreMappingFails(t *testing.T) {
 }
 
 // ----------------------------------------------------------------------------
-// LoadHLSBySPBHID and LoadWebRTCByUfrag — symmetric behavior.
+// LoadWebRTCByUfrag.
 // ----------------------------------------------------------------------------
-
-func TestRedisLB_LoadHLSBySPBHID_GetFails(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.GetReturns(stringErr(fmt.Errorf("nil")))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadHLSBySPBHID(context.Background(), "abc")
-	if err == nil || !strings.Contains(err.Error(), "get key=") {
-		t.Fatalf("expected get error, got %v", err)
-	}
-}
-
-func TestRedisLB_LoadHLSBySPBHID_BadJSON(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.GetReturns(stringOK([]byte("not-json")))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadHLSBySPBHID(context.Background(), "abc")
-	if err == nil || !strings.Contains(err.Error(), "unmarshal") {
-		t.Fatalf("expected unmarshal error, got %v", err)
-	}
-}
-
-func TestRedisLB_LoadHLSBySPBHID_InterfaceLimitation(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.GetReturns(stringOK([]byte(`{"foo":"bar"}`)))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadHLSBySPBHID(context.Background(), "abc")
-	if err == nil || !strings.Contains(err.Error(), "cannot deserialize") {
-		t.Fatalf("expected interface limitation error, got %v", err)
-	}
-}
 
 func TestRedisLB_LoadWebRTCByUfrag_GetFails(t *testing.T) {
 	fake := &redisclientfakes.FakeRedisClient{}
@@ -600,47 +570,8 @@ func TestRedisLB_LoadWebRTCByUfrag_InterfaceLimitation(t *testing.T) {
 }
 
 // ----------------------------------------------------------------------------
-// LoadOrStoreHLS and StoreWebRTC.
+// StoreWebRTC.
 // ----------------------------------------------------------------------------
-
-func TestRedisLB_LoadOrStoreHLS_Success(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturns(statusCmd(nil))
-	lb := newRedisLB(fake)
-
-	hls := &stubHLS{spbhid: "abc"}
-	got, err := lb.LoadOrStoreHLS(context.Background(), "url1", hls)
-	if err != nil {
-		t.Fatalf("LoadOrStoreHLS: %v", err)
-	}
-	if got != hls {
-		t.Fatalf("got %v, want input back", got)
-	}
-	if fake.SetCallCount() != 2 {
-		t.Fatalf("expected 2 Set calls (URL + SPBHID), got %d", fake.SetCallCount())
-	}
-}
-
-func TestRedisLB_LoadOrStoreHLS_FirstSetFails(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturns(statusCmd(fmt.Errorf("boom")))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadOrStoreHLS(context.Background(), "url1", &stubHLS{spbhid: "abc"})
-	if err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Fatalf("expected error, got %v", err)
-	}
-}
-
-func TestRedisLB_LoadOrStoreHLS_SecondSetFails(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturnsOnCall(0, statusCmd(nil))
-	fake.SetReturnsOnCall(1, statusCmd(fmt.Errorf("second boom")))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadOrStoreHLS(context.Background(), "url1", &stubHLS{spbhid: "abc"})
-	if err == nil || !strings.Contains(err.Error(), "second boom") {
-		t.Fatalf("expected error, got %v", err)
-	}
-}
 
 func TestRedisLB_StoreWebRTC_Success(t *testing.T) {
 	fake := &redisclientfakes.FakeRedisClient{}
@@ -743,8 +674,6 @@ func TestRedisLB_KeyHelpers(t *testing.T) {
 			}{
 				{lb.redisKeyUfrag("u"), tc.wantPrefix + "srs-proxy-ufrag:u"},
 				{lb.redisKeyRTC("url"), tc.wantPrefix + "srs-proxy-rtc:url"},
-				{lb.redisKeySPBHID("s"), tc.wantPrefix + "srs-proxy-spbhid:s"},
-				{lb.redisKeyHLS("url"), tc.wantPrefix + "srs-proxy-hls:url"},
 				{lb.redisKeyURL("url"), tc.wantPrefix + "srs-proxy-url:url"},
 				{lb.redisKeyServer("id"), tc.wantPrefix + "srs-proxy-server:id"},
 				{lb.redisKeyServers(), tc.wantPrefix + "srs-proxy-all-servers"},

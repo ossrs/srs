@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 
@@ -53,6 +54,13 @@ type ProxyEnvironment interface {
 	OriginServerTTL() string
 	// How long a WebRTC session lives after the client's last packet.
 	RTCSessionTTL() string
+	// How long an HLS session lives after the viewer's last request.
+	HLSSessionTTL() string
+	// The URLs of each hook, separated by spaces; empty calls none.
+	HooksOnPublish() string
+	HooksOnUnpublish() string
+	HooksOnPlay() string
+	HooksOnStop() string
 	// The default backend server is for debugging.
 	DefaultBackendEnabled() string
 	DefaultBackendIP() string
@@ -161,6 +169,26 @@ func (e *proxyEnvironment) OriginServerTTL() string {
 
 func (e *proxyEnvironment) RTCSessionTTL() string {
 	return getEnv("PROXY_RTC_SESSION_TTL")
+}
+
+func (e *proxyEnvironment) HLSSessionTTL() string {
+	return getEnv("PROXY_HLS_SESSION_TTL")
+}
+
+func (e *proxyEnvironment) HooksOnPublish() string {
+	return getEnv("PROXY_HOOKS_ON_PUBLISH")
+}
+
+func (e *proxyEnvironment) HooksOnUnpublish() string {
+	return getEnv("PROXY_HOOKS_ON_UNPUBLISH")
+}
+
+func (e *proxyEnvironment) HooksOnPlay() string {
+	return getEnv("PROXY_HOOKS_ON_PLAY")
+}
+
+func (e *proxyEnvironment) HooksOnStop() string {
+	return getEnv("PROXY_HOOKS_ON_STOP")
 }
 
 func (e *proxyEnvironment) DefaultBackendEnabled() string {
@@ -304,6 +332,11 @@ func buildDefaultEnvironmentVariables(ctx context.Context) {
 	setEnvDefault("PROXY_DEFAULT_BACKEND_RTC", "8000")
 	setEnvDefault("PROXY_DEFAULT_BACKEND_SRT", "10080")
 
+	setEnvDefault("PROXY_HOOKS_ON_PUBLISH", "")
+	setEnvDefault("PROXY_HOOKS_ON_UNPUBLISH", "")
+	setEnvDefault("PROXY_HOOKS_ON_PLAY", "")
+	setEnvDefault("PROXY_HOOKS_ON_STOP", "")
+
 	logger.Debug(ctx, "load .env as GO_PPROF=%v, "+
 		"PROXY_FORCE_QUIT_TIMEOUT=%v, PROXY_GRACE_QUIT_TIMEOUT=%v, "+
 		"PROXY_HTTP_API=%v, PROXY_HTTP_SERVER=%v, PROXY_RTMP_SERVER=%v, "+
@@ -314,7 +347,8 @@ func buildDefaultEnvironmentVariables(ctx context.Context) {
 		"PROXY_DEFAULT_BACKEND_RTC=%v, PROXY_DEFAULT_BACKEND_SRT=%v, "+
 		"PROXY_LOAD_BALANCER_TYPE=%v, PROXY_REDIS_HOST=%v, PROXY_REDIS_PORT=%v, "+
 		"PROXY_REDIS_PASSWORD=%v, PROXY_REDIS_DB=%v, PROXY_REDIS_KEY_PREFIX=%v, "+
-		"PROXY_ORIGIN_SERVER_TTL=%v",
+		"PROXY_ORIGIN_SERVER_TTL=%v, PROXY_HLS_SESSION_TTL=%v, PROXY_HOOKS_ON_PUBLISH=%v, "+
+		"PROXY_HOOKS_ON_UNPUBLISH=%v, PROXY_HOOKS_ON_PLAY=%v, PROXY_HOOKS_ON_STOP=%v",
 		getEnv("GO_PPROF"),
 		getEnv("PROXY_FORCE_QUIT_TIMEOUT"), getEnv("PROXY_GRACE_QUIT_TIMEOUT"),
 		getEnv("PROXY_HTTP_API"), getEnv("PROXY_HTTP_SERVER"), getEnv("PROXY_RTMP_SERVER"),
@@ -325,11 +359,30 @@ func buildDefaultEnvironmentVariables(ctx context.Context) {
 		getEnv("PROXY_DEFAULT_BACKEND_RTC"), getEnv("PROXY_DEFAULT_BACKEND_SRT"),
 		getEnv("PROXY_LOAD_BALANCER_TYPE"), getEnv("PROXY_REDIS_HOST"), getEnv("PROXY_REDIS_PORT"),
 		getEnv("PROXY_REDIS_PASSWORD"), getEnv("PROXY_REDIS_DB"), getEnv("PROXY_REDIS_KEY_PREFIX"),
-		getEnv("PROXY_ORIGIN_SERVER_TTL"),
+		getEnv("PROXY_ORIGIN_SERVER_TTL"), getEnv("PROXY_HLS_SESSION_TTL"), getEnv("PROXY_HOOKS_ON_PUBLISH"),
+		getEnv("PROXY_HOOKS_ON_UNPUBLISH"), getEnv("PROXY_HOOKS_ON_PLAY"), getEnv("PROXY_HOOKS_ON_STOP"),
 	)
 }
 
 func (e *proxyEnvironment) validate() error {
+	if err := e.validateHooks(); err != nil {
+		return err
+	}
+	return e.validateHTTPAPIAuth()
+}
+
+func (e *proxyEnvironment) validateHooks() error {
+	for _, key := range []string{"PROXY_HOOKS_ON_PUBLISH", "PROXY_HOOKS_ON_UNPUBLISH", "PROXY_HOOKS_ON_PLAY", "PROXY_HOOKS_ON_STOP"} {
+		for _, hook := range strings.Fields(getEnv(key)) {
+			if u, err := url.Parse(hook); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return errors.Errorf("invalid %v=%v, %v must be an http or https URL", key, getEnv(key), hook)
+			}
+		}
+	}
+	return nil
+}
+
+func (e *proxyEnvironment) validateHTTPAPIAuth() error {
 	if e.HttpAPIAuthEnabled() != "on" {
 		return nil
 	}

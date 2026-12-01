@@ -193,42 +193,6 @@ func (v *redisLoadBalancer) Pick(ctx context.Context, streamURL string) (*Origin
 	return &server, nil
 }
 
-func (v *redisLoadBalancer) LoadHLSBySPBHID(ctx context.Context, spbhid string) (HLSPlayStream, error) {
-	key := v.redisKeySPBHID(spbhid)
-
-	b, err := v.rdb.Get(ctx, key).Bytes()
-	if err != nil {
-		return nil, errors.Wrapf(err, "get key=%v HLS", key)
-	}
-
-	var actual map[string]interface{}
-	if err := json.Unmarshal(b, &actual); err != nil {
-		return nil, errors.Wrapf(err, "unmarshal key=%v HLS %v", key, string(b))
-	}
-
-	// JSON cannot rebuild the concrete type behind the interface.
-	return nil, errors.Errorf("Redis load balancer cannot deserialize interface types")
-}
-
-func (v *redisLoadBalancer) LoadOrStoreHLS(ctx context.Context, streamURL string, value HLSPlayStream) (HLSPlayStream, error) {
-	b, err := json.Marshal(value)
-	if err != nil {
-		return nil, errors.Wrapf(err, "marshal HLS %v", value)
-	}
-
-	key := v.redisKeyHLS(streamURL)
-	if err = v.rdb.Set(ctx, key, b, HLSAliveDuration).Err(); err != nil {
-		return nil, errors.Wrapf(err, "set key=%v HLS %v", key, value)
-	}
-
-	key2 := v.redisKeySPBHID(value.GetSPBHID())
-	if err := v.rdb.Set(ctx, key2, b, HLSAliveDuration).Err(); err != nil {
-		return nil, errors.Wrapf(err, "set key=%v HLS %v", key2, value)
-	}
-
-	return value, nil
-}
-
 func (v *redisLoadBalancer) StoreWebRTC(ctx context.Context, streamURL string, value RTCConnection) error {
 	b, err := json.Marshal(value)
 	if err != nil {
@@ -276,14 +240,6 @@ func (v *redisLoadBalancer) redisKeyUfrag(ufrag string) string {
 
 func (v *redisLoadBalancer) redisKeyRTC(streamURL string) string {
 	return v.redisKey(fmt.Sprintf("srs-proxy-rtc:%v", streamURL))
-}
-
-func (v *redisLoadBalancer) redisKeySPBHID(spbhid string) string {
-	return v.redisKey(fmt.Sprintf("srs-proxy-spbhid:%v", spbhid))
-}
-
-func (v *redisLoadBalancer) redisKeyHLS(streamURL string) string {
-	return v.redisKey(fmt.Sprintf("srs-proxy-hls:%v", streamURL))
 }
 
 func (v *redisLoadBalancer) redisKeyURL(streamURL string) string {

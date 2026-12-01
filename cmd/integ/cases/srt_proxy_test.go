@@ -5,16 +5,10 @@
 package cases
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"net"
-	"net/http"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -49,10 +43,6 @@ const srtProxyTTL = 400 * time.Millisecond
 // stream nobody publishes after that long.
 const srtProxyIdle = 2 * time.Second
 
-// srtProxyListeners are the proxy's listeners, each on a port of its own:
-// it starts them all.
-var srtProxyListeners = []string{"PROXY_RTMP_SERVER", "PROXY_HTTP_API", "PROXY_HTTP_SERVER", "PROXY_WEBRTC_SERVER", "PROXY_SRT_SERVER", "PROXY_SYSTEM_API"}
-
 // TestTimer_Srt_Proxy checks SRT through the Go proxy, which relays each
 // connection's UDP to the origin its load balancer picks for the stream:
 //   - gosrt, libsrt v1.5.7 and FFmpeg publish through the proxy, and a gosrt
@@ -81,7 +71,7 @@ func TestTimer_Srt_Proxy(t *testing.T) {
 	cfg.Listeners = append(cfg.Listeners, server.RTMP)
 	origin1, origin2 := server.Group(t, cfg), server.Group(t, cfg)
 
-	one := startSRTProxy(t, bin, "one", nil)
+	one := startProxy(t, bin, "one", nil)
 	one.register(t, origin1, "origin1")
 
 	for _, cl := range []srt.Client{srt.GoSRT, srt.Libsrt, srt.FFmpeg} {
@@ -129,7 +119,7 @@ func TestTimer_Srt_Proxy(t *testing.T) {
 		})
 	}
 
-	two := startSRTProxy(t, bin, "two", map[string]string{"PROXY_ORIGIN_SERVER_TTL": srtProxyTTL.String()})
+	two := startProxy(t, bin, "two", map[string]string{"PROXY_ORIGIN_SERVER_TTL": srtProxyTTL.String()})
 	check.Case(t, "TwoOrigins", check.Timer, func(c *check.C) {
 		name := streamName(c)
 		first, second := name+"-1", name+"-2"
@@ -171,7 +161,7 @@ func TestTimer_Srt_Proxy(t *testing.T) {
 			}
 			stream := streamName(c)
 			play := dialSRTAt(c, srt.GoSRT, redisB.srtAddr(), srt.Options{StreamID: srtID("live/"+stream, "request")})
-			origin, other := srtProxyOriginOf(c, stream, origin1, origin2)
+			origin, other := proxyOriginOf(c, "on_play", stream, origin1, origin2)
 			publishSRTInterop(c, cl, redisA.srtAddr(), srt.Options{StreamID: srtID("live/"+stream, "publish")})
 			waitHook(c, origin, "on_publish", stream)
 			checkSRTPlayed(c, srtAnalyze(c, play))
@@ -179,7 +169,7 @@ func TestTimer_Srt_Proxy(t *testing.T) {
 		})
 	}
 
-	stall := startSRTProxy(t, bin, "stall", nil)
+	stall := startProxy(t, bin, "stall", nil)
 	stall.register(t, origin1, "origin1")
 	check.Case(t, "ConclusionRepeated", check.Timer, func(c *check.C) {
 		stream := streamName(c)
@@ -213,80 +203,10 @@ func TestTimer_Srt_Proxy(t *testing.T) {
 	})
 }
 
-// srtProxy is a running srs-proxy, with each listener on a port of its own.
-type srtProxy struct {
-	ports map[string]int
-}
-
-// startSRTProxy starts the proxy bin, with the memory load balancer unless
-// env says another, and stops it when the group ends; its log is shown when
-// the group fails.
-func startSRTProxy(t *testing.T, bin, name string, env map[string]string) *srtProxy {
-	t.Helper()
-	p := &srtProxy{ports: map[string]int{}}
-	// The proxy serves its static files from a dir that must exist, by
-	// default ./trunk/research of the repository.
-	vars := append(os.Environ(), "PROXY_LOAD_BALANCER_TYPE=memory", "PROXY_STATIC_FILES="+t.TempDir())
-	for _, k := range srtProxyListeners {
-		p.ports[k] = server.ReservePort(t)
-		vars = append(vars, k+"="+strconv.Itoa(p.ports[k]))
-	}
-	for k, v := range env {
-		vars = append(vars, k+"="+v)
-	}
-
-	logPath := filepath.Join(t.TempDir(), name+".log")
-	log, err := os.Create(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(bin)
-	cmd.Env, cmd.Stdout, cmd.Stderr = vars, log, log
-	if err := cmd.Start(); err != nil {
-		log.Close()
-		t.Fatalf("start the proxy %v: %v", bin, err)
-	}
-	done := make(chan struct{})
-	go func() {
-		cmd.Wait()
-		close(done)
-	}()
-	t.Cleanup(func() {
-		cmd.Process.Kill()
-		<-done
-		log.Close()
-		if t.Failed() {
-			srtProxyLogTo(t, name, logPath)
-		}
-	})
-
-	// The proxy starts every listener before its system API.
-	url := "http://" + srtLocal(p.ports["PROXY_SYSTEM_API"]) + "/api/v1/versions"
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		select {
-		case <-done:
-			srtProxyLogTo(t, name, logPath)
-			t.Fatalf("the proxy %v exited", name)
-		default:
-		}
-		if res, err := httpClient.Get(url); err == nil {
-			res.Body.Close()
-			if res.StatusCode == http.StatusOK {
-				return p
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the proxy %v did not answer %v in 5s", name, url)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
 // startSRTProxyRedis starts two proxies that share Redis, at $SRT_PROXY_REDIS
 // with the keys of $SRT_PROXY_REDIS_PREFIX, and registers both origins
 // with them; nil when Redis is not set.
-func startSRTProxyRedis(t *testing.T, bin string, origins ...*server.Server) (*srtProxy, *srtProxy) {
+func startSRTProxyRedis(t *testing.T, bin string, origins ...*server.Server) (*proxyServer, *proxyServer) {
 	t.Helper()
 	addr, prefix := os.Getenv(srtProxyRedisEnv), os.Getenv(srtProxyPrefixEnv)
 	if addr == "" || prefix == "" {
@@ -303,76 +223,14 @@ func startSRTProxyRedis(t *testing.T, bin string, origins ...*server.Server) (*s
 		"PROXY_REDIS_DB":           "0",
 		"PROXY_REDIS_KEY_PREFIX":   prefix,
 	}
-	a, b := startSRTProxy(t, bin, "redisA", env), startSRTProxy(t, bin, "redisB", env)
+	a, b := startProxy(t, bin, "redisA", env), startProxy(t, bin, "redisB", env)
 	for i, o := range origins {
 		a.register(t, o, "origin"+strconv.Itoa(i+1))
 	}
 	return a, b
 }
 
-// srtProxyLogTo shows the last lines of a proxy's log.
-func srtProxyLogTo(t *testing.T, name, path string) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Logf("the proxy %v log: %v", name, err)
-		return
-	}
-	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-	if len(lines) > 40 {
-		lines = lines[len(lines)-40:]
-	}
-	t.Logf("the proxy %v log, last %v lines:\n%v", name, len(lines), strings.Join(lines, "\n"))
-}
-
 // srtAddr is the address of the proxy's SRT listener.
-func (p *srtProxy) srtAddr() string {
+func (p *proxyServer) srtAddr() string {
 	return srtLocal(p.ports["PROXY_SRT_SERVER"])
-}
-
-// register registers an origin with the proxy as id, as its heartbeat does:
-// its RTMP, API and SRT ports on 127.0.0.1.
-func (p *srtProxy) register(t interface {
-	Helper()
-	Fatalf(format string, args ...any)
-}, origin *server.Server, id string) {
-	t.Helper()
-	body, err := json.Marshal(map[string]any{
-		"ip": "127.0.0.1", "server": id, "service": id, "pid": strconv.Itoa(origin.PID()), "device_id": id,
-		"rtmp": []string{strconv.Itoa(origin.Ports[server.RTMP])},
-		"api":  []string{strconv.Itoa(origin.Ports[server.HTTPAPI])},
-		"srt":  []string{strconv.Itoa(origin.Ports[server.SRT])},
-	})
-	if err != nil {
-		t.Fatalf("register %v: %v", id, err)
-	}
-	url := "http://" + srtLocal(p.ports["PROXY_SYSTEM_API"]) + "/api/v1/srs/register"
-	res, err := httpClient.Post(url, "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("register %v: %v", id, err)
-	}
-	defer res.Body.Close()
-	var reply struct {
-		Code int `json:"code"`
-	}
-	if err := json.NewDecoder(res.Body).Decode(&reply); err != nil || res.StatusCode != http.StatusOK || reply.Code != 0 {
-		t.Fatalf("register %v: status %v, code %v, err %v", id, res.StatusCode, reply.Code, err)
-	}
-}
-
-// srtProxyOriginOf is the origin that got a player of a stream, by its
-// on_play, and the other one.
-func srtProxyOriginOf(c *check.C, stream string, a, b *server.Server) (*server.Server, *server.Server) {
-	c.Helper()
-	deadline := time.Now().Add(check.Scaled(time.Second))
-	for time.Now().Before(deadline) {
-		if len(a.Hooks.Requests(mock.Match{Action: "on_play", Stream: stream})) > 0 {
-			return a, b
-		}
-		if len(b.Hooks.Requests(mock.Match{Action: "on_play", Stream: stream})) > 0 {
-			return b, a
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	c.Fatalf("no origin got the player of %v", stream)
-	return nil, nil
 }

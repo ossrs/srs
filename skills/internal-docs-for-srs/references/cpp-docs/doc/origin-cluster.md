@@ -287,6 +287,42 @@ environment variables:
 > Note: The default backend origin server, is designed for any RTMP server like nginx-rtmp, it does not
 > require the origin server to register to the proxy server.
 
+The HTTP hooks of the proxy, see [HTTP Hooks](#http-hooks):
+
+* `PROXY_HOOKS_ON_PUBLISH`, `PROXY_HOOKS_ON_UNPUBLISH`, `PROXY_HOOKS_ON_PLAY` and `PROXY_HOOKS_ON_STOP`: The URLs of each hook, separated by spaces. Default: empty, no hook.
+* `PROXY_HLS_SESSION_TTL`: How long an HLS viewer lives after its last request, before its `on_stop`, see [HLS](#hls). Default: `120s`
+
+## HTTP Hooks
+
+The proxy can check its clients with HTTP hooks of its own, as SRS does with `http_hooks`:
+
+```bash
+env PROXY_HOOKS_ON_PUBLISH=http://127.0.0.1:8085/api/v1/streams \
+    PROXY_HOOKS_ON_UNPUBLISH=http://127.0.0.1:8085/api/v1/streams \
+    PROXY_HOOKS_ON_PLAY=http://127.0.0.1:8085/api/v1/sessions \
+    PROXY_HOOKS_ON_STOP=http://127.0.0.1:8085/api/v1/sessions \
+    ./bin/srs-proxy
+```
+
+* **Every protocol** — RTMP, HTTP-FLV, HTTP-TS, HLS, WebRTC (WHIP and WHEP) and SRT.
+* **`on_publish` and `on_play`** — before a client reaches the origin, the proxy posts to each URL in order. A URL that refuses the client refuses it: RTMP is disconnected, HTTP, HLS, WHIP and WHEP get `403 Forbidden`, and an SRT caller is rejected in the handshake.
+* **`on_unpublish` and `on_stop`** — once an allowed client ends, the proxy posts to each URL; a failure is only logged. A WebRTC session ends by its DELETE or after `PROXY_RTC_SESSION_TTL` with no packet, an SRT connection by its shutdown or after 30 seconds with no packet, and an HLS viewer after `PROXY_HLS_SESSION_TTL` with no request.
+* **HLS** — `on_play` comes with the first playlist request of a viewer's session, see [HLS](#hls).
+* **Body and reply** — those of SRS: `action`, `client_id`, `type` (such as `fmle-publish`, `rtmp-play`, `flv-play`, `hls-play`, `rtc-publish` or `srt-play`), `ip`, `vhost`, `app`, `stream`, `tcUrl`, `param` and `stream_url`. HTTP 200 with `0` or a JSON object with `"code": 0` allows the client; anything else, or no reply within 5 seconds, refuses it.
+
+The proxy's hooks and the origin's `http_hooks` are independent: configure one of them, or both to check a client twice.
+
+## HLS
+
+The proxy serves each HLS viewer as a session of its own, as SRS does with `hls_ctx on`:
+
+* **Start** — a playlist request without a session starts one: the proxy calls `on_play`, then redirects the player to the same playlist with the session's `spbhid`, such as `livestream.m3u8?spbhid=xxx`. Players follow the redirect.
+* **Segments** — the proxy adds the `spbhid` to each segment URL of the playlist, so the viewer's segment requests find its session. A segment request with an unknown `spbhid` gets `404 Not Found`.
+* **End** — a session ends after `PROXY_HLS_SESSION_TTL` with no request, and the proxy calls `on_stop`.
+* **One mode** — the proxy always serves HLS this way, with or without hooks. It has no mode like `hls_ctx off` and `hls_ts_ctx off` of SRS, which serve plain URLs, so every segment URL is unique to its viewer, and an HLS cache, such as NGINX, in front of the proxy always misses.
+* **No cache** — the proxy caches no playlist or segment: it forwards each request to the origin.
+* **One proxy** — a session lives on the proxy that started it, so a player's requests must reach the same proxy, even with Redis.
+
 ## Authentication
 
 Configure the proxy registration API with:

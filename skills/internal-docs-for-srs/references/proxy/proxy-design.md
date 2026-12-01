@@ -65,3 +65,19 @@ Edge Servers → Proxy Servers → Origin Servers
 ```
 
 > **Note**: Future edge servers will be implemented as proxy servers with caching enabled, creating a unified architecture where the same codebase serves both proxy and edge roles. The edge cache aggregates viewer connections, so thousands of viewers can watch the same stream while only requesting it once from upstream.
+
+## HTTP Hooks
+
+With `PROXY_HOOKS_ON_*`, the proxy calls HTTP hooks like those of SRS for every client it serves, of any protocol:
+
+```
+Client --> Proxy --on_publish / on_play--> Hook server   (may refuse the client)
+             |
+             +--> Origin
+             |
+           (client ends) --on_unpublish / on_stop--> Hook server
+```
+
+- **Start** — `on_publish` or `on_play` comes before the client reaches the origin, and a refusal stops it there.
+- **End** — every allowed client gets one `on_unpublish` or `on_stop`, when it closes or, for the protocols without a close, WebRTC, SRT and HLS, when it goes silent.
+- **HLS sessions** — each HLS viewer is a session of its own, named by the `spbhid` the proxy adds to its URLs, as SRS names one by `hls_ctx`.
