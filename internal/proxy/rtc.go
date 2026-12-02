@@ -148,27 +148,28 @@ func (v *webRTCProxyServer) HandleApiForWHIP(ctx context.Context, w http.Respons
 	}
 
 	// A DELETE ends a session, which its start already checked.
-	endHook := func() {}
+	var hookClient *hooks.Client
 	if r.Method != http.MethodDelete {
 		client, err := newHTTPHookClient(ctx, r, "rtc-publish")
 		if err != nil {
 			return errors.Wrapf(err, "hook client of %v", fullURL)
 		}
-		if endHook, err = v.hooks.Start(ctx, client); err != nil {
+		if err = v.hooks.Allow(ctx, client); err != nil {
 			logger.Warn(ctx, "WebRTC WHIP of %v refused by hook, %+v", streamURL, err)
 			http.Error(w, "refused by hook", http.StatusForbidden)
 			return nil
 		}
+		hookClient = client
 	}
 
 	backend, err := v.loadBalancer.Pick(ctx, streamURL)
 	if err != nil {
-		endHook()
+		v.hooks.End(ctx, hookClient)
 		return errors.Wrapf(err, "pick backend for %v", streamURL)
 	}
 
-	if err = v.proxyApiToBackend(ctx, w, r, backend, string(remoteSDPOffer), streamURL, endHook); err != nil {
-		endHook()
+	if err = v.proxyApiToBackend(ctx, w, r, backend, string(remoteSDPOffer), streamURL, hookClient); err != nil {
+		v.hooks.End(ctx, hookClient)
 		return errors.Wrapf(err, "serve %v with %v by backend %+v", fullURL, streamURL, backend)
 	}
 
@@ -197,27 +198,28 @@ func (v *webRTCProxyServer) HandleApiForWHEP(ctx context.Context, w http.Respons
 	}
 
 	// A DELETE ends a session, which its start already checked.
-	endHook := func() {}
+	var hookClient *hooks.Client
 	if r.Method != http.MethodDelete {
 		client, err := newHTTPHookClient(ctx, r, "rtc-play")
 		if err != nil {
 			return errors.Wrapf(err, "hook client of %v", fullURL)
 		}
-		if endHook, err = v.hooks.Start(ctx, client); err != nil {
+		if err = v.hooks.Allow(ctx, client); err != nil {
 			logger.Warn(ctx, "WebRTC WHEP of %v refused by hook, %+v", streamURL, err)
 			http.Error(w, "refused by hook", http.StatusForbidden)
 			return nil
 		}
+		hookClient = client
 	}
 
 	backend, err := v.loadBalancer.Pick(ctx, streamURL)
 	if err != nil {
-		endHook()
+		v.hooks.End(ctx, hookClient)
 		return errors.Wrapf(err, "pick backend for %v", streamURL)
 	}
 
-	if err = v.proxyApiToBackend(ctx, w, r, backend, string(remoteSDPOffer), streamURL, endHook); err != nil {
-		endHook()
+	if err = v.proxyApiToBackend(ctx, w, r, backend, string(remoteSDPOffer), streamURL, hookClient); err != nil {
+		v.hooks.End(ctx, hookClient)
 		return errors.Wrapf(err, "serve %v with %v by backend %+v", fullURL, streamURL, backend)
 	}
 
@@ -226,7 +228,7 @@ func (v *webRTCProxyServer) HandleApiForWHEP(ctx context.Context, w http.Respons
 
 func (v *webRTCProxyServer) proxyApiToBackend(
 	ctx context.Context, w http.ResponseWriter, r *http.Request, backend *lb.OriginServer,
-	remoteSDPOffer string, streamURL string, endHook func(),
+	remoteSDPOffer string, streamURL string, hookClient *hooks.Client,
 ) error {
 	backendURL, err := v.backendURL(backend, r)
 	if err != nil {
@@ -308,7 +310,7 @@ func (v *webRTCProxyServer) proxyApiToBackend(
 		c.loadBalancer = v.loadBalancer
 		c.StreamURL, c.Ufrag = streamURL, icePair.Ufrag()
 		c.deleteToken = location.Query().Get("token")
-		c.endHook = endHook
+		c.hookClient = hookClient
 		c.dialBackendUDP = v.dialBackendUDP
 		c.Initialize(ctx, v.listener)
 
@@ -472,8 +474,9 @@ type rtcConnection struct {
 	Ufrag     string `json:"ufrag"`
 	// From the Location of the answer, which only the client holds.
 	deleteToken string
-	// Calls the client's on_unpublish or on_stop once the session closes.
-	endHook func()
+	// The client that the hook allowed, which gets on_unpublish or on_stop when
+	// the session closes.
+	hookClient *hooks.Client
 
 	// An interface, so tests can inject a fake.
 	listenerUDP net.PacketConn
@@ -509,7 +512,7 @@ type rtcCacheEntry struct {
 }
 
 func newRTCConnection(opts ...func(*rtcConnection)) *rtcConnection {
-	v := &rtcConnection{lastPacketAt: clock.Now(), endHook: func() {}}
+	v := &rtcConnection{lastPacketAt: clock.Now()}
 
 	// DialContext lets ctx abort the DNS lookup; UDP has no handshake.
 	v.dialBackendUDP = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
@@ -681,7 +684,7 @@ func (v *webRTCProxyServer) closeConnection(ctx context.Context, c *rtcConnectio
 	if !c.Close() {
 		return
 	}
-	c.endHook()
+	v.hooks.End(ctx, c.hookClient)
 
 	if err := v.loadBalancer.DeleteWebRTC(ctx, c.StreamURL, c); err != nil {
 		logger.Warn(ctx, "delete WebRTC %v of %v failed, err=%v", c.Ufrag, c.StreamURL, err)

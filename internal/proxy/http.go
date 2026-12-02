@@ -276,11 +276,11 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 			if strings.HasSuffix(r.URL.Path, ".flv") {
 				hookType = "flv-play"
 			}
-			endHook, ok := v.startHTTPPlayer(playerCtx, w, r, hookType)
+			hookClient, ok := v.allowHTTPPlayer(playerCtx, w, r, hookType)
 			if !ok {
 				return
 			}
-			defer endHook()
+			defer v.hooks.End(playerCtx, hookClient)
 
 			v.newFlvTsConn(playerCtx).ServeHTTP(w, r)
 			return
@@ -314,15 +314,14 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 	return nil
 }
 
-// Calls the start hook of an HTTP player, and refuses it with 403. Returns the
-// end hook of an allowed player.
 // How often the HTTP server looks for HLS sessions past their TTL.
 const hlsIdleCheckInterval = 10 * time.Second
 
-func (v *httpStreamProxyServer) startHTTPPlayer(ctx context.Context, w http.ResponseWriter, r *http.Request, hookType string) (func(), bool) {
-	// A CORS preflight plays nothing.
+// Calls on_play for an HTTP player, and refuses it with 403. Returns the hook
+// client of an allowed player, or nil for a CORS preflight, which plays nothing.
+func (v *httpStreamProxyServer) allowHTTPPlayer(ctx context.Context, w http.ResponseWriter, r *http.Request, hookType string) (*hooks.Client, bool) {
 	if r.Method == http.MethodOptions {
-		return func() {}, true
+		return nil, true
 	}
 
 	client, err := newHTTPHookClient(ctx, r, hookType)
@@ -331,13 +330,12 @@ func (v *httpStreamProxyServer) startHTTPPlayer(ctx context.Context, w http.Resp
 		return nil, false
 	}
 
-	end, err := v.hooks.Start(ctx, client)
-	if err != nil {
+	if err := v.hooks.Allow(ctx, client); err != nil {
 		logger.Warn(ctx, "HTTP player %v refused by hook, %+v", r.URL.Path, err)
 		http.Error(w, "refused by hook", http.StatusForbidden)
 		return nil, false
 	}
-	return end, true
+	return client, true
 }
 
 // The stream URLs of an HTTP stream request by its path alone, and by its path
@@ -389,13 +387,13 @@ func (v *httpStreamProxyServer) serveHLSPlaylist(ctx context.Context, w http.Res
 	}
 
 	sessionCtx := logger.WithContext(ctx)
-	endHook, ok := v.startHTTPPlayer(sessionCtx, w, r, "hls-play")
+	hookClient, ok := v.allowHTTPPlayer(sessionCtx, w, r, "hls-play")
 	if !ok {
 		return
 	}
 
 	session := v.createHLSSession(sessionCtx, streamURL, fullURL)
-	session.endHook = endHook
+	session.hookClient = hookClient
 	v.hlsSessions.Store(session.SRSProxyBackendHLSID, session)
 	logger.Debug(sessionCtx, "HLS session %v starts for %v from %v", session.SRSProxyBackendHLSID, streamURL, r.RemoteAddr)
 
@@ -415,7 +413,7 @@ func (v *httpStreamProxyServer) expireHLSSessions(now time.Time) {
 		}
 		if v.hlsSessions.CompareAndDelete(spbhid, session) {
 			logger.Debug(session.ctx, "HLS session %v of %v ends", spbhid, session.StreamURL)
-			session.endHook()
+			v.hooks.End(session.ctx, session.hookClient)
 		}
 		return true
 	})
@@ -528,8 +526,8 @@ type hlsSession struct {
 	SRSProxyBackendHLSID string
 	StreamURL            string
 	FullURL              string
-	// Calls the viewer's on_stop once the session ends.
-	endHook func()
+	// The viewer that on_play allowed, which gets on_stop when the session ends.
+	hookClient *hooks.Client
 
 	lock          stdSync.Mutex
 	lastRequestAt time.Time
@@ -543,7 +541,6 @@ type hlsSession struct {
 func newHLSSession(opts ...func(*hlsSession)) *hlsSession {
 	v := &hlsSession{
 		buildBackendURL: buildBackendHTTPURL,
-		endHook:         func() {},
 		lastRequestAt:   clock.Now(),
 	}
 	for _, opt := range opts {

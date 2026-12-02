@@ -319,11 +319,10 @@ func (v *rtmpConnection) serve(ctx context.Context, conn net.Conn) error {
 	if err != nil {
 		return errors.Wrapf(err, "hook client, tcUrl=%v, stream=%v", tcUrl, streamName)
 	}
-	endHook, err := v.hooks.Start(ctx, hookClient)
-	if err != nil {
+	if err = v.hooks.Allow(ctx, hookClient); err != nil {
 		return errors.Wrapf(err, "refused by hook, tcUrl=%v, stream=%v", tcUrl, streamName)
 	}
-	defer endHook()
+	defer v.hooks.End(ctx, hookClient)
 
 	backend = v.newBackend(clientType)
 	defer backend.Close()

@@ -109,12 +109,12 @@ func TestHooks_PlayerStartAndEnd(t *testing.T) {
 	srv := newTestHookServer(t)
 	client := testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1:1935/live", "livestream?token=abc")
 
-	end, err := srv.hooks().Start(context.Background(), client)
-	if err != nil {
-		t.Fatalf("start: %+v", err)
+	hooks := srv.hooks()
+	if err := hooks.Allow(context.Background(), client); err != nil {
+		t.Fatalf("allow: %+v", err)
 	}
-	end()
-	end()
+	hooks.End(context.Background(), client)
+	hooks.End(context.Background(), client)
 
 	got := srv.got()
 	if paths := srv.paths(); paths != "/play /stop" {
@@ -135,11 +135,12 @@ func TestHooks_PlayerStartAndEnd(t *testing.T) {
 // A publisher gets on_publish, and its end on_unpublish.
 func TestHooks_PublisherStartAndEnd(t *testing.T) {
 	srv := newTestHookServer(t)
-	end, err := srv.hooks().Start(context.Background(), testRTMPClient(t, "fmle-publish", "rtmp://127.0.0.1/live", "livestream"))
-	if err != nil {
-		t.Fatalf("start: %+v", err)
+	hooks := srv.hooks()
+	client := testRTMPClient(t, "fmle-publish", "rtmp://127.0.0.1/live", "livestream")
+	if err := hooks.Allow(context.Background(), client); err != nil {
+		t.Fatalf("allow: %+v", err)
 	}
-	end()
+	hooks.End(context.Background(), client)
 
 	if paths := srv.paths(); paths != "/publish /unpublish" {
 		t.Fatalf("hooks got %v, want /publish /unpublish", paths)
@@ -179,10 +180,12 @@ func TestHooks_StartRefusedByAnyURL(t *testing.T) {
 	srv.reply("/b", http.StatusOK, `{"code":403}`)
 	hooks := New("", "", srv.URL+"/a "+srv.URL+"/b "+srv.URL+"/c", srv.URL+"/stop")
 
-	end, err := hooks.Start(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream"))
-	if err == nil || !strings.Contains(err.Error(), "code 403") || end != nil {
-		t.Fatalf("start: %v, want refused with code 403 and no end", err)
+	client := testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream")
+	err := hooks.Allow(context.Background(), client)
+	if err == nil || !strings.Contains(err.Error(), "code 403") {
+		t.Fatalf("allow: %v, want refused with code 403", err)
 	}
+	hooks.End(context.Background(), client)
 	if paths := srv.paths(); paths != "/a /b" {
 		t.Fatalf("hooks got %v, want /a /b", paths)
 	}
@@ -211,9 +214,9 @@ func TestHooks_Replies(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			srv := newTestHookServer(t)
 			srv.reply("/play", c.status, c.body)
-			_, err := srv.hooks().Start(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream"))
+			err := srv.hooks().Allow(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream"))
 			if (err == nil) != c.ok {
-				t.Fatalf("start: %v, want ok %v", err, c.ok)
+				t.Fatalf("allow: %v, want ok %v", err, c.ok)
 			}
 		})
 	}
@@ -225,8 +228,8 @@ func TestHooks_UnreachableRefuses(t *testing.T) {
 	hooks := srv.hooks()
 	srv.Close()
 
-	if _, err := hooks.Start(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream")); err == nil {
-		t.Fatal("start with a closed hook server passed, want refused")
+	if err := hooks.Allow(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream")); err == nil {
+		t.Fatal("allow with a closed hook server passed, want refused")
 	}
 }
 
@@ -238,12 +241,12 @@ func TestHooks_EndFailureCallsTheNext(t *testing.T) {
 	hooks := New("", "", "", srv.URL+"/a "+srv.URL+"/b")
 
 	ctx, cancel := context.WithCancel(context.Background())
-	end, err := hooks.Start(ctx, testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream"))
-	if err != nil {
-		t.Fatalf("start: %+v", err)
+	client := testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream")
+	if err := hooks.Allow(ctx, client); err != nil {
+		t.Fatalf("allow: %+v", err)
 	}
 	cancel()
-	end()
+	hooks.End(ctx, client)
 
 	if paths := srv.paths(); paths != "/a /b" {
 		t.Fatalf("hooks got %v, want /a /b", paths)
@@ -252,9 +255,11 @@ func TestHooks_EndFailureCallsTheNext(t *testing.T) {
 
 // Without URLs the hooks send nothing and allow every client.
 func TestHooks_NoURLs(t *testing.T) {
-	end, err := New("", " ", "", "").Start(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream"))
-	if err != nil {
-		t.Fatalf("start: %+v", err)
+	hooks := New("", " ", "", "")
+	client := testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream")
+	if err := hooks.Allow(context.Background(), client); err != nil {
+		t.Fatalf("allow: %+v", err)
 	}
-	end()
+	hooks.End(context.Background(), client)
+	hooks.End(context.Background(), nil)
 }

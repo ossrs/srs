@@ -84,8 +84,8 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
 - Checks every client of every protocol with the body and reply of the SRS
   `http_hooks`: `on_publish` or `on_play` before it reaches the origin, which
   may refuse it, and one `on_unpublish` or `on_stop` when it ends.
-- `Hooks.Start` returns the end hook, which each server calls when its client
-  ends: an RTMP or HTTP connection closes, a WebRTC session closes, an SRT
+- `Hooks.Allow` asks the start hook, and each server keeps the allowed client
+  and calls `Hooks.End` when it ends: an RTMP or HTTP connection closes, a WebRTC session closes, an SRT
   connection gets its shutdown or goes silent for 30s, or an HLS session ends.
 - The env is in [origin-cluster.md](../cpp-docs/doc/origin-cluster.md#http-hooks).
 

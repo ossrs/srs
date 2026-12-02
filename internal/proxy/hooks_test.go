@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -531,13 +530,14 @@ func TestSRTHooks_ShutdownClosesTheConnection(t *testing.T) {
 	f := newSRTServerFixture()
 	f.server.listener = f.listener
 
-	var ended atomic.Int32
+	h := newProxyTestHooks(t, `{"code":0}`)
+	publisher := allowedSRTPublisher(t, h)
 	backend := newFakeBackendUDP()
 	conn := NewSRTConnection(func(c *SRTConnection) {
 		c.ctx = logger.WithContext(context.Background())
 		c.backendUDP = backend
 		c.socketID = 0x2222
-		c.endHook = func() { ended.Add(1) }
+		c.hooks, c.hookClient = h.hooks(), publisher
 	})
 	f.server.sockets.Store(0x1111, conn)
 	f.server.sockets.Store(0x2222, conn)
@@ -554,9 +554,11 @@ func TestSRTHooks_ShutdownClosesTheConnection(t *testing.T) {
 	if got := <-backend.writes; string(got) != string(shutdown) {
 		t.Fatal("the backend did not get the shutdown")
 	}
-	if !backend.closed.Load() || ended.Load() != 1 {
-		t.Fatalf("backend closed %v, end hooks %v, want closed and 1", backend.closed.Load(), ended.Load())
+	if !backend.closed.Load() {
+		t.Fatal("the backend is not closed")
 	}
+	h.next(t, "on_unpublish", nil)
+	h.none(t)
 	f.server.sockets.Range(func(socketID uint32, c *SRTConnection) bool {
 		if c == conn {
 			t.Fatalf("socket 0x%x of the closed connection left", socketID)
@@ -569,21 +571,19 @@ func TestSRTHooks_ShutdownClosesTheConnection(t *testing.T) {
 // kept.
 func TestSRTHooks_IdleConnectionCloses(t *testing.T) {
 	f := newSRTServerFixture()
-	var ended atomic.Int32
+	h := newProxyTestHooks(t, `{"code":0}`)
+	publisher := allowedSRTPublisher(t, h)
 	idle := NewSRTConnection(func(c *SRTConnection) {
 		c.ctx = logger.WithContext(context.Background())
-		c.endHook = func() { ended.Add(1) }
+		c.hooks, c.hookClient = h.hooks(), publisher
 	})
 	f.server.sockets.Store(1, idle)
 
 	f.server.closeIdleConnections(time.Now())
-	if ended.Load() != 0 {
-		t.Fatal("a live connection closed")
-	}
+	h.none(t)
 	f.server.closeIdleConnections(time.Now().Add(f.server.sessionTTL + time.Second))
-	if ended.Load() != 1 {
-		t.Fatalf("end hooks %v, want 1", ended.Load())
-	}
+	h.next(t, "on_unpublish", nil)
+	h.none(t)
 	if _, ok := f.server.sockets.Load(1); ok {
 		t.Fatal("the idle connection is left")
 	}
@@ -622,4 +622,48 @@ func TestSRTHooks_OriginShutdownClosesTheConnection(t *testing.T) {
 	if !f.backend.closed.Load() {
 		t.Fatal("the backend is open after the shutdown")
 	}
+}
+
+// A publisher of live/livestream that on_publish allowed.
+func allowedSRTPublisher(t *testing.T, h *proxyTestHooks) *hooks.Client {
+	t.Helper()
+	client, err := newSRTHookClient(context.Background(), "1.2.3.4:9000", "#!::r=live/livestream,m=publish")
+	if err != nil {
+		t.Fatalf("hook client: %+v", err)
+	}
+	if err := h.hooks().Allow(context.Background(), client); err != nil {
+		t.Fatalf("allow: %+v", err)
+	}
+	h.next(t, "on_publish", nil)
+	return client
+}
+
+// A caller that on_publish allowed resends its conclusion while its origin is
+// not there yet; the hook was already asked, so the caller gets one on_publish
+// and one on_unpublish.
+func TestSRTHooks_RetriedConclusionAsksOnce(t *testing.T) {
+	h := newProxyTestHooks(t, `{"code":0}`)
+	f := newSRTConnFixture()
+	f.conn.hooks = h.hooks()
+	f.lb.PickReturns(nil, errors.New("no origin yet"))
+	addr := &net.UDPAddr{IP: net.ParseIP("1.2.3.4"), Port: 9000}
+
+	hs0 := newHandshake0(0x1111)
+	if _, err := f.conn.HandlePacket(hs0, addr, marshalOrFatal(t, hs0)); err != nil {
+		t.Fatalf("handshake 0: %+v", err)
+	}
+	drainListenerWrite(t, f.listener, addr)
+
+	hs2 := newHandshake2(0x1111, 0x418d5e4e, "#!::r=live/livestream,m=publish")
+	for i := 0; i < 2; i++ {
+		if _, err := f.conn.HandlePacket(hs2, addr, marshalOrFatal(t, hs2)); err == nil {
+			t.Fatalf("conclusion %v with no origin passed", i)
+		}
+	}
+	h.next(t, "on_publish", map[string]any{"stream": "livestream"})
+	h.none(t)
+
+	f.conn.Close()
+	h.next(t, "on_unpublish", map[string]any{"stream": "livestream"})
+	h.none(t)
 }

@@ -249,8 +249,6 @@ type SRTConnection struct {
 	startReader stdSync.Once
 
 	hooks *hooks.Hooks
-	// Calls the client's on_unpublish or on_stop once the connection closes.
-	endHook func()
 	// The answer to a caller that a hook refused, which its retries get again.
 	rejection *SRTHandshakePacket
 	// Closes the connection and removes it from the server.
@@ -260,6 +258,9 @@ type SRTConnection struct {
 	lock         stdSync.Mutex
 	closed       bool
 	lastPacketAt time.Time
+	// The caller that the hook allowed, which gets on_unpublish or on_stop when
+	// the connection closes.
+	hookClient *hooks.Client
 
 	// Tests replace it.
 	dialBackendUDP func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error)
@@ -268,7 +269,6 @@ type SRTConnection struct {
 func NewSRTConnection(opts ...func(*SRTConnection)) *SRTConnection {
 	v := &SRTConnection{
 		hooks:        hooks.New("", "", "", ""),
-		endHook:      func() {},
 		lastPacketAt: clock.Now(),
 	}
 	v.closeByServer = func() { v.Close() }
@@ -300,13 +300,13 @@ func (v *SRTConnection) Close() bool {
 		return false
 	}
 	v.closed = true
-	backendUDP := v.backendUDP
+	backendUDP, hookClient := v.backendUDP, v.hookClient
 	v.lock.Unlock()
 
 	if backendUDP != nil {
 		_ = backendUDP.Close()
 	}
-	v.endHook()
+	v.hooks.End(v.ctx, hookClient)
 	return true
 }
 
@@ -395,19 +395,22 @@ func (v *SRTConnection) handleHandshake(ctx context.Context, pkt *SRTHandshakePa
 	v.handshake2 = pkt
 	logger.Debug(ctx, "SRT Handshake 2: %v, sid=%v", v.handshake2, streamID)
 
-	client, err := newSRTHookClient(ctx, addr.String(), streamID)
-	if err != nil {
-		return errors.Wrapf(err, "hook client of %v", streamID)
+	if v.hookClient == nil {
+		client, err := newSRTHookClient(ctx, addr.String(), streamID)
+		if err != nil {
+			return errors.Wrapf(err, "hook client of %v", streamID)
+		}
+		if err := v.hooks.Allow(ctx, client); err != nil {
+			logger.Warn(ctx, "SRT %v refused by hook, %+v", streamID, err)
+			rejection := *pkt
+			rejection.SocketID, rejection.HandshakeType = pkt.SRTSocketID, srtRejectForbidden
+			v.rejection = &rejection
+			return v.reject(addr)
+		}
+		v.lock.Lock()
+		v.hookClient = client
+		v.lock.Unlock()
 	}
-	endHook, err := v.hooks.Start(ctx, client)
-	if err != nil {
-		logger.Warn(ctx, "SRT %v refused by hook, %+v", streamID, err)
-		rejection := *pkt
-		rejection.SocketID, rejection.HandshakeType = pkt.SRTSocketID, srtRejectForbidden
-		v.rejection = &rejection
-		return v.reject(addr)
-	}
-	v.endHook = endHook
 
 	if err := v.connectBackend(ctx, streamID); err != nil {
 		return errors.Wrapf(err, "connect backend for %v", streamID)

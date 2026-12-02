@@ -18,6 +18,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"srsx/internal/env"
@@ -77,6 +78,9 @@ type Client struct {
 	TcUrl  string
 	// The query of the client's URL, with its leading ?, or empty.
 	Param string
+
+	allowed atomic.Bool
+	ended   sync.Once
 }
 
 // A client of a stream URL, such as __defaultVhost__/live/livestream or
@@ -138,33 +142,43 @@ func (v *Client) streamURL() string {
 	return sid
 }
 
-// Calls on_publish for a publisher, else on_play, and returns the func that
-// calls its on_unpublish or on_stop once, when the client ends. A refused
-// client gets no end hook.
-func (v *Hooks) Start(ctx context.Context, client *Client) (end func(), err error) {
-	start, stop, startAction, stopAction := v.onPlay, v.onStop, "on_play", "on_stop"
+// Calls on_publish for a publisher, else on_play: an error refuses the client.
+func (v *Hooks) Allow(ctx context.Context, client *Client) error {
+	action, urls := "on_play", v.onPlay
 	if client.isPublisher() {
-		start, stop, startAction, stopAction = v.onPublish, v.onUnpublish, "on_publish", "on_unpublish"
+		action, urls = "on_publish", v.onPublish
 	}
 
-	for _, url := range start {
-		if err := v.post(ctx, url, startAction, client); err != nil {
-			return nil, errors.Wrapf(err, "%v %v", startAction, url)
+	for _, url := range urls {
+		if err := v.post(ctx, url, action, client); err != nil {
+			return errors.Wrapf(err, "%v %v", action, url)
 		}
+	}
+	client.allowed.Store(true)
+	return nil
+}
+
+// Calls on_unpublish for a publisher, else on_stop, once for a client that
+// Allow allowed. A nil client, or one never allowed, gets none.
+func (v *Hooks) End(ctx context.Context, client *Client) {
+	if client == nil || !client.allowed.Load() {
+		return
+	}
+
+	action, urls := "on_stop", v.onStop
+	if client.isPublisher() {
+		action, urls = "on_unpublish", v.onUnpublish
 	}
 
 	// The end may come after the client's context is canceled.
-	endCtx := context.WithoutCancel(ctx)
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			for _, url := range stop {
-				if err := v.post(endCtx, url, stopAction, client); err != nil {
-					logger.Warn(endCtx, "Hook %v %v ignored, %+v", stopAction, url, err)
-				}
+	ctx = context.WithoutCancel(ctx)
+	client.ended.Do(func() {
+		for _, url := range urls {
+			if err := v.post(ctx, url, action, client); err != nil {
+				logger.Warn(ctx, "Hook %v %v ignored, %+v", action, url, err)
 			}
-		})
-	}, nil
+		}
+	})
 }
 
 type hookRequest struct {
