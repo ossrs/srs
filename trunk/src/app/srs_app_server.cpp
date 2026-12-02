@@ -1174,6 +1174,11 @@ void SrsServer::resample_kbps()
             continue;
         }
 
+        SrsExecutorCoroutine *peeker = dynamic_cast<SrsExecutorCoroutine *>(c);
+        if (peeker) {
+            continue;
+        }
+
         srs_assert(false);
     }
 

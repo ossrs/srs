@@ -1122,6 +1122,34 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
     server->stat_ = NULL;
 }
 
+// A client on the HTTP port shared with WebRTC over TCP is in the manager as the executor of its peeker
+// until its first bytes arrive.
+VOID TEST(ServerResampleKbpsTest, SkipsClientStillPeeked)
+{
+    MockConnectionManagerForResampleKbps conn_manager;
+    MockStatisticForResampleKbps stat;
+
+    SrsUniquePtr<SrsServer> server(new SrsServer());
+    server->assemble();
+    server->conn_manager_ = &conn_manager;
+    server->stat_ = &stat;
+
+    SrsAsyncClientPeeker *peeker = new SrsAsyncClientPeeker(server.get(), NULL, NULL, "127.0.0.1", 8080);
+    SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(&conn_manager, peeker, peeker, NULL);
+    conn_manager.connections_.push_back(executor);
+
+    server->resample_kbps();
+    EXPECT_EQ(0, stat.kbps_add_delta_count_);
+    EXPECT_EQ(1, stat.kbps_sample_count_);
+
+    conn_manager.connections_.clear();
+    srs_freep(executor);
+    srs_freep(peeker);
+
+    server->conn_manager_ = NULL;
+    server->stat_ = NULL;
+}
+
 // Accepts one client of the server's listener through the acceptor, and returns the client's end.
 static SrsTcpConnection *ai36_accept_client(MockServerTcpAcceptor *acceptor, SrsTcpListener *listener)
 {
