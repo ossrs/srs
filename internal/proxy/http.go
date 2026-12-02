@@ -243,6 +243,15 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 
 	logger.Debug(ctx, "Handle / by %v", addr)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".m3u8") ||
+			strings.HasSuffix(r.URL.Path, ".flv") ||
+			strings.HasSuffix(r.URL.Path, ".ts") {
+			if byPath, byQuery := streamOfPathAndQuery(r); byPath != byQuery {
+				http.Error(w, fmt.Sprintf("query names %v, not %v", byQuery, byPath), http.StatusBadRequest)
+				return
+			}
+		}
+
 		if strings.HasSuffix(r.URL.Path, ".m3u8") {
 			v.serveHLSPlaylist(ctx, w, r)
 			return
@@ -331,6 +340,17 @@ func (v *httpStreamProxyServer) startHTTPPlayer(ctx context.Context, w http.Resp
 	return end, true
 }
 
+// The stream URLs of an HTTP stream request by its path alone, and by its path
+// and its app and stream queries, which SRS ignores for HTTP-FLV, HTTP-TS and
+// HLS.
+func streamOfPathAndQuery(r *http.Request) (byPath, byQuery string) {
+	pathURL := *r.URL
+	pathURL.RawQuery = ""
+	byPath, _ = utils.ConvertURLToStreamURL(&http.Request{URL: &pathURL, Host: r.Host, TLS: r.TLS})
+	byQuery, _ = utils.ConvertURLToStreamURL(r)
+	return
+}
+
 // The hook client of an HTTP request, such as a WHIP, WHEP, HTTP-FLV or HLS
 // request, without the spbhid that the proxy adds to the query.
 func newHTTPHookClient(ctx context.Context, r *http.Request, hookType string) (*hooks.Client, error) {
@@ -358,8 +378,7 @@ func (v *httpStreamProxyServer) serveHLSPlaylist(ctx context.Context, w http.Res
 		return
 	}
 
-	if r.Method == http.MethodOptions {
-		utils.ApiCORS(ctx, w, r)
+	if utils.ApiCORS(ctx, w, r) {
 		return
 	}
 

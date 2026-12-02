@@ -315,6 +315,59 @@ func TestHLSHooks_SessionServesOnlyItsSegments(t *testing.T) {
 	}
 }
 
+func TestHTTPHooks_RefusesQueryOfAnotherStream(t *testing.T) {
+	h := newProxyTestHooks(t, `{"code":0}`)
+	mux, _, lbFake := newHooksMux(t, h)
+	fetched := make(chan string, 16)
+	lbFake.PickReturns(newHLSTestOrigin(t, "secret-0.ts", fetched), nil)
+
+	for _, target := range []string{
+		"/live/secret.flv?app=live&stream=public",
+		"/live/secret.ts?app=live&stream=public",
+		"/live/secret.m3u8?app=live&stream=public",
+		"/live/secret.flv?stream=public",
+		"/live/secret.m3u8?app=other",
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com"+target, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%v: status %v body %q, want 400", target, rec.Code, rec.Body.String())
+		}
+		h.none(t)
+	}
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/live/secret.m3u8?app=live&stream=secret", nil))
+	if rec.Code != http.StatusFound {
+		t.Fatalf("query of the same stream: status %v body %q, want 302", rec.Code, rec.Body.String())
+	}
+	h.next(t, "on_play", map[string]any{"stream": "secret"})
+
+	close(fetched)
+	for path := range fetched {
+		t.Fatalf("origin served %v", path)
+	}
+}
+
+// A browser player on another site follows the redirect only when it allows
+// the player's origin.
+func TestHLSHooks_RedirectAllowsCORS(t *testing.T) {
+	h := newProxyTestHooks(t, `{"code":0}`)
+	mux, _, _ := newHooksMux(t, h)
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/live/livestream.m3u8", nil)
+	req.Header.Set("Origin", "http://player.example.com")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status %v body %q, want 302", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("Access-Control-Allow-Origin %q, want *", got)
+	}
+	h.next(t, "on_play", map[string]any{"stream": "livestream"})
+}
+
 // An origin whose playlists list one segment, and which serves any other path
 // with the path as its body. It sends each path it serves to fetched.
 func newHLSTestOrigin(t *testing.T, segment string, fetched chan<- string) *lb.OriginServer {
