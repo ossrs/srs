@@ -5,7 +5,6 @@ package lb
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math/rand"
 	stdSync "sync"
@@ -19,13 +18,17 @@ import (
 
 type memoryLoadBalancer struct {
 	environment env.ProxyEnvironment
-	servers     sync.Map[string, *OriginServer]
-	picked      sync.Map[string, *OriginServer]
+
+	servers sync.Map[string, *OriginServer]
+	picked  sync.Map[string, *OriginServer]
+
 	rtcLock     stdSync.Mutex
 	rtcSessions map[string]*storedRTCSession
 	rtcEnded    map[string]time.Time
+
 	hlsLock     stdSync.Mutex
 	hlsSessions map[string]*storedHLSSession
+
 	// A field, not a package global, so concurrent tests can each set their own.
 	keepaliveInterval time.Duration
 	originServerTTL   time.Duration
@@ -128,10 +131,8 @@ func (v *memoryLoadBalancer) Pick(ctx context.Context, streamURL string) (*Origi
 }
 
 // A stored WebRTC session, which ends at its deadline as a Redis key expires.
-// It holds the session as JSON, as Redis does, so a proxy that loads it shares
-// nothing with the proxy that stored it.
 type storedRTCSession struct {
-	data     []byte
+	session  RTCSession
 	deadline time.Time
 }
 
@@ -149,13 +150,8 @@ func (v *memoryLoadBalancer) rtcSessionOf(ufrag string) *storedRTCSession {
 	return stored
 }
 
-func (v *memoryLoadBalancer) storeRTC(session *RTCSession) error {
-	b, err := json.Marshal(session)
-	if err != nil {
-		return errors.Wrapf(err, "marshal WebRTC session %v", session.Ufrag)
-	}
-	v.rtcSessions[session.Ufrag] = &storedRTCSession{b, time.Now().Add(2 * v.rtcSessionTTL)}
-	return nil
+func (v *memoryLoadBalancer) storeRTC(session *RTCSession) {
+	v.rtcSessions[session.Ufrag] = &storedRTCSession{*session, time.Now().Add(2 * v.rtcSessionTTL)}
 }
 
 func (v *memoryLoadBalancer) CreateRTC(ctx context.Context, session *RTCSession) error {
@@ -165,7 +161,8 @@ func (v *memoryLoadBalancer) CreateRTC(ctx context.Context, session *RTCSession)
 	if v.rtcSessionOf(session.Ufrag) != nil {
 		return errors.Errorf("WebRTC session %v exists", session.Ufrag)
 	}
-	return v.storeRTC(session)
+	v.storeRTC(session)
+	return nil
 }
 
 func (v *memoryLoadBalancer) UpdateRTC(ctx context.Context, session *RTCSession) error {
@@ -175,7 +172,8 @@ func (v *memoryLoadBalancer) UpdateRTC(ctx context.Context, session *RTCSession)
 	if v.rtcSessionOf(session.Ufrag) == nil {
 		return ErrNoRTCSession
 	}
-	return v.storeRTC(session)
+	v.storeRTC(session)
+	return nil
 }
 
 func (v *memoryLoadBalancer) LoadRTC(ctx context.Context, ufrag string) (*RTCSession, error) {
@@ -186,10 +184,7 @@ func (v *memoryLoadBalancer) LoadRTC(ctx context.Context, ufrag string) (*RTCSes
 	if stored == nil {
 		return nil, nil
 	}
-	var session RTCSession
-	if err := json.Unmarshal(stored.data, &session); err != nil {
-		return nil, errors.Wrapf(err, "unmarshal WebRTC session %v", ufrag)
-	}
+	session := stored.session
 	return &session, nil
 }
 

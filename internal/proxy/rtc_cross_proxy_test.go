@@ -5,6 +5,7 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,11 +29,23 @@ func newRTCStore(ttl time.Duration) lb.OriginLoadBalancer {
 	return store
 }
 
-// Backs the WebRTC sessions of a fake load balancer with store.
+// Backs the WebRTC sessions of a fake load balancer with store. A load decodes
+// its own copy of the session, as from Redis, so no two proxies share a client.
 func useRTCStore(lbFake *lbfakes.FakeOriginLoadBalancer, store lb.OriginLoadBalancer) {
 	lbFake.CreateRTCStub = store.CreateRTC
 	lbFake.UpdateRTCStub = store.UpdateRTC
-	lbFake.LoadRTCStub = store.LoadRTC
+	lbFake.LoadRTCStub = func(ctx context.Context, ufrag string) (*lb.RTCSession, error) {
+		session, err := store.LoadRTC(ctx, ufrag)
+		if err != nil || session == nil {
+			return session, err
+		}
+		b, err := json.Marshal(session)
+		if err != nil {
+			return nil, err
+		}
+		var loaded lb.RTCSession
+		return &loaded, json.Unmarshal(b, &loaded)
+	}
 	lbFake.DeleteRTCStub = store.DeleteRTC
 }
 

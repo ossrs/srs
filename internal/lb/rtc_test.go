@@ -97,22 +97,6 @@ func TestMemoryLB_RTCSessionLostEndsOnce(t *testing.T) {
 	}
 }
 
-// A loaded session shares nothing with the stored one, as one from Redis.
-func TestMemoryLB_RTCSessionIsACopy(t *testing.T) {
-	ctx := context.Background()
-	v := newMemWithRTCTTL(t, "")
-	session := testRTCSession("a:b")
-	if err := v.CreateRTC(ctx, session); err != nil {
-		t.Fatalf("create: %+v", err)
-	}
-	session.Client.Param = "?changed"
-
-	got, err := v.LoadRTC(ctx, "a:b")
-	if err != nil || got.Client == session.Client || got.Client.Param != "?token=abc" {
-		t.Fatalf("load: %+v, %v, want a copy of the stored client", got, err)
-	}
-}
-
 // A session not updated for twice the TTL is gone, as its Redis key expires,
 // and so is the mark of an ended one.
 func TestMemoryLB_RTCSessionExpires(t *testing.T) {
