@@ -57,12 +57,10 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
 - Two-phase: (1) signaling — forwards the WHIP/WHEP SDP exchange to the backend's
   HTTP API and rewrites the backend's WebRTC UDP port in the SDP answer to the
   proxy's own port; (2) media — relays UDP packets bidirectionally.
-- Identifies connections by ICE ufrag parsed from the STUN binding request, so a
-  client that migrates to a new UDP address is re-associated with its stream on
-  the same proxy. (Cross-proxy re-association is designed for via the shared
-  load balancer, but does not work with the Redis LB yet — see Notes.)
-- Stateful per-connection; the ufrag→connection mapping is stored in the load
-  balancer and cached locally for fast lookup.
+- Identifies a session by the ICE ufrag of the client's STUN binding requests.
+  The load balancer holds each session as plain data, so a proxy serves a
+  client whose media reaches it, or whose DELETE does, though another proxy
+  answered its WHIP or WHEP request; each proxy caches its sessions locally.
 - Backward compatible with the legacy SRS `/rtc/v1/publish/` and `/rtc/v1/play/`
   APIs, including unwrapping the `{"sdp":"..."}` JSON envelope before parsing ICE
   attributes.
@@ -86,8 +84,9 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
 - Checks every client of every protocol with the body and reply of the SRS
   `http_hooks`: `on_publish` or `on_play` before it reaches the origin, which
   may refuse it, and one `on_unpublish` or `on_stop` when it ends.
-- `Hooks.Allow` asks the start hook, and each server keeps the allowed client
-  and calls `Hooks.End` when it ends: an RTMP or HTTP connection closes, a WebRTC session closes, an SRT
+- `Hooks.OnPublish` and `Hooks.OnPlay` ask the start hook, and each server keeps
+  the allowed client and calls `Hooks.OnUnpublish` or `Hooks.OnStop` when it
+  ends: an RTMP or HTTP connection closes, a WebRTC session ends, an SRT
   connection gets its shutdown or goes silent for 30s, or an HLS session ends.
 - The env is in [origin-cluster.md](../cpp-docs/doc/origin-cluster.md#http-hooks).
 
@@ -128,10 +127,11 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   is random for even distribution. The memory LB falls back to all registered
   servers when none are healthy; the Redis LB expires dead servers using the
   configured TTL instead.
-- **WebRTC session state** — dual-indexed by stream URL and by ICE ufrag. In
-  Redis, entries expire after `PROXY_RTC_SESSION_TTL` (default `120s`); the
-  memory LB deletes them when the proxy ends the session: on the client's DELETE,
-  after `PROXY_RTC_SESSION_TTL` with no packet from the client, or at shutdown.
+- **WebRTC session state** — one entry per session, by ICE ufrag, which every
+  proxy serves. A session ends on the client's DELETE through any proxy, after
+  `PROXY_RTC_SESSION_TTL` (default `120s`) with no packet on any proxy, or when
+  a proxy that holds it stops; of the proxies that end it, the first sends the
+  end hook.
 
 ## Backend Registration
 
@@ -194,10 +194,4 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   RTMP-published stream as HLS/HTTP-FLV/WebRTC) is performed by the **backend
   origin**, not the proxy. The proxy's job is to route each protocol's request to
   an origin that can serve it.
-- **Redis LB limitation** — the Redis load balancer cannot yet deserialize
-  WebRTC session objects back from Redis (`LoadWebRTCByUfrag` returns an error),
-  so a WebRTC client is only recognized by the proxy that handled its signaling
-  (no cross-proxy migration); a WHIP DELETE on another proxy ends the
-  session there only after `PROXY_RTC_SESSION_TTL`. RTMP, HTTP-FLV/TS, HLS, and
-  SRT are unaffected.
 - Current version: SRS `8.0.x` (Go proxy server, signature `SRSX`).

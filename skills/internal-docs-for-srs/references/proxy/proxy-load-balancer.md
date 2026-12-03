@@ -29,9 +29,8 @@ Both implementations maintain stream-to-server mappings to ensure stream consist
 
 **Protocol-Specific State**:
 
-- **WebRTC Connections**: Dual-index for session management
-  - Index by stream URL for initial connection setup
-  - Index by ufrag (ICE username) for STUN binding requests
+- **WebRTC Sessions**: one per client, by the ufrag (ICE username) of its STUN
+  binding requests, which every proxy serves
 
 3. Load Balancing Strategy
 
@@ -57,8 +56,8 @@ The load balancer uses a clean interface-based architecture:
 
 **Data Models**:
 - `OriginServer`: Backend origin server representation
-- `HLSPlayStream`: Interface for HLS streaming sessions
-- `RTCConnection`: Interface for WebRTC connections
+- `HLSSession`: An HLS viewer's session, as plain data
+- `RTCSession`: A WebRTC client's session, as plain data
 
 ## Memory Load Balancer
 
@@ -125,8 +124,8 @@ prefix.
 - `srs-proxy-url:{streamURL}` - Stream-to-server mapping (no expiration)
 
 **Session State Keys**:
-- `srs-proxy-rtc:{streamURL}` - WebRTC by URL (`PROXY_RTC_SESSION_TTL`, default 120s)
-- `srs-proxy-ufrag:{ufrag}` - WebRTC by ufrag (`PROXY_RTC_SESSION_TTL`, default 120s)
+- `srs-proxy-ufrag:{ufrag}` - WebRTC session (twice `PROXY_RTC_SESSION_TTL`, default 120s)
+- `srs-proxy-ufrag-ended:{ufrag}` - An ended WebRTC session, so one proxy sends its end hook (twice `PROXY_RTC_SESSION_TTL`)
 
 ## Expiration and Cleanup
 
@@ -147,8 +146,10 @@ or `2m` and must be positive.
   the proxy that started a session ends it after `PROXY_HLS_SESSION_TTL` with
   no playlist request on any proxy
 - Automatic cleanup via TTL (Redis) or garbage collection (Memory)
-- Memory WebRTC sessions are deleted when the proxy ends them: on DELETE, after
-  `PROXY_RTC_SESSION_TTL` with no client packet, or at shutdown
+- WebRTC sessions are in the load balancer too, so every proxy serves each
+  client: a session ends on a DELETE through any proxy, after
+  `PROXY_RTC_SESSION_TTL` with no client packet on any proxy, or when a proxy
+  that holds it stops, and the first proxy that ends it sends the end hook
 - A WebRTC TTL shorter than a client's STUN consent interval (a few seconds,
   RFC 7675) ends live sessions
 - Sessions renewed on each request

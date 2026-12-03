@@ -8,64 +8,75 @@ import (
 )
 
 type FakeRTCService struct {
-	DeleteWebRTCStub        func(context.Context, string, lb.RTCConnection) error
-	deleteWebRTCMutex       sync.RWMutex
-	deleteWebRTCArgsForCall []struct {
+	CreateRTCStub        func(context.Context, *lb.RTCSession) error
+	createRTCMutex       sync.RWMutex
+	createRTCArgsForCall []struct {
 		arg1 context.Context
-		arg2 string
-		arg3 lb.RTCConnection
+		arg2 *lb.RTCSession
 	}
-	deleteWebRTCReturns struct {
+	createRTCReturns struct {
 		result1 error
 	}
-	deleteWebRTCReturnsOnCall map[int]struct {
+	createRTCReturnsOnCall map[int]struct {
 		result1 error
 	}
-	LoadWebRTCByUfragStub        func(context.Context, string) (lb.RTCConnection, error)
-	loadWebRTCByUfragMutex       sync.RWMutex
-	loadWebRTCByUfragArgsForCall []struct {
+	DeleteRTCStub        func(context.Context, string) (bool, error)
+	deleteRTCMutex       sync.RWMutex
+	deleteRTCArgsForCall []struct {
 		arg1 context.Context
 		arg2 string
 	}
-	loadWebRTCByUfragReturns struct {
-		result1 lb.RTCConnection
+	deleteRTCReturns struct {
+		result1 bool
 		result2 error
 	}
-	loadWebRTCByUfragReturnsOnCall map[int]struct {
-		result1 lb.RTCConnection
+	deleteRTCReturnsOnCall map[int]struct {
+		result1 bool
 		result2 error
 	}
-	StoreWebRTCStub        func(context.Context, string, lb.RTCConnection) error
-	storeWebRTCMutex       sync.RWMutex
-	storeWebRTCArgsForCall []struct {
+	LoadRTCStub        func(context.Context, string) (*lb.RTCSession, error)
+	loadRTCMutex       sync.RWMutex
+	loadRTCArgsForCall []struct {
 		arg1 context.Context
 		arg2 string
-		arg3 lb.RTCConnection
 	}
-	storeWebRTCReturns struct {
+	loadRTCReturns struct {
+		result1 *lb.RTCSession
+		result2 error
+	}
+	loadRTCReturnsOnCall map[int]struct {
+		result1 *lb.RTCSession
+		result2 error
+	}
+	UpdateRTCStub        func(context.Context, *lb.RTCSession) error
+	updateRTCMutex       sync.RWMutex
+	updateRTCArgsForCall []struct {
+		arg1 context.Context
+		arg2 *lb.RTCSession
+	}
+	updateRTCReturns struct {
 		result1 error
 	}
-	storeWebRTCReturnsOnCall map[int]struct {
+	updateRTCReturnsOnCall map[int]struct {
 		result1 error
 	}
 	invocations      map[string][][]interface{}
 	invocationsMutex sync.RWMutex
 }
 
-func (fake *FakeRTCService) DeleteWebRTC(arg1 context.Context, arg2 string, arg3 lb.RTCConnection) error {
-	fake.deleteWebRTCMutex.Lock()
-	ret, specificReturn := fake.deleteWebRTCReturnsOnCall[len(fake.deleteWebRTCArgsForCall)]
-	fake.deleteWebRTCArgsForCall = append(fake.deleteWebRTCArgsForCall, struct {
+func (fake *FakeRTCService) CreateRTC(arg1 context.Context, arg2 *lb.RTCSession) error {
+	fake.createRTCMutex.Lock()
+	ret, specificReturn := fake.createRTCReturnsOnCall[len(fake.createRTCArgsForCall)]
+	fake.createRTCArgsForCall = append(fake.createRTCArgsForCall, struct {
 		arg1 context.Context
-		arg2 string
-		arg3 lb.RTCConnection
-	}{arg1, arg2, arg3})
-	stub := fake.DeleteWebRTCStub
-	fakeReturns := fake.deleteWebRTCReturns
-	fake.recordInvocation("DeleteWebRTC", []interface{}{arg1, arg2, arg3})
-	fake.deleteWebRTCMutex.Unlock()
+		arg2 *lb.RTCSession
+	}{arg1, arg2})
+	stub := fake.CreateRTCStub
+	fakeReturns := fake.createRTCReturns
+	fake.recordInvocation("CreateRTC", []interface{}{arg1, arg2})
+	fake.createRTCMutex.Unlock()
 	if stub != nil {
-		return stub(arg1, arg2, arg3)
+		return stub(arg1, arg2)
 	}
 	if specificReturn {
 		return ret.result1
@@ -73,59 +84,59 @@ func (fake *FakeRTCService) DeleteWebRTC(arg1 context.Context, arg2 string, arg3
 	return fakeReturns.result1
 }
 
-func (fake *FakeRTCService) DeleteWebRTCCallCount() int {
-	fake.deleteWebRTCMutex.RLock()
-	defer fake.deleteWebRTCMutex.RUnlock()
-	return len(fake.deleteWebRTCArgsForCall)
+func (fake *FakeRTCService) CreateRTCCallCount() int {
+	fake.createRTCMutex.RLock()
+	defer fake.createRTCMutex.RUnlock()
+	return len(fake.createRTCArgsForCall)
 }
 
-func (fake *FakeRTCService) DeleteWebRTCCalls(stub func(context.Context, string, lb.RTCConnection) error) {
-	fake.deleteWebRTCMutex.Lock()
-	defer fake.deleteWebRTCMutex.Unlock()
-	fake.DeleteWebRTCStub = stub
+func (fake *FakeRTCService) CreateRTCCalls(stub func(context.Context, *lb.RTCSession) error) {
+	fake.createRTCMutex.Lock()
+	defer fake.createRTCMutex.Unlock()
+	fake.CreateRTCStub = stub
 }
 
-func (fake *FakeRTCService) DeleteWebRTCArgsForCall(i int) (context.Context, string, lb.RTCConnection) {
-	fake.deleteWebRTCMutex.RLock()
-	defer fake.deleteWebRTCMutex.RUnlock()
-	argsForCall := fake.deleteWebRTCArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3
+func (fake *FakeRTCService) CreateRTCArgsForCall(i int) (context.Context, *lb.RTCSession) {
+	fake.createRTCMutex.RLock()
+	defer fake.createRTCMutex.RUnlock()
+	argsForCall := fake.createRTCArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2
 }
 
-func (fake *FakeRTCService) DeleteWebRTCReturns(result1 error) {
-	fake.deleteWebRTCMutex.Lock()
-	defer fake.deleteWebRTCMutex.Unlock()
-	fake.DeleteWebRTCStub = nil
-	fake.deleteWebRTCReturns = struct {
+func (fake *FakeRTCService) CreateRTCReturns(result1 error) {
+	fake.createRTCMutex.Lock()
+	defer fake.createRTCMutex.Unlock()
+	fake.CreateRTCStub = nil
+	fake.createRTCReturns = struct {
 		result1 error
 	}{result1}
 }
 
-func (fake *FakeRTCService) DeleteWebRTCReturnsOnCall(i int, result1 error) {
-	fake.deleteWebRTCMutex.Lock()
-	defer fake.deleteWebRTCMutex.Unlock()
-	fake.DeleteWebRTCStub = nil
-	if fake.deleteWebRTCReturnsOnCall == nil {
-		fake.deleteWebRTCReturnsOnCall = make(map[int]struct {
+func (fake *FakeRTCService) CreateRTCReturnsOnCall(i int, result1 error) {
+	fake.createRTCMutex.Lock()
+	defer fake.createRTCMutex.Unlock()
+	fake.CreateRTCStub = nil
+	if fake.createRTCReturnsOnCall == nil {
+		fake.createRTCReturnsOnCall = make(map[int]struct {
 			result1 error
 		})
 	}
-	fake.deleteWebRTCReturnsOnCall[i] = struct {
+	fake.createRTCReturnsOnCall[i] = struct {
 		result1 error
 	}{result1}
 }
 
-func (fake *FakeRTCService) LoadWebRTCByUfrag(arg1 context.Context, arg2 string) (lb.RTCConnection, error) {
-	fake.loadWebRTCByUfragMutex.Lock()
-	ret, specificReturn := fake.loadWebRTCByUfragReturnsOnCall[len(fake.loadWebRTCByUfragArgsForCall)]
-	fake.loadWebRTCByUfragArgsForCall = append(fake.loadWebRTCByUfragArgsForCall, struct {
+func (fake *FakeRTCService) DeleteRTC(arg1 context.Context, arg2 string) (bool, error) {
+	fake.deleteRTCMutex.Lock()
+	ret, specificReturn := fake.deleteRTCReturnsOnCall[len(fake.deleteRTCArgsForCall)]
+	fake.deleteRTCArgsForCall = append(fake.deleteRTCArgsForCall, struct {
 		arg1 context.Context
 		arg2 string
 	}{arg1, arg2})
-	stub := fake.LoadWebRTCByUfragStub
-	fakeReturns := fake.loadWebRTCByUfragReturns
-	fake.recordInvocation("LoadWebRTCByUfrag", []interface{}{arg1, arg2})
-	fake.loadWebRTCByUfragMutex.Unlock()
+	stub := fake.DeleteRTCStub
+	fakeReturns := fake.deleteRTCReturns
+	fake.recordInvocation("DeleteRTC", []interface{}{arg1, arg2})
+	fake.deleteRTCMutex.Unlock()
 	if stub != nil {
 		return stub(arg1, arg2)
 	}
@@ -135,65 +146,129 @@ func (fake *FakeRTCService) LoadWebRTCByUfrag(arg1 context.Context, arg2 string)
 	return fakeReturns.result1, fakeReturns.result2
 }
 
-func (fake *FakeRTCService) LoadWebRTCByUfragCallCount() int {
-	fake.loadWebRTCByUfragMutex.RLock()
-	defer fake.loadWebRTCByUfragMutex.RUnlock()
-	return len(fake.loadWebRTCByUfragArgsForCall)
+func (fake *FakeRTCService) DeleteRTCCallCount() int {
+	fake.deleteRTCMutex.RLock()
+	defer fake.deleteRTCMutex.RUnlock()
+	return len(fake.deleteRTCArgsForCall)
 }
 
-func (fake *FakeRTCService) LoadWebRTCByUfragCalls(stub func(context.Context, string) (lb.RTCConnection, error)) {
-	fake.loadWebRTCByUfragMutex.Lock()
-	defer fake.loadWebRTCByUfragMutex.Unlock()
-	fake.LoadWebRTCByUfragStub = stub
+func (fake *FakeRTCService) DeleteRTCCalls(stub func(context.Context, string) (bool, error)) {
+	fake.deleteRTCMutex.Lock()
+	defer fake.deleteRTCMutex.Unlock()
+	fake.DeleteRTCStub = stub
 }
 
-func (fake *FakeRTCService) LoadWebRTCByUfragArgsForCall(i int) (context.Context, string) {
-	fake.loadWebRTCByUfragMutex.RLock()
-	defer fake.loadWebRTCByUfragMutex.RUnlock()
-	argsForCall := fake.loadWebRTCByUfragArgsForCall[i]
+func (fake *FakeRTCService) DeleteRTCArgsForCall(i int) (context.Context, string) {
+	fake.deleteRTCMutex.RLock()
+	defer fake.deleteRTCMutex.RUnlock()
+	argsForCall := fake.deleteRTCArgsForCall[i]
 	return argsForCall.arg1, argsForCall.arg2
 }
 
-func (fake *FakeRTCService) LoadWebRTCByUfragReturns(result1 lb.RTCConnection, result2 error) {
-	fake.loadWebRTCByUfragMutex.Lock()
-	defer fake.loadWebRTCByUfragMutex.Unlock()
-	fake.LoadWebRTCByUfragStub = nil
-	fake.loadWebRTCByUfragReturns = struct {
-		result1 lb.RTCConnection
+func (fake *FakeRTCService) DeleteRTCReturns(result1 bool, result2 error) {
+	fake.deleteRTCMutex.Lock()
+	defer fake.deleteRTCMutex.Unlock()
+	fake.DeleteRTCStub = nil
+	fake.deleteRTCReturns = struct {
+		result1 bool
 		result2 error
 	}{result1, result2}
 }
 
-func (fake *FakeRTCService) LoadWebRTCByUfragReturnsOnCall(i int, result1 lb.RTCConnection, result2 error) {
-	fake.loadWebRTCByUfragMutex.Lock()
-	defer fake.loadWebRTCByUfragMutex.Unlock()
-	fake.LoadWebRTCByUfragStub = nil
-	if fake.loadWebRTCByUfragReturnsOnCall == nil {
-		fake.loadWebRTCByUfragReturnsOnCall = make(map[int]struct {
-			result1 lb.RTCConnection
+func (fake *FakeRTCService) DeleteRTCReturnsOnCall(i int, result1 bool, result2 error) {
+	fake.deleteRTCMutex.Lock()
+	defer fake.deleteRTCMutex.Unlock()
+	fake.DeleteRTCStub = nil
+	if fake.deleteRTCReturnsOnCall == nil {
+		fake.deleteRTCReturnsOnCall = make(map[int]struct {
+			result1 bool
 			result2 error
 		})
 	}
-	fake.loadWebRTCByUfragReturnsOnCall[i] = struct {
-		result1 lb.RTCConnection
+	fake.deleteRTCReturnsOnCall[i] = struct {
+		result1 bool
 		result2 error
 	}{result1, result2}
 }
 
-func (fake *FakeRTCService) StoreWebRTC(arg1 context.Context, arg2 string, arg3 lb.RTCConnection) error {
-	fake.storeWebRTCMutex.Lock()
-	ret, specificReturn := fake.storeWebRTCReturnsOnCall[len(fake.storeWebRTCArgsForCall)]
-	fake.storeWebRTCArgsForCall = append(fake.storeWebRTCArgsForCall, struct {
+func (fake *FakeRTCService) LoadRTC(arg1 context.Context, arg2 string) (*lb.RTCSession, error) {
+	fake.loadRTCMutex.Lock()
+	ret, specificReturn := fake.loadRTCReturnsOnCall[len(fake.loadRTCArgsForCall)]
+	fake.loadRTCArgsForCall = append(fake.loadRTCArgsForCall, struct {
 		arg1 context.Context
 		arg2 string
-		arg3 lb.RTCConnection
-	}{arg1, arg2, arg3})
-	stub := fake.StoreWebRTCStub
-	fakeReturns := fake.storeWebRTCReturns
-	fake.recordInvocation("StoreWebRTC", []interface{}{arg1, arg2, arg3})
-	fake.storeWebRTCMutex.Unlock()
+	}{arg1, arg2})
+	stub := fake.LoadRTCStub
+	fakeReturns := fake.loadRTCReturns
+	fake.recordInvocation("LoadRTC", []interface{}{arg1, arg2})
+	fake.loadRTCMutex.Unlock()
 	if stub != nil {
-		return stub(arg1, arg2, arg3)
+		return stub(arg1, arg2)
+	}
+	if specificReturn {
+		return ret.result1, ret.result2
+	}
+	return fakeReturns.result1, fakeReturns.result2
+}
+
+func (fake *FakeRTCService) LoadRTCCallCount() int {
+	fake.loadRTCMutex.RLock()
+	defer fake.loadRTCMutex.RUnlock()
+	return len(fake.loadRTCArgsForCall)
+}
+
+func (fake *FakeRTCService) LoadRTCCalls(stub func(context.Context, string) (*lb.RTCSession, error)) {
+	fake.loadRTCMutex.Lock()
+	defer fake.loadRTCMutex.Unlock()
+	fake.LoadRTCStub = stub
+}
+
+func (fake *FakeRTCService) LoadRTCArgsForCall(i int) (context.Context, string) {
+	fake.loadRTCMutex.RLock()
+	defer fake.loadRTCMutex.RUnlock()
+	argsForCall := fake.loadRTCArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2
+}
+
+func (fake *FakeRTCService) LoadRTCReturns(result1 *lb.RTCSession, result2 error) {
+	fake.loadRTCMutex.Lock()
+	defer fake.loadRTCMutex.Unlock()
+	fake.LoadRTCStub = nil
+	fake.loadRTCReturns = struct {
+		result1 *lb.RTCSession
+		result2 error
+	}{result1, result2}
+}
+
+func (fake *FakeRTCService) LoadRTCReturnsOnCall(i int, result1 *lb.RTCSession, result2 error) {
+	fake.loadRTCMutex.Lock()
+	defer fake.loadRTCMutex.Unlock()
+	fake.LoadRTCStub = nil
+	if fake.loadRTCReturnsOnCall == nil {
+		fake.loadRTCReturnsOnCall = make(map[int]struct {
+			result1 *lb.RTCSession
+			result2 error
+		})
+	}
+	fake.loadRTCReturnsOnCall[i] = struct {
+		result1 *lb.RTCSession
+		result2 error
+	}{result1, result2}
+}
+
+func (fake *FakeRTCService) UpdateRTC(arg1 context.Context, arg2 *lb.RTCSession) error {
+	fake.updateRTCMutex.Lock()
+	ret, specificReturn := fake.updateRTCReturnsOnCall[len(fake.updateRTCArgsForCall)]
+	fake.updateRTCArgsForCall = append(fake.updateRTCArgsForCall, struct {
+		arg1 context.Context
+		arg2 *lb.RTCSession
+	}{arg1, arg2})
+	stub := fake.UpdateRTCStub
+	fakeReturns := fake.updateRTCReturns
+	fake.recordInvocation("UpdateRTC", []interface{}{arg1, arg2})
+	fake.updateRTCMutex.Unlock()
+	if stub != nil {
+		return stub(arg1, arg2)
 	}
 	if specificReturn {
 		return ret.result1
@@ -201,44 +276,44 @@ func (fake *FakeRTCService) StoreWebRTC(arg1 context.Context, arg2 string, arg3 
 	return fakeReturns.result1
 }
 
-func (fake *FakeRTCService) StoreWebRTCCallCount() int {
-	fake.storeWebRTCMutex.RLock()
-	defer fake.storeWebRTCMutex.RUnlock()
-	return len(fake.storeWebRTCArgsForCall)
+func (fake *FakeRTCService) UpdateRTCCallCount() int {
+	fake.updateRTCMutex.RLock()
+	defer fake.updateRTCMutex.RUnlock()
+	return len(fake.updateRTCArgsForCall)
 }
 
-func (fake *FakeRTCService) StoreWebRTCCalls(stub func(context.Context, string, lb.RTCConnection) error) {
-	fake.storeWebRTCMutex.Lock()
-	defer fake.storeWebRTCMutex.Unlock()
-	fake.StoreWebRTCStub = stub
+func (fake *FakeRTCService) UpdateRTCCalls(stub func(context.Context, *lb.RTCSession) error) {
+	fake.updateRTCMutex.Lock()
+	defer fake.updateRTCMutex.Unlock()
+	fake.UpdateRTCStub = stub
 }
 
-func (fake *FakeRTCService) StoreWebRTCArgsForCall(i int) (context.Context, string, lb.RTCConnection) {
-	fake.storeWebRTCMutex.RLock()
-	defer fake.storeWebRTCMutex.RUnlock()
-	argsForCall := fake.storeWebRTCArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3
+func (fake *FakeRTCService) UpdateRTCArgsForCall(i int) (context.Context, *lb.RTCSession) {
+	fake.updateRTCMutex.RLock()
+	defer fake.updateRTCMutex.RUnlock()
+	argsForCall := fake.updateRTCArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2
 }
 
-func (fake *FakeRTCService) StoreWebRTCReturns(result1 error) {
-	fake.storeWebRTCMutex.Lock()
-	defer fake.storeWebRTCMutex.Unlock()
-	fake.StoreWebRTCStub = nil
-	fake.storeWebRTCReturns = struct {
+func (fake *FakeRTCService) UpdateRTCReturns(result1 error) {
+	fake.updateRTCMutex.Lock()
+	defer fake.updateRTCMutex.Unlock()
+	fake.UpdateRTCStub = nil
+	fake.updateRTCReturns = struct {
 		result1 error
 	}{result1}
 }
 
-func (fake *FakeRTCService) StoreWebRTCReturnsOnCall(i int, result1 error) {
-	fake.storeWebRTCMutex.Lock()
-	defer fake.storeWebRTCMutex.Unlock()
-	fake.StoreWebRTCStub = nil
-	if fake.storeWebRTCReturnsOnCall == nil {
-		fake.storeWebRTCReturnsOnCall = make(map[int]struct {
+func (fake *FakeRTCService) UpdateRTCReturnsOnCall(i int, result1 error) {
+	fake.updateRTCMutex.Lock()
+	defer fake.updateRTCMutex.Unlock()
+	fake.UpdateRTCStub = nil
+	if fake.updateRTCReturnsOnCall == nil {
+		fake.updateRTCReturnsOnCall = make(map[int]struct {
 			result1 error
 		})
 	}
-	fake.storeWebRTCReturnsOnCall[i] = struct {
+	fake.updateRTCReturnsOnCall[i] = struct {
 		result1 error
 	}{result1}
 }

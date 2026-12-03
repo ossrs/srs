@@ -449,8 +449,8 @@ func TestWebRTCHooks_OnUnpublishWhenSessionCloses(t *testing.T) {
 	h.next(t, "on_publish", map[string]any{"type": "rtc-publish"})
 	h.none(t)
 
-	_, _, stored := f.lb.StoreWebRTCArgsForCall(0)
-	session := stored.(*rtcConnection)
+	_, stored := f.lb.CreateRTCArgsForCall(0)
+	session, _ := f.server.usernames.Load(stored.Ufrag)
 	f.server.closeConnection(context.Background(), session)
 	f.server.closeConnection(context.Background(), session)
 	h.next(t, "on_unpublish", map[string]any{"type": "rtc-publish", "stream": "demo"})

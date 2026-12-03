@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"srsx/internal/hooks"
 )
 
 // DefaultRTCSessionTTL is how long a WebRTC session lives after the client's last packet, unless
@@ -117,9 +119,24 @@ func NewOriginServer(opts ...func(*OriginServer)) *OriginServer {
 	return v
 }
 
-type RTCConnection interface {
-	GetUfrag() string
+// The WebRTC session of a client, which every proxy of the load balancer
+// serves: a UDP load balancer may send the client's media to another proxy
+// than its WHIP or WHEP request, and an L7 one its DELETE.
+type RTCSession struct {
+	// The ICE username of the client's STUN binding requests, the answer's
+	// ufrag and the offer's with a colon between.
+	Ufrag     string `json:"ufrag"`
+	StreamURL string `json:"stream_url"`
+	// The token in the Location of the answer, which a DELETE must carry.
+	DeleteToken string `json:"delete_token,omitempty"`
+	// The client that the start hook allowed, which gets the end hook.
+	Client *hooks.Client `json:"client,omitempty"`
+	// When a proxy last got a packet of the client.
+	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// The session is not stored, as it never was or has ended.
+var ErrNoRTCSession = errors.New("no WebRTC session")
 
 // The HLS session of a viewer, which every proxy of the load balancer serves:
 // an L7 load balancer may send each request of a viewer to another proxy.
@@ -155,10 +172,17 @@ type OriginService interface {
 }
 
 type RTCService interface {
-	StoreWebRTC(ctx context.Context, streamURL string, value RTCConnection) error
-	LoadWebRTCByUfrag(ctx context.Context, ufrag string) (RTCConnection, error)
-	// Removes the entries that still hold value, so a newer session of the stream keeps its own.
-	DeleteWebRTC(ctx context.Context, streamURL string, value RTCConnection) error
+	// Stores a new session, and fails when its ufrag is taken.
+	CreateRTC(ctx context.Context, session *RTCSession) error
+	// Replaces a stored session, or returns ErrNoRTCSession.
+	UpdateRTC(ctx context.Context, session *RTCSession) error
+	// The stored session of a ufrag, or nil.
+	LoadRTC(ctx context.Context, ufrag string) (*RTCSession, error)
+	// Ends a session: deletes it, and returns whether this call is the first to
+	// end it. An ended session leaves a mark for twice the TTL, so one of the
+	// proxies that serve it sends its end hook, even when the load balancer
+	// lost it.
+	DeleteRTC(ctx context.Context, ufrag string) (bool, error)
 }
 
 type OriginLoadBalancer interface {

@@ -306,7 +306,7 @@ env PROXY_HOOKS_ON_PUBLISH=http://127.0.0.1:8085/api/v1/streams \
 
 * **Every protocol** — RTMP, HTTP-FLV, HTTP-TS, HLS, WebRTC (WHIP and WHEP) and SRT.
 * **`on_publish` and `on_play`** — before a client reaches the origin, the proxy posts to each URL in order. A URL that refuses the client refuses it: RTMP is disconnected, HTTP, HLS, WHIP and WHEP get `403 Forbidden`, and an SRT caller is rejected in the handshake.
-* **`on_unpublish` and `on_stop`** — once an allowed client ends, the proxy posts to each URL; a failure is only logged. A WebRTC session ends by its DELETE or after `PROXY_RTC_SESSION_TTL` with no packet, an SRT connection by its shutdown or after 30 seconds with no packet, and an HLS viewer after `PROXY_HLS_SESSION_TTL` with no request.
+* **`on_unpublish` and `on_stop`** — once an allowed client ends, the proxy posts to each URL; a failure is only logged. A WebRTC session ends by its DELETE through any proxy or after `PROXY_RTC_SESSION_TTL` with no packet on any proxy, an SRT connection by its shutdown or after 30 seconds with no packet, and an HLS viewer after `PROXY_HLS_SESSION_TTL` with no request.
 * **HLS** — `on_play` comes with the first playlist request of a viewer's session, see [HLS](#hls).
 * **Body and reply** — those of SRS: `action`, `client_id`, `type` (such as `fmle-publish`, `rtmp-play`, `flv-play`, `hls-play`, `rtc-publish` or `srt-play`), `ip`, `vhost`, `app`, `stream`, `tcUrl`, `param` and `stream_url`. HTTP 200 with `0` or a JSON object with `"code": 0` allows the client; anything else, or no reply within 5 seconds, refuses it.
 

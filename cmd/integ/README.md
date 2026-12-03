@@ -117,7 +117,8 @@ go -C cmd/integ/cases test -count=1 -run '^TestTimer_ProxyHooks' -parallel 256 -
 
 The load balanced cases (`cases/proxy_lb_test.go`) run two proxies that share
 Redis, as `proxy-e2e-srt-impair-test.sh` runs them, behind a client that sends
-each request to the other proxy, as an L7 load balancer may. They skip without
+each request to the other proxy, as an L7 load balancer may, or WebRTC media,
+as a UDP load balancer may. They skip without
 `SRT_PROXY_REDIS` and `SRT_PROXY_REDIS_PREFIX`:
 
 ```bash
@@ -410,7 +411,7 @@ checks are in the test files under `cases/`.
 | Edge | Rtmp, Flv, Failover | Edge pull over RTMP and HTTP-FLV, edge publish, origin failover |
 | Cluster | Origins | The origin cluster and its edge |
 | ProxyHooks | (main), HlsSession | The Go proxy's own HTTP hooks (`PROXY_HOOKS_ON_*`, see [Proxy hooks](#proxy-hooks)) for every protocol: the start hook and its fields, a refused client of each protocol, the end hook, the end of an HLS session |
-| Proxy | LoadBalanced | Two proxies that share Redis, each request to either: an HLS viewer, a stream published on one and played on the other, a WHIP DELETE on the other (see [Proxy hooks](#proxy-hooks)) |
+| Proxy | LoadBalanced | Two proxies that share Redis, each request to either: an HLS viewer, a stream published on one and played on the other, WHIP and WHEP media and a WHIP DELETE on the other, a WHIP publisher on the other for longer than `PROXY_RTC_SESSION_TTL` (see [Proxy hooks](#proxy-hooks)) |
 | Dvr | Session, SessionMp4, Segment, SegmentNoWait, Apply | DVR to FLV and MP4, session and segment plans, `dvr_apply`, `on_dvr` |
 | HttpStatic | Common, RemuxOff, CtxOff | Static files, ranges, traversal, MIME types, VOD of FLV, MP4 and HLS |
 | Signal | Quit, LogFile, Console | Quit signals, log reopen by SIGUSR1 and by the RAW API |

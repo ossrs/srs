@@ -5,6 +5,7 @@ package lb
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	stdSync "sync"
@@ -17,16 +18,18 @@ import (
 )
 
 type memoryLoadBalancer struct {
-	environment  env.ProxyEnvironment
-	servers      sync.Map[string, *OriginServer]
-	picked       sync.Map[string, *OriginServer]
-	rtcStreamURL sync.Map[string, RTCConnection]
-	rtcUfrag     sync.Map[string, RTCConnection]
-	hlsLock      stdSync.Mutex
-	hlsSessions  map[string]*storedHLSSession
+	environment env.ProxyEnvironment
+	servers     sync.Map[string, *OriginServer]
+	picked      sync.Map[string, *OriginServer]
+	rtcLock     stdSync.Mutex
+	rtcSessions map[string]*storedRTCSession
+	rtcEnded    map[string]time.Time
+	hlsLock     stdSync.Mutex
+	hlsSessions map[string]*storedHLSSession
 	// A field, not a package global, so concurrent tests can each set their own.
 	keepaliveInterval time.Duration
 	originServerTTL   time.Duration
+	rtcSessionTTL     time.Duration
 	hlsSessionTTL     time.Duration
 }
 
@@ -35,8 +38,8 @@ func NewMemoryLoadBalancer(environment env.ProxyEnvironment) OriginLoadBalancer 
 		environment:       environment,
 		servers:           sync.NewMap[string, *OriginServer](),
 		picked:            sync.NewMap[string, *OriginServer](),
-		rtcStreamURL:      sync.NewMap[string, RTCConnection](),
-		rtcUfrag:          sync.NewMap[string, RTCConnection](),
+		rtcSessions:       make(map[string]*storedRTCSession),
+		rtcEnded:          make(map[string]time.Time),
 		hlsSessions:       make(map[string]*storedHLSSession),
 		keepaliveInterval: 30 * time.Second,
 	}
@@ -48,6 +51,12 @@ func (v *memoryLoadBalancer) Initialize(ctx context.Context) error {
 		return err
 	}
 	v.originServerTTL = originServerTTL
+
+	rtcSessionTTL, err := ParseRTCSessionTTL(v.environment.RTCSessionTTL())
+	if err != nil {
+		return err
+	}
+	v.rtcSessionTTL = rtcSessionTTL
 
 	hlsSessionTTL, err := ParseHLSSessionTTL(v.environment.HLSSessionTTL())
 	if err != nil {
@@ -118,25 +127,82 @@ func (v *memoryLoadBalancer) Pick(ctx context.Context, streamURL string) (*Origi
 	return server, nil
 }
 
-func (v *memoryLoadBalancer) StoreWebRTC(ctx context.Context, streamURL string, value RTCConnection) error {
-	v.rtcStreamURL.Store(streamURL, value)
-
-	v.rtcUfrag.Store(value.GetUfrag(), value)
-	return nil
+// A stored WebRTC session, which ends at its deadline as a Redis key expires.
+// It holds the session as JSON, as Redis does, so a proxy that loads it shares
+// nothing with the proxy that stored it.
+type storedRTCSession struct {
+	data     []byte
+	deadline time.Time
 }
 
-func (v *memoryLoadBalancer) LoadWebRTCByUfrag(ctx context.Context, ufrag string) (RTCConnection, error) {
-	if actual, ok := v.rtcUfrag.Load(ufrag); !ok {
-		return nil, errors.Errorf("no WebRTC streaming for ufrag %v", ufrag)
-	} else {
-		return actual, nil
+// A session lives for twice the TTL after its last update, so a proxy that
+// looks for its end can still read it.
+func (v *memoryLoadBalancer) rtcSessionOf(ufrag string) *storedRTCSession {
+	stored, ok := v.rtcSessions[ufrag]
+	if !ok {
+		return nil
 	}
+	if time.Now().After(stored.deadline) {
+		delete(v.rtcSessions, ufrag)
+		return nil
+	}
+	return stored
 }
 
-func (v *memoryLoadBalancer) DeleteWebRTC(ctx context.Context, streamURL string, value RTCConnection) error {
-	v.rtcStreamURL.CompareAndDelete(streamURL, value)
-	v.rtcUfrag.CompareAndDelete(value.GetUfrag(), value)
+func (v *memoryLoadBalancer) storeRTC(session *RTCSession) error {
+	b, err := json.Marshal(session)
+	if err != nil {
+		return errors.Wrapf(err, "marshal WebRTC session %v", session.Ufrag)
+	}
+	v.rtcSessions[session.Ufrag] = &storedRTCSession{b, time.Now().Add(2 * v.rtcSessionTTL)}
 	return nil
+}
+
+func (v *memoryLoadBalancer) CreateRTC(ctx context.Context, session *RTCSession) error {
+	v.rtcLock.Lock()
+	defer v.rtcLock.Unlock()
+
+	if v.rtcSessionOf(session.Ufrag) != nil {
+		return errors.Errorf("WebRTC session %v exists", session.Ufrag)
+	}
+	return v.storeRTC(session)
+}
+
+func (v *memoryLoadBalancer) UpdateRTC(ctx context.Context, session *RTCSession) error {
+	v.rtcLock.Lock()
+	defer v.rtcLock.Unlock()
+
+	if v.rtcSessionOf(session.Ufrag) == nil {
+		return ErrNoRTCSession
+	}
+	return v.storeRTC(session)
+}
+
+func (v *memoryLoadBalancer) LoadRTC(ctx context.Context, ufrag string) (*RTCSession, error) {
+	v.rtcLock.Lock()
+	defer v.rtcLock.Unlock()
+
+	stored := v.rtcSessionOf(ufrag)
+	if stored == nil {
+		return nil, nil
+	}
+	var session RTCSession
+	if err := json.Unmarshal(stored.data, &session); err != nil {
+		return nil, errors.Wrapf(err, "unmarshal WebRTC session %v", ufrag)
+	}
+	return &session, nil
+}
+
+func (v *memoryLoadBalancer) DeleteRTC(ctx context.Context, ufrag string) (bool, error) {
+	v.rtcLock.Lock()
+	defer v.rtcLock.Unlock()
+
+	delete(v.rtcSessions, ufrag)
+	if deadline, ok := v.rtcEnded[ufrag]; ok && time.Now().Before(deadline) {
+		return false, nil
+	}
+	v.rtcEnded[ufrag] = time.Now().Add(2 * v.rtcSessionTTL)
+	return true, nil
 }
 
 // A stored HLS session, which ends at its deadline as a Redis key expires.
