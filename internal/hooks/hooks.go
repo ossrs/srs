@@ -18,7 +18,6 @@ import (
 	"path"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"srsx/internal/env"
@@ -79,8 +78,7 @@ type Client struct {
 	// The query of the client's URL, with its leading ?, or empty.
 	Param string
 
-	allowed atomic.Bool
-	ended   sync.Once
+	ended sync.Once
 }
 
 // A client of a stream URL, such as __defaultVhost__/live/livestream or
@@ -128,7 +126,7 @@ func remoteIP(addr string) string {
 	return addr
 }
 
-func (v *Client) isPublisher() bool {
+func (v *Client) IsPublisher() bool {
 	return strings.HasSuffix(v.Type, "-publish")
 }
 
@@ -142,32 +140,38 @@ func (v *Client) streamURL() string {
 	return sid
 }
 
-// Calls on_publish for a publisher, else on_play: an error refuses the client.
-func (v *Hooks) Allow(ctx context.Context, client *Client) error {
-	action, urls := "on_play", v.onPlay
-	if client.isPublisher() {
-		action, urls = "on_publish", v.onPublish
-	}
+// Calls on_publish before a publisher starts: an error refuses it.
+func (v *Hooks) OnPublish(ctx context.Context, client *Client) error {
+	return v.start(ctx, "on_publish", v.onPublish, client)
+}
 
+// Calls on_unpublish after a publisher ends, once. A nil client gets none.
+func (v *Hooks) OnUnpublish(ctx context.Context, client *Client) {
+	v.end(ctx, "on_unpublish", v.onUnpublish, client)
+}
+
+// Calls on_play before a player starts: an error refuses it.
+func (v *Hooks) OnPlay(ctx context.Context, client *Client) error {
+	return v.start(ctx, "on_play", v.onPlay, client)
+}
+
+// Calls on_stop after a player ends, once. A nil client gets none.
+func (v *Hooks) OnStop(ctx context.Context, client *Client) {
+	v.end(ctx, "on_stop", v.onStop, client)
+}
+
+func (v *Hooks) start(ctx context.Context, action string, urls []string, client *Client) error {
 	for _, url := range urls {
 		if err := v.post(ctx, url, action, client); err != nil {
 			return errors.Wrapf(err, "%v %v", action, url)
 		}
 	}
-	client.allowed.Store(true)
 	return nil
 }
 
-// Calls on_unpublish for a publisher, else on_stop, once for a client that
-// Allow allowed. A nil client, or one never allowed, gets none.
-func (v *Hooks) End(ctx context.Context, client *Client) {
-	if client == nil || !client.allowed.Load() {
+func (v *Hooks) end(ctx context.Context, action string, urls []string, client *Client) {
+	if client == nil {
 		return
-	}
-
-	action, urls := "on_stop", v.onStop
-	if client.isPublisher() {
-		action, urls = "on_unpublish", v.onUnpublish
 	}
 
 	// The end may come after the client's context is canceled.

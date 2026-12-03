@@ -631,8 +631,8 @@ func allowedSRTPublisher(t *testing.T, h *proxyTestHooks) *hooks.Client {
 	if err != nil {
 		t.Fatalf("hook client: %+v", err)
 	}
-	if err := h.hooks().Allow(context.Background(), client); err != nil {
-		t.Fatalf("allow: %+v", err)
+	if err := h.hooks().OnPublish(context.Background(), client); err != nil {
+		t.Fatalf("on_publish: %+v", err)
 	}
 	h.next(t, "on_publish", nil)
 	return client

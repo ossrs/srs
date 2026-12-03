@@ -110,11 +110,11 @@ func TestHooks_PlayerStartAndEnd(t *testing.T) {
 	client := testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1:1935/live", "livestream?token=abc")
 
 	hooks := srv.hooks()
-	if err := hooks.Allow(context.Background(), client); err != nil {
-		t.Fatalf("allow: %+v", err)
+	if err := hooks.OnPlay(context.Background(), client); err != nil {
+		t.Fatalf("on_play: %+v", err)
 	}
-	hooks.End(context.Background(), client)
-	hooks.End(context.Background(), client)
+	hooks.OnStop(context.Background(), client)
+	hooks.OnStop(context.Background(), client)
 
 	got := srv.got()
 	if paths := srv.paths(); paths != "/play /stop" {
@@ -137,10 +137,10 @@ func TestHooks_PublisherStartAndEnd(t *testing.T) {
 	srv := newTestHookServer(t)
 	hooks := srv.hooks()
 	client := testRTMPClient(t, "fmle-publish", "rtmp://127.0.0.1/live", "livestream")
-	if err := hooks.Allow(context.Background(), client); err != nil {
-		t.Fatalf("allow: %+v", err)
+	if err := hooks.OnPublish(context.Background(), client); err != nil {
+		t.Fatalf("on_publish: %+v", err)
 	}
-	hooks.End(context.Background(), client)
+	hooks.OnUnpublish(context.Background(), client)
 
 	if paths := srv.paths(); paths != "/publish /unpublish" {
 		t.Fatalf("hooks got %v, want /publish /unpublish", paths)
@@ -174,18 +174,17 @@ func TestHooks_NewClientOfStreamURL(t *testing.T) {
 }
 
 // Every start URL is called in order; the first that refuses refuses the
-// client, the URLs after it are not called, and no end hook comes.
+// client, and the URLs after it are not called.
 func TestHooks_StartRefusedByAnyURL(t *testing.T) {
 	srv := newTestHookServer(t)
 	srv.reply("/b", http.StatusOK, `{"code":403}`)
 	hooks := New("", "", srv.URL+"/a "+srv.URL+"/b "+srv.URL+"/c", srv.URL+"/stop")
 
 	client := testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream")
-	err := hooks.Allow(context.Background(), client)
+	err := hooks.OnPlay(context.Background(), client)
 	if err == nil || !strings.Contains(err.Error(), "code 403") {
-		t.Fatalf("allow: %v, want refused with code 403", err)
+		t.Fatalf("on_play: %v, want refused with code 403", err)
 	}
-	hooks.End(context.Background(), client)
 	if paths := srv.paths(); paths != "/a /b" {
 		t.Fatalf("hooks got %v, want /a /b", paths)
 	}
@@ -214,9 +213,9 @@ func TestHooks_Replies(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			srv := newTestHookServer(t)
 			srv.reply("/play", c.status, c.body)
-			err := srv.hooks().Allow(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream"))
+			err := srv.hooks().OnPlay(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream"))
 			if (err == nil) != c.ok {
-				t.Fatalf("allow: %v, want ok %v", err, c.ok)
+				t.Fatalf("on_play: %v, want ok %v", err, c.ok)
 			}
 		})
 	}
@@ -228,8 +227,8 @@ func TestHooks_UnreachableRefuses(t *testing.T) {
 	hooks := srv.hooks()
 	srv.Close()
 
-	if err := hooks.Allow(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream")); err == nil {
-		t.Fatal("allow with a closed hook server passed, want refused")
+	if err := hooks.OnPlay(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream")); err == nil {
+		t.Fatal("on_play with a closed hook server passed, want refused")
 	}
 }
 
@@ -242,11 +241,11 @@ func TestHooks_EndFailureCallsTheNext(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	client := testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream")
-	if err := hooks.Allow(ctx, client); err != nil {
-		t.Fatalf("allow: %+v", err)
+	if err := hooks.OnPlay(ctx, client); err != nil {
+		t.Fatalf("on_play: %+v", err)
 	}
 	cancel()
-	hooks.End(ctx, client)
+	hooks.OnStop(ctx, client)
 
 	if paths := srv.paths(); paths != "/a /b" {
 		t.Fatalf("hooks got %v, want /a /b", paths)
@@ -257,9 +256,9 @@ func TestHooks_EndFailureCallsTheNext(t *testing.T) {
 func TestHooks_NoURLs(t *testing.T) {
 	hooks := New("", " ", "", "")
 	client := testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream")
-	if err := hooks.Allow(context.Background(), client); err != nil {
-		t.Fatalf("allow: %+v", err)
+	if err := hooks.OnPlay(context.Background(), client); err != nil {
+		t.Fatalf("on_play: %+v", err)
 	}
-	hooks.End(context.Background(), client)
-	hooks.End(context.Background(), nil)
+	hooks.OnStop(context.Background(), client)
+	hooks.OnUnpublish(context.Background(), nil)
 }

@@ -276,11 +276,11 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 			if strings.HasSuffix(r.URL.Path, ".flv") {
 				hookType = "flv-play"
 			}
-			hookClient, ok := v.allowHTTPPlayer(playerCtx, w, r, hookType)
+			hookClient, ok := v.onHTTPPlay(playerCtx, w, r, hookType)
 			if !ok {
 				return
 			}
-			defer v.hooks.End(playerCtx, hookClient)
+			defer v.hooks.OnStop(playerCtx, hookClient)
 
 			v.newFlvTsConn(playerCtx).ServeHTTP(w, r)
 			return
@@ -318,8 +318,8 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 const hlsIdleCheckInterval = 10 * time.Second
 
 // Calls on_play for an HTTP player, and refuses it with 403. Returns the hook
-// client of an allowed player, or nil for a CORS preflight, which plays nothing.
-func (v *httpStreamProxyServer) allowHTTPPlayer(ctx context.Context, w http.ResponseWriter, r *http.Request, hookType string) (*hooks.Client, bool) {
+// client of a player it allows, or nil for a CORS preflight, which plays nothing.
+func (v *httpStreamProxyServer) onHTTPPlay(ctx context.Context, w http.ResponseWriter, r *http.Request, hookType string) (*hooks.Client, bool) {
 	if r.Method == http.MethodOptions {
 		return nil, true
 	}
@@ -330,7 +330,7 @@ func (v *httpStreamProxyServer) allowHTTPPlayer(ctx context.Context, w http.Resp
 		return nil, false
 	}
 
-	if err := v.hooks.Allow(ctx, client); err != nil {
+	if err := v.hooks.OnPlay(ctx, client); err != nil {
 		logger.Warn(ctx, "HTTP player %v refused by hook, %+v", r.URL.Path, err)
 		http.Error(w, "refused by hook", http.StatusForbidden)
 		return nil, false
@@ -387,7 +387,7 @@ func (v *httpStreamProxyServer) serveHLSPlaylist(ctx context.Context, w http.Res
 	}
 
 	sessionCtx := logger.WithContext(ctx)
-	hookClient, ok := v.allowHTTPPlayer(sessionCtx, w, r, "hls-play")
+	hookClient, ok := v.onHTTPPlay(sessionCtx, w, r, "hls-play")
 	if !ok {
 		return
 	}
@@ -413,7 +413,7 @@ func (v *httpStreamProxyServer) expireHLSSessions(now time.Time) {
 		}
 		if v.hlsSessions.CompareAndDelete(spbhid, session) {
 			logger.Debug(session.ctx, "HLS session %v of %v ends", spbhid, session.StreamURL)
-			v.hooks.End(session.ctx, session.hookClient)
+			v.hooks.OnStop(session.ctx, session.hookClient)
 		}
 		return true
 	})

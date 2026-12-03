@@ -306,7 +306,11 @@ func (v *SRTConnection) Close() bool {
 	if backendUDP != nil {
 		_ = backendUDP.Close()
 	}
-	v.hooks.End(v.ctx, hookClient)
+	if hookClient != nil && hookClient.IsPublisher() {
+		v.hooks.OnUnpublish(v.ctx, hookClient)
+	} else {
+		v.hooks.OnStop(v.ctx, hookClient)
+	}
 	return true
 }
 
@@ -400,7 +404,12 @@ func (v *SRTConnection) handleHandshake(ctx context.Context, pkt *SRTHandshakePa
 		if err != nil {
 			return errors.Wrapf(err, "hook client of %v", streamID)
 		}
-		if err := v.hooks.Allow(ctx, client); err != nil {
+		if client.IsPublisher() {
+			err = v.hooks.OnPublish(ctx, client)
+		} else {
+			err = v.hooks.OnPlay(ctx, client)
+		}
+		if err != nil {
 			logger.Warn(ctx, "SRT %v refused by hook, %+v", streamID, err)
 			rejection := *pkt
 			rejection.SocketID, rejection.HandshakeType = pkt.SRTSocketID, srtRejectForbidden

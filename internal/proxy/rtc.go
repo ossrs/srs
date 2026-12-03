@@ -154,7 +154,7 @@ func (v *webRTCProxyServer) HandleApiForWHIP(ctx context.Context, w http.Respons
 		if err != nil {
 			return errors.Wrapf(err, "hook client of %v", fullURL)
 		}
-		if err = v.hooks.Allow(ctx, client); err != nil {
+		if err = v.hooks.OnPublish(ctx, client); err != nil {
 			logger.Warn(ctx, "WebRTC WHIP of %v refused by hook, %+v", streamURL, err)
 			http.Error(w, "refused by hook", http.StatusForbidden)
 			return nil
@@ -164,12 +164,12 @@ func (v *webRTCProxyServer) HandleApiForWHIP(ctx context.Context, w http.Respons
 
 	backend, err := v.loadBalancer.Pick(ctx, streamURL)
 	if err != nil {
-		v.hooks.End(ctx, hookClient)
+		v.hooks.OnUnpublish(ctx, hookClient)
 		return errors.Wrapf(err, "pick backend for %v", streamURL)
 	}
 
 	if err = v.proxyApiToBackend(ctx, w, r, backend, string(remoteSDPOffer), streamURL, hookClient); err != nil {
-		v.hooks.End(ctx, hookClient)
+		v.hooks.OnUnpublish(ctx, hookClient)
 		return errors.Wrapf(err, "serve %v with %v by backend %+v", fullURL, streamURL, backend)
 	}
 
@@ -204,7 +204,7 @@ func (v *webRTCProxyServer) HandleApiForWHEP(ctx context.Context, w http.Respons
 		if err != nil {
 			return errors.Wrapf(err, "hook client of %v", fullURL)
 		}
-		if err = v.hooks.Allow(ctx, client); err != nil {
+		if err = v.hooks.OnPlay(ctx, client); err != nil {
 			logger.Warn(ctx, "WebRTC WHEP of %v refused by hook, %+v", streamURL, err)
 			http.Error(w, "refused by hook", http.StatusForbidden)
 			return nil
@@ -214,12 +214,12 @@ func (v *webRTCProxyServer) HandleApiForWHEP(ctx context.Context, w http.Respons
 
 	backend, err := v.loadBalancer.Pick(ctx, streamURL)
 	if err != nil {
-		v.hooks.End(ctx, hookClient)
+		v.hooks.OnStop(ctx, hookClient)
 		return errors.Wrapf(err, "pick backend for %v", streamURL)
 	}
 
 	if err = v.proxyApiToBackend(ctx, w, r, backend, string(remoteSDPOffer), streamURL, hookClient); err != nil {
-		v.hooks.End(ctx, hookClient)
+		v.hooks.OnStop(ctx, hookClient)
 		return errors.Wrapf(err, "serve %v with %v by backend %+v", fullURL, streamURL, backend)
 	}
 
@@ -684,7 +684,11 @@ func (v *webRTCProxyServer) closeConnection(ctx context.Context, c *rtcConnectio
 	if !c.Close() {
 		return
 	}
-	v.hooks.End(ctx, c.hookClient)
+	if c.hookClient != nil && c.hookClient.IsPublisher() {
+		v.hooks.OnUnpublish(ctx, c.hookClient)
+	} else {
+		v.hooks.OnStop(ctx, c.hookClient)
+	}
 
 	if err := v.loadBalancer.DeleteWebRTC(ctx, c.StreamURL, c); err != nil {
 		logger.Warn(ctx, "delete WebRTC %v of %v failed, err=%v", c.Ufrag, c.StreamURL, err)

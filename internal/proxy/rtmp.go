@@ -310,7 +310,6 @@ func (v *rtmpConnection) serve(ctx context.Context, conn net.Conn) error {
 	logger.Debug(ctx, "RTMP identify tcUrl=%v, stream=%v, id=%v, type=%v",
 		tcUrl, streamName, currentStreamID, clientType)
 
-	// The hooks check every client before it plays or publishes.
 	hookType := "rtmp-play"
 	if clientType == RTMPClientTypePublisher {
 		hookType = "fmle-publish"
@@ -319,10 +318,17 @@ func (v *rtmpConnection) serve(ctx context.Context, conn net.Conn) error {
 	if err != nil {
 		return errors.Wrapf(err, "hook client, tcUrl=%v, stream=%v", tcUrl, streamName)
 	}
-	if err = v.hooks.Allow(ctx, hookClient); err != nil {
-		return errors.Wrapf(err, "refused by hook, tcUrl=%v, stream=%v", tcUrl, streamName)
+	if clientType == RTMPClientTypePublisher {
+		if err = v.hooks.OnPublish(ctx, hookClient); err != nil {
+			return errors.Wrapf(err, "refused by hook, tcUrl=%v, stream=%v", tcUrl, streamName)
+		}
+		defer v.hooks.OnUnpublish(ctx, hookClient)
+	} else {
+		if err = v.hooks.OnPlay(ctx, hookClient); err != nil {
+			return errors.Wrapf(err, "refused by hook, tcUrl=%v, stream=%v", tcUrl, streamName)
+		}
+		defer v.hooks.OnStop(ctx, hookClient)
 	}
-	defer v.hooks.End(ctx, hookClient)
 
 	backend = v.newBackend(clientType)
 	defer backend.Close()
