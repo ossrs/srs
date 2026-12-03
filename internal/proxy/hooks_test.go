@@ -165,6 +165,7 @@ func newHooksMux(t *testing.T, h *proxyTestHooks, opts ...func(*httpStreamProxyS
 	h.env(environment)
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
 	lbFake.PickReturns(nil, errors.New("no backend in hook tests"))
+	withHLSStore(t, lbFake)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

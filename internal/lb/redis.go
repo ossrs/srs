@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/go-redis/redis/v8"
+
 	"srsx/internal/env"
 	"srsx/internal/errors"
 	"srsx/internal/logger"
@@ -26,6 +28,7 @@ type redisLoadBalancer struct {
 	keepaliveInterval time.Duration
 	originServerTTL   time.Duration
 	rtcSessionTTL     time.Duration
+	hlsSessionTTL     time.Duration
 }
 
 func NewRedisLoadBalancer(environment env.ProxyEnvironment) OriginLoadBalancer {
@@ -34,6 +37,7 @@ func NewRedisLoadBalancer(environment env.ProxyEnvironment) OriginLoadBalancer {
 		newClient:         redisclient.New,
 		keepaliveInterval: 30 * time.Second,
 		rtcSessionTTL:     DefaultRTCSessionTTL,
+		hlsSessionTTL:     DefaultHLSSessionTTL,
 	}
 }
 
@@ -49,6 +53,12 @@ func (v *redisLoadBalancer) Initialize(ctx context.Context) error {
 		return err
 	}
 	v.rtcSessionTTL = rtcSessionTTL
+
+	hlsSessionTTL, err := ParseHLSSessionTTL(v.environment.HLSSessionTTL())
+	if err != nil {
+		return err
+	}
+	v.hlsSessionTTL = hlsSessionTTL
 
 	redisDatabase, err := strconv.Atoi(v.environment.RedisDB())
 	if err != nil {
@@ -232,6 +242,71 @@ func (v *redisLoadBalancer) LoadWebRTCByUfrag(ctx context.Context, ufrag string)
 // Redis expires both keys of the session after PROXY_RTC_SESSION_TTL.
 func (v *redisLoadBalancer) DeleteWebRTC(ctx context.Context, streamURL string, value RTCConnection) error {
 	return nil
+}
+
+// A session key lives for twice the TTL after its last update, so the proxy
+// that started the session can still read it when it looks for the end.
+func (v *redisLoadBalancer) CreateHLS(ctx context.Context, session *HLSSession) error {
+	b, err := json.Marshal(session)
+	if err != nil {
+		return errors.Wrapf(err, "marshal HLS session %v", session.SPBHID)
+	}
+
+	key := v.redisKeyHLS(session.SPBHID)
+	created, err := v.rdb.SetNX(ctx, key, b, 2*v.hlsSessionTTL).Result()
+	if err != nil {
+		return errors.Wrapf(err, "set key=%v HLS session", key)
+	}
+	if !created {
+		return errors.Errorf("key=%v HLS session exists", key)
+	}
+	return nil
+}
+
+func (v *redisLoadBalancer) UpdateHLS(ctx context.Context, session *HLSSession) error {
+	b, err := json.Marshal(session)
+	if err != nil {
+		return errors.Wrapf(err, "marshal HLS session %v", session.SPBHID)
+	}
+
+	key := v.redisKeyHLS(session.SPBHID)
+	updated, err := v.rdb.SetXX(ctx, key, b, 2*v.hlsSessionTTL).Result()
+	if err != nil {
+		return errors.Wrapf(err, "set key=%v HLS session", key)
+	}
+	if !updated {
+		return ErrNoHLSSession
+	}
+	return nil
+}
+
+func (v *redisLoadBalancer) LoadHLS(ctx context.Context, spbhid string) (*HLSSession, error) {
+	key := v.redisKeyHLS(spbhid)
+	b, err := v.rdb.Get(ctx, key).Bytes()
+	if err == redis.Nil {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.Wrapf(err, "get key=%v HLS session", key)
+	}
+
+	var session HLSSession
+	if err := json.Unmarshal(b, &session); err != nil {
+		return nil, errors.Wrapf(err, "unmarshal key=%v HLS session %v", key, string(b))
+	}
+	return &session, nil
+}
+
+func (v *redisLoadBalancer) DeleteHLS(ctx context.Context, spbhid string) error {
+	key := v.redisKeyHLS(spbhid)
+	if err := v.rdb.Del(ctx, key).Err(); err != nil {
+		return errors.Wrapf(err, "del key=%v HLS session", key)
+	}
+	return nil
+}
+
+func (v *redisLoadBalancer) redisKeyHLS(spbhid string) string {
+	return v.redisKey(fmt.Sprintf("srs-proxy-hls:%v", spbhid))
 }
 
 func (v *redisLoadBalancer) redisKeyUfrag(ufrag string) string {

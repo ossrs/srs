@@ -318,7 +318,8 @@ The proxy serves each HLS viewer as a session of its own, as SRS does with `hls_
 
 * **Start** — a playlist request without a session starts one: the proxy calls `on_play`, then redirects the player to the same playlist with the session's `spbhid`, such as `livestream.m3u8?spbhid=xxx`. Players follow the redirect.
 * **Segments** — the proxy adds the `spbhid` to each segment URL of the playlist, so the viewer's segment requests find its session. A segment request with an unknown `spbhid` gets `404 Not Found`.
-* **End** — a session ends after `PROXY_HLS_SESSION_TTL` with no request, and the proxy calls `on_stop`.
+* **Several proxies** — with the Redis load balancer, every proxy serves every session, so a load balancer in front of the proxies may send each request of a viewer to any of them.
+* **End** — a session ends after `PROXY_HLS_SESSION_TTL` with no request on any proxy, and the proxy that started it calls `on_stop`.
 * **One mode** — the proxy always serves HLS this way, with or without hooks. It has no mode like `hls_ctx off` and `hls_ts_ctx off` of SRS, which serve plain URLs, so every segment URL is unique to its viewer, and an HLS cache, such as NGINX, in front of the proxy always misses.
 * **No cache** — the proxy caches no playlist or segment: it forwards each request to the origin.
 * **One proxy** — a session lives on the proxy that started it, so a player's requests must reach the same proxy, even with Redis.

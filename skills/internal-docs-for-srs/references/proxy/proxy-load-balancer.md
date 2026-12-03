@@ -143,8 +143,9 @@ or `2m` and must be positive.
 **Session State**: WebRTC `PROXY_RTC_SESSION_TTL` (default 120 seconds)
 - WebRTC sessions expire after `PROXY_RTC_SESSION_TTL`, a positive Go duration
   such as `30s`; the proxy refuses to start with another value
-- HLS sessions are not in the load balancer: each lives on the proxy that
-  started it, until `PROXY_HLS_SESSION_TTL` passes with no request
+- HLS sessions are in the load balancer, so every proxy serves each viewer;
+  the proxy that started a session ends it after `PROXY_HLS_SESSION_TTL` with
+  no playlist request on any proxy
 - Automatic cleanup via TTL (Redis) or garbage collection (Memory)
 - Memory WebRTC sessions are deleted when the proxy ends them: on DELETE, after
   `PROXY_RTC_SESSION_TTL` with no client packet, or at shutdown

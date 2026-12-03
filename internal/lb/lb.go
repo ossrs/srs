@@ -5,6 +5,7 @@ package lb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -120,6 +121,33 @@ type RTCConnection interface {
 	GetUfrag() string
 }
 
+// The HLS session of a viewer, which every proxy of the load balancer serves:
+// an L7 load balancer may send each request of a viewer to another proxy.
+type HLSSession struct {
+	// The SRS Proxy Backend HLS ID.
+	SPBHID    string `json:"spbhid"`
+	StreamURL string `json:"stream_url"`
+	FullURL   string `json:"full_url"`
+	// The paths of the segments in the last two playlists of the session.
+	Segments     []string `json:"segments,omitempty"`
+	LastSegments []string `json:"last_segments,omitempty"`
+	// When a proxy last served a playlist of the session.
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// The session is not stored, as it never was or has ended.
+var ErrNoHLSSession = errors.New("no HLS session")
+
+type HLSService interface {
+	// Stores a new session, and fails when its spbhid is taken.
+	CreateHLS(ctx context.Context, session *HLSSession) error
+	// Replaces a stored session, or returns ErrNoHLSSession.
+	UpdateHLS(ctx context.Context, session *HLSSession) error
+	// The stored session of a spbhid, or nil.
+	LoadHLS(ctx context.Context, spbhid string) (*HLSSession, error)
+	DeleteHLS(ctx context.Context, spbhid string) error
+}
+
 type OriginService interface {
 	// Called for each registration or heartbeat of an origin server.
 	Update(ctx context.Context, server *OriginServer) error
@@ -136,5 +164,6 @@ type RTCService interface {
 type OriginLoadBalancer interface {
 	OriginService
 	RTCService
+	HLSService
 	Initialize(ctx context.Context) error
 }

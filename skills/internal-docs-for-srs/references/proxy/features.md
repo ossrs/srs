@@ -38,8 +38,10 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   as SRS does with `hls_ctx`.
 - Serves the playlists of a session by proxying to the backend, then rewriting
   TS segment URLs to carry its `spbhid`, so its segment requests find it again.
-- A session lives on the proxy that started it, until `PROXY_HLS_SESSION_TTL`
-  (default `120s`) passes with no request.
+- A session is in the load balancer, so with Redis every proxy serves it, as an
+  L7 load balancer may send each request of a viewer to another proxy. The
+  proxy that started it ends it, with `on_stop`, once `PROXY_HLS_SESSION_TTL`
+  (default `120s`) passes with no playlist request on any proxy.
 - Sessions are always on, with or without hooks. Unlike SRS, the proxy has no
   mode like `hls_ctx off` and `hls_ts_ctx off` that serves plain playlist and
   segment URLs, so a cache such as NGINX in front of the proxy misses every
@@ -195,6 +197,7 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
 - **Redis LB limitation** — the Redis load balancer cannot yet deserialize
   WebRTC session objects back from Redis (`LoadWebRTCByUfrag` returns an error),
   so a WebRTC client is only recognized by the proxy that handled its signaling
-  (no cross-proxy migration). An HLS session also lives only on the proxy that
-  started it. RTMP, HTTP-FLV/TS, and SRT are unaffected.
+  (no cross-proxy migration); a WHIP DELETE on another proxy ends the
+  session there only after `PROXY_RTC_SESSION_TTL`. RTMP, HTTP-FLV/TS, HLS, and
+  SRT are unaffected.
 - Current version: SRS `8.0.x` (Go proxy server, signature `SRSX`).

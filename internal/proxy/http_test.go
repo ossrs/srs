@@ -308,6 +308,7 @@ func TestHLSSession_Serve_HappyPathRewritesM3U8(t *testing.T) {
 
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
 	lbFake.PickReturns(&lb.OriginServer{IP: host, HTTP: []string{port}}, nil)
+	withHLSStore(t, lbFake, "spb-1")
 
 	v := newHLSSession(func(s *hlsSession) {
 		s.ctx = context.Background()
@@ -467,7 +468,7 @@ func TestHLSSession_ServeByBackend_M3U8RewritesTSWithoutQuery(t *testing.T) {
 	defer ts.Close()
 	host, port := httptestHostPort(t, ts)
 
-	v := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC" })
+	v := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC"; s.loadBalancer = newHLSStore(t, "ABC") })
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.m3u8", nil)
 	rec := httptest.NewRecorder()
 	if err := v.serveByBackend(context.Background(), rec, req,
@@ -490,7 +491,7 @@ func TestHLSSession_ServeByBackend_M3U8RewritesTSWithQuery(t *testing.T) {
 	defer ts.Close()
 	host, port := httptestHostPort(t, ts)
 
-	v := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC" })
+	v := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC"; s.loadBalancer = newHLSStore(t, "ABC") })
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/live.m3u8", nil)
 	rec := httptest.NewRecorder()
 	if err := v.serveByBackend(context.Background(), rec, req,
@@ -518,7 +519,7 @@ func TestHLSSession_ServeByBackend_PreservesEndToEndHeaders(t *testing.T) {
 	defer backend.Close()
 	host, port := httptestHostPort(t, backend)
 
-	stream := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC" })
+	stream := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC"; s.loadBalancer = newHLSStore(t, "ABC") })
 	proxyErr := make(chan error, 1)
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyErr <- stream.serveByBackend(context.Background(), w, r,
@@ -564,7 +565,7 @@ func TestHLSSession_ServeByBackend_RewrittenBodyUsesValidFraming(t *testing.T) {
 	defer backend.Close()
 	host, port := httptestHostPort(t, backend)
 
-	stream := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC" })
+	stream := newHLSSession(func(s *hlsSession) { s.SRSProxyBackendHLSID = "ABC"; s.loadBalancer = newHLSStore(t, "ABC") })
 	proxyErr := make(chan error, 1)
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyErr <- stream.serveByBackend(context.Background(), w, r,
@@ -1058,7 +1059,7 @@ func (f *fakeHTTPProxyServer) Shutdown(ctx context.Context) error {
 // mux. Returns the mux and the fake server for further assertions. Caller is
 // responsible for cancelling ctx to trigger shutdown.
 func captureMuxFromRun(t *testing.T, env *envfakes.FakeProxyEnvironment,
-	lbFake *lbfakes.FakeOriginLoadBalancer, ctx context.Context,
+	lbFake lb.OriginLoadBalancer, ctx context.Context,
 	opts ...func(*httpStreamProxyServer)) (*http.ServeMux, *fakeHTTPProxyServer, *httpStreamProxyServer) {
 	t.Helper()
 
