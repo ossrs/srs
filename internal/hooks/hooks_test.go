@@ -20,6 +20,7 @@ import (
 // path with its reply, or {"code":0}.
 type testHookServer struct {
 	*httptest.Server
+
 	lock     sync.Mutex
 	requests []testHookRequest
 	replies  map[string]testHookReply
@@ -120,6 +121,7 @@ func TestHooks_PlayerStartAndEnd(t *testing.T) {
 	if paths := srv.paths(); paths != "/play /stop" {
 		t.Fatalf("hooks got %v, want /play /stop, once each", paths)
 	}
+
 	for i, action := range []string{"on_play", "on_stop"} {
 		testCheckBody(t, got[i].body, map[string]any{
 			"action": action, "client_id": client.ID, "type": "rtmp-play", "ip": "10.0.0.9",
@@ -127,6 +129,7 @@ func TestHooks_PlayerStartAndEnd(t *testing.T) {
 			"tcUrl": "rtmp://127.0.0.1:1935/live", "param": "?token=abc", "stream_url": "/live/livestream",
 		})
 	}
+
 	if client.ID == "" {
 		t.Fatal("no client_id")
 	}
@@ -136,6 +139,7 @@ func TestHooks_PlayerStartAndEnd(t *testing.T) {
 func TestHooks_PublisherStartAndEnd(t *testing.T) {
 	srv := newTestHookServer(t)
 	hooks := srv.hooks()
+
 	client := testRTMPClient(t, "fmle-publish", "rtmp://127.0.0.1/live", "livestream")
 	if err := hooks.OnPublish(context.Background(), client); err != nil {
 		t.Fatalf("on_publish: %+v", err)
@@ -164,6 +168,7 @@ func TestHooks_NewClientOfStreamURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("client: %+v", err)
 	}
+
 	if client.IP != "::1" || client.Vhost != "a.com" || client.App != "live/sub" || client.Stream != "s1" || client.Param != "?token=1" {
 		t.Fatalf("client %+v", client)
 	}
@@ -185,6 +190,7 @@ func TestHooks_StartRefusedByAnyURL(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "code 403") {
 		t.Fatalf("on_play: %v, want refused with code 403", err)
 	}
+
 	if paths := srv.paths(); paths != "/a /b" {
 		t.Fatalf("hooks got %v, want /a /b", paths)
 	}
@@ -213,6 +219,7 @@ func TestHooks_Replies(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			srv := newTestHookServer(t)
 			srv.reply("/play", c.status, c.body)
+
 			err := srv.hooks().OnPlay(context.Background(), testRTMPClient(t, "rtmp-play", "rtmp://127.0.0.1/live", "livestream"))
 			if (err == nil) != c.ok {
 				t.Fatalf("on_play: %v, want ok %v", err, c.ok)
@@ -244,6 +251,7 @@ func TestHooks_EndFailureCallsTheNext(t *testing.T) {
 	if err := hooks.OnPlay(ctx, client); err != nil {
 		t.Fatalf("on_play: %+v", err)
 	}
+
 	cancel()
 	hooks.OnStop(ctx, client)
 

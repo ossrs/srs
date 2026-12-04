@@ -40,6 +40,7 @@ func proxyBinary(t *testing.T) string {
 		_, file, _, _ := runtime.Caller(0)
 		bin = filepath.Join(filepath.Dir(file), "..", "..", "..", "bin", "srs-proxy")
 	}
+
 	if _, err := os.Stat(bin); err != nil {
 		if runtime.GOOS == "windows" {
 			t.Skip("the proxy cases run with the srs-proxy binary, which the Windows runner does not build")
@@ -64,6 +65,7 @@ type proxyServer struct {
 func startProxy(t *testing.T, bin, name string, env map[string]string) *proxyServer {
 	t.Helper()
 	p := &proxyServer{ports: map[string]int{}}
+
 	// The proxy serves its static files from a dir that must exist, by
 	// default ./trunk/research of the repository.
 	vars := append(os.Environ(), "PROXY_LOAD_BALANCER_TYPE=memory", "PROXY_STATIC_FILES="+t.TempDir())
@@ -80,17 +82,20 @@ func startProxy(t *testing.T, bin, name string, env map[string]string) *proxySer
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	cmd := exec.Command(bin)
 	cmd.Env, cmd.Stdout, cmd.Stderr = vars, log, log
 	if err := cmd.Start(); err != nil {
 		log.Close()
 		t.Fatalf("start the proxy %v: %v", bin, err)
 	}
+
 	done := make(chan struct{})
 	go func() {
 		cmd.Wait()
 		close(done)
 	}()
+
 	t.Cleanup(func() {
 		cmd.Process.Kill()
 		<-done
@@ -110,6 +115,7 @@ func startProxy(t *testing.T, bin, name string, env map[string]string) *proxySer
 			t.Fatalf("the proxy %v exited", name)
 		default:
 		}
+
 		if res, err := httpClient.Get(url); err == nil {
 			res.Body.Close()
 			if res.StatusCode == http.StatusOK {
@@ -130,6 +136,7 @@ func proxyLogTo(t *testing.T, name, path string) {
 		t.Logf("the proxy %v log: %v", name, err)
 		return
 	}
+
 	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 	if len(lines) > 40 {
 		lines = lines[len(lines)-40:]
@@ -165,16 +172,19 @@ func (p *proxyServer) registerPorts(t registrar, id string, pid int, ports map[s
 	for name, port := range ports {
 		v[name] = []string{strconv.Itoa(port)}
 	}
+
 	body, err := json.Marshal(v)
 	if err != nil {
 		t.Fatalf("register %v: %v", id, err)
 	}
+
 	url := "http://" + srtLocal(p.ports["PROXY_SYSTEM_API"]) + "/api/v1/srs/register"
 	res, err := httpClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("register %v: %v", id, err)
 	}
 	defer res.Body.Close()
+
 	var reply struct {
 		Code int `json:"code"`
 	}

@@ -41,6 +41,7 @@ func TestProxy_LoadBalanced(t *testing.T) {
 		p := proxyFlvPlayer(c, b, "live/"+stream+".flv")
 		checkPlayed(c, readHTTPFlv(c, p, playedUntil), "h264", "aac")
 		p.Close()
+
 		waitProxyHook(c, hooks, "on_stop", stream)
 	})
 
@@ -59,6 +60,7 @@ func TestProxy_LoadBalanced(t *testing.T) {
 		c.Must(err, "the WHIP Location")
 		location.Host = srtLocal(b.ports["PROXY_HTTP_API"])
 		pub.Location = location.String()
+
 		res, err := pub.Delete(ctx)
 		c.Must(err, "DELETE through proxy B")
 		c.CheckEqual(res.StatusCode, http.StatusOK, "DELETE status")
@@ -74,9 +76,11 @@ func TestProxy_LoadBalanced(t *testing.T) {
 		udp := newMediaTo(a, b)
 		opts := &rtc.Options{Client: &http.Client{Transport: udp}}
 		api := "http://" + srtLocal(a.ports["PROXY_HTTP_API"])
+
 		pub := rtcPublisher(c, api+"/rtc/v1/whip/?app=live&stream="+stream, opts)
 		player := rtcPlayer(c, api+"/rtc/v1/whep/?app=live&stream="+stream, opts)
 		c.CheckEqual(udp.rewritten.Load(), int64(2), "answers with the media on proxy B")
+
 		sendRTC(c, pub, player)
 		checkRTCPlayed(c, waitPlayed(c, player, rtcPlayedUntil))
 
@@ -87,8 +91,10 @@ func TestProxy_LoadBalanced(t *testing.T) {
 			c.Must(err, "DELETE through proxy A")
 			c.CheckEqual(res.StatusCode, http.StatusOK, "DELETE status")
 		}
+
 		waitProxyHookWithin(c, hooks, "on_stop", stream, 300*time.Millisecond)
 		waitProxyHookWithin(c, hooks, "on_unpublish", stream, 300*time.Millisecond)
+
 		for _, action := range []string{"on_publish", "on_play", "on_stop", "on_unpublish"} {
 			c.CheckEqual(len(hooks.Requests(mock.Match{Action: action, Stream: stream})), 1, action)
 		}
@@ -117,6 +123,7 @@ func TestTimer_Proxy_LoadBalanced(t *testing.T) {
 		h := waitProxyHook(c, hooks, "on_play", stream)
 		c.CheckEqual(h.Field("type"), "hls-play", "on_play type")
 		c.CheckEqual(h.Field("param"), "?token=abc", "on_play param")
+
 		waitProxyHookWithin(c, hooks, "on_stop", stream, proxyHLSSessionTTL+3*time.Second)
 		time.Sleep(check.Scaled(proxyHLSSessionTTL))
 		c.CheckEqual(len(hooks.Requests(mock.Match{Action: "on_play", Stream: stream})), 1, "on_play of the viewer")
@@ -133,11 +140,13 @@ func TestTimer_Proxy_LoadBalanced(t *testing.T) {
 		api := "http://" + srtLocal(a.ports["PROXY_HTTP_API"])
 		pub := rtcPublisher(c, api+"/rtc/v1/whip/?app=live&stream="+stream, &rtc.Options{Client: &http.Client{Transport: udp}})
 		c.CheckEqual(udp.rewritten.Load(), int64(1), "an answer with the media on proxy B")
+
 		waitProxyHook(c, hooks, "on_publish", stream)
 		stop := sendRTC(c, pub)
 
 		time.Sleep(check.Scaled(2 * proxyRTCSessionTTL))
 		c.CheckEqual(len(hooks.Requests(mock.Match{Action: "on_unpublish", Stream: stream})), 0, "on_unpublish while it sends")
+
 		stop()
 		pub.Close()
 		waitProxyHookWithin(c, hooks, "on_unpublish", stream, 2*proxyRTCSessionTTL)
@@ -155,6 +164,7 @@ func startLoadBalancedProxies(t *testing.T) (*mock.Server, *server.Server, *prox
 	if redisAddr == "" || prefix == "" {
 		t.Skip("the load balanced cases run with " + srtProxyRedisEnv + " and " + srtProxyPrefixEnv)
 	}
+
 	host, port, err := net.SplitHostPort(redisAddr)
 	if err != nil {
 		t.Fatalf("%v=%v: %v", srtProxyRedisEnv, redisAddr, err)
@@ -165,6 +175,7 @@ func startLoadBalancedProxies(t *testing.T) (*mock.Server, *server.Server, *prox
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { hooks.Close() })
+
 	env := map[string]string{
 		"PROXY_LOAD_BALANCER_TYPE": "redis",
 		"PROXY_REDIS_HOST":         host,
@@ -178,6 +189,7 @@ func startLoadBalancedProxies(t *testing.T) (*mock.Server, *server.Server, *prox
 		"PROXY_HLS_SESSION_TTL":    proxyHLSSessionTTL.String(),
 		"PROXY_RTC_SESSION_TTL":    proxyRTCSessionTTL.String(),
 	}
+
 	origin := server.Group(t, server.CommonConfig())
 	bin := proxyBinary(t)
 	a, b := startProxy(t, bin, "lbA", env), startProxy(t, bin, "lbB", env)
@@ -205,16 +217,19 @@ func (v *mediaTo) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err != nil || r.Method == http.MethodDelete {
 		return res, err
 	}
+
 	b, err := io.ReadAll(res.Body)
 	res.Body.Close()
 	if err != nil {
 		return nil, err
 	}
+
 	from := []byte(fmt.Sprintf(" %d typ host", v.from.ports["PROXY_WEBRTC_SERVER"]))
 	if bytes.Contains(b, from) {
 		b = bytes.ReplaceAll(b, from, []byte(fmt.Sprintf(" %d typ host", v.to.ports["PROXY_WEBRTC_SERVER"])))
 		v.rewritten.Add(1)
 	}
+
 	res.Body = io.NopCloser(bytes.NewReader(b))
 	res.ContentLength = int64(len(b))
 	res.Header.Set("Content-Length", strconv.Itoa(len(b)))
@@ -235,6 +250,7 @@ func newRoundRobin(proxies ...*proxyServer) *roundRobin {
 func (v *roundRobin) RoundTrip(r *http.Request) (*http.Response, error) {
 	i := int(v.next.Add(1)-1) % len(v.proxies)
 	v.served[i].Add(1)
+
 	r = r.Clone(r.Context())
 	r.URL.Host = srtLocal(v.proxies[i].ports["PROXY_HTTP_SERVER"])
 	r.Host = r.URL.Host

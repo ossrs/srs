@@ -39,10 +39,12 @@ func useRTCStore(lbFake *lbfakes.FakeOriginLoadBalancer, store lb.OriginLoadBala
 		if err != nil || session == nil {
 			return session, err
 		}
+
 		b, err := json.Marshal(session)
 		if err != nil {
 			return nil, err
 		}
+
 		var loaded lb.RTCSession
 		return &loaded, json.Unmarshal(b, &loaded)
 	}
@@ -74,6 +76,7 @@ func newCrossRTCProxies(t *testing.T, ttl time.Duration) *crossRTCProxies {
 		f.server.sessionTTL = ttl
 		v.proxies[i] = f
 	}
+
 	v.proxies[1].server.backendURL = v.proxies[0].server.backendURL
 	return v
 }
@@ -86,6 +89,7 @@ func (v *crossRTCProxies) start(t *testing.T, i int, whip bool) (string, string)
 	if whip {
 		path, action = "whip", "on_publish"
 	}
+
 	req := httptest.NewRequest(http.MethodPost, "http://proxy/rtc/v1/"+path+"/?app=live&stream=demo&token=abc", strings.NewReader(sampleSDPOffer))
 	rec := httptest.NewRecorder()
 	handle := v.proxies[i].server.HandleApiForWHEP
@@ -95,6 +99,7 @@ func (v *crossRTCProxies) start(t *testing.T, i int, whip bool) (string, string)
 	if err := handle(context.Background(), rec, req); err != nil {
 		t.Fatalf("proxy %v %v: %+v", i+1, path, err)
 	}
+
 	v.h.next(t, action, map[string]any{"stream": "demo", "param": "?app=live&stream=demo&token=abc"})
 
 	location := rec.Header().Get("Location")
@@ -262,6 +267,7 @@ func TestRTCCrossProxy_LoadBalancerLosesTheSession(t *testing.T) {
 	for _, f := range p.proxies {
 		useRTCStore(f.lb, store)
 	}
+
 	waitClockPast(t, p.proxies[1].lastPacketOf(t, ufrag))
 	p.proxies[1].send(t, clientAddr(5001), fakeRTPPacket())
 	p.expire(time.Now())

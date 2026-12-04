@@ -159,9 +159,11 @@ func TestTimer_Srt_Proxy(t *testing.T) {
 			if redisA == nil {
 				c.Skip("the Redis cases run with " + srtProxyRedisEnv + " and " + srtProxyPrefixEnv)
 			}
+
 			stream := streamName(c)
 			play := dialSRTAt(c, srt.GoSRT, redisB.srtAddr(), srt.Options{StreamID: srtID("live/"+stream, "request")})
 			origin, other := proxyOriginOf(c, "on_play", stream, origin1, origin2)
+
 			publishSRTInterop(c, cl, redisA.srtAddr(), srt.Options{StreamID: srtID("live/"+stream, "publish")})
 			waitHook(c, origin, "on_publish", stream)
 			checkSRTPlayed(c, srtAnalyze(c, play))
@@ -171,6 +173,7 @@ func TestTimer_Srt_Proxy(t *testing.T) {
 
 	stall := startProxy(t, bin, "stall", nil)
 	stall.register(t, origin1, "origin1")
+
 	check.Case(t, "ConclusionRepeated", check.Timer, func(c *check.C) {
 		stream := streamName(c)
 		raw, err := srt.DialRaw(stall.srtAddr())
@@ -212,10 +215,12 @@ func startSRTProxyRedis(t *testing.T, bin string, origins ...*server.Server) (*p
 	if addr == "" || prefix == "" {
 		return nil, nil
 	}
+
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatalf("%v=%v: %v", srtProxyRedisEnv, addr, err)
 	}
+
 	env := map[string]string{
 		"PROXY_LOAD_BALANCER_TYPE": "redis",
 		"PROXY_REDIS_HOST":         host,
@@ -223,6 +228,7 @@ func startSRTProxyRedis(t *testing.T, bin string, origins ...*server.Server) (*p
 		"PROXY_REDIS_DB":           "0",
 		"PROXY_REDIS_KEY_PREFIX":   prefix,
 	}
+
 	a, b := startProxy(t, bin, "redisA", env), startProxy(t, bin, "redisB", env)
 	for i, o := range origins {
 		a.register(t, o, "origin"+strconv.Itoa(i+1))

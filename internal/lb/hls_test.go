@@ -83,14 +83,17 @@ func TestMemoryLB_HLSSessionExpires(t *testing.T) {
 	if err := v.CreateHLS(ctx, testHLSSession("a")); err != nil {
 		t.Fatalf("create: %+v", err)
 	}
+
 	time.Sleep(25 * time.Millisecond)
 	if got, _ := v.LoadHLS(ctx, "a"); got == nil {
 		t.Fatal("gone after one TTL, want it kept for two")
 	}
+
 	time.Sleep(30 * time.Millisecond)
 	if got, _ := v.LoadHLS(ctx, "a"); got != nil {
 		t.Fatalf("kept after twice the TTL: %+v", got)
 	}
+
 	if err := v.CreateHLS(ctx, testHLSSession("a")); err != nil {
 		t.Fatalf("create after it expired: %+v", err)
 	}
@@ -153,10 +156,12 @@ func TestRedisLB_HLSSession(t *testing.T) {
 	if _, key, _, expiration := rdb.SetXXArgsForCall(0); key != "p:srs-proxy-hls:a" || expiration != 20*time.Second {
 		t.Fatalf("SETXX %v for %v", key, expiration)
 	}
+
 	rdb.SetXXReturns(boolCmd(false, nil))
 	if err := v.UpdateHLS(ctx, session); !errors.Is(err, ErrNoHLSSession) {
 		t.Fatalf("update of an ended session: %v, want ErrNoHLSSession", err)
 	}
+
 	rdb.SetXXReturns(boolCmd(false, errors.New("down")))
 	if err := v.UpdateHLS(ctx, session); err == nil || errors.Is(err, ErrNoHLSSession) {
 		t.Fatalf("update with Redis down: %v, want its error", err)
@@ -166,14 +171,17 @@ func TestRedisLB_HLSSession(t *testing.T) {
 	if got, err := v.LoadHLS(ctx, "a"); err != nil || !reflect.DeepEqual(got, session) {
 		t.Fatalf("load: %+v, %v", got, err)
 	}
+
 	rdb.GetReturns(stringErr(redis.Nil))
 	if got, err := v.LoadHLS(ctx, "a"); err != nil || got != nil {
 		t.Fatalf("load of none: %+v, %v, want none", got, err)
 	}
+
 	rdb.GetReturns(stringErr(errors.New("down")))
 	if _, err := v.LoadHLS(ctx, "a"); err == nil {
 		t.Fatal("load with Redis down passed")
 	}
+
 	rdb.GetReturns(stringOK([]byte("{")))
 	if _, err := v.LoadHLS(ctx, "a"); err == nil {
 		t.Fatal("load of bad JSON passed")
@@ -186,6 +194,7 @@ func TestRedisLB_HLSSession(t *testing.T) {
 	if _, keys := rdb.DelArgsForCall(0); !reflect.DeepEqual(keys, []string{"p:srs-proxy-hls:a"}) {
 		t.Fatalf("DEL %v", keys)
 	}
+
 	rdb.DelReturns(intCmd(errors.New("down")))
 	if err := v.DeleteHLS(ctx, "a"); err == nil {
 		t.Fatal("delete with Redis down passed")

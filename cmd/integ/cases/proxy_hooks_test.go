@@ -83,6 +83,7 @@ func TestProxyHooks(t *testing.T) {
 			h := waitProxyHook(c, hooks, "on_play", stream)
 			c.CheckEqual(h.Field("type"), viewer.typ, "on_play type")
 			c.CheckEqual(h.Field("param"), "?token=abc", "on_play param")
+
 			waitProxyHook(c, hooks, "on_stop", stream)
 			c.CheckEqual(len(hooks.Requests(mock.Match{Action: "on_play", Stream: stream})), 1, "on_play of the viewer")
 		})
@@ -104,6 +105,7 @@ func TestProxyHooks(t *testing.T) {
 			_, err = pub.ReadTag()
 		}
 		c.Check(err != nil, "the publisher published, want refused")
+
 		_, err = flv.PlayRTMP(ctx, proxy.rtmpURL("live/"+stream), nil, playedUntil)
 		c.Check(err != nil, "the viewer played, want refused")
 
@@ -118,12 +120,14 @@ func TestProxyHooks(t *testing.T) {
 	check.Case(t, "RefusedHttp", check.Normal, func(c *check.C) {
 		stream := streamName(c)
 		hooks.Script(mock.Match{Action: "on_play", Stream: stream}, mock.Reject(403))
+
 		for _, ext := range []string{"flv", "ts", "m3u8"} {
 			res, err := httpClient.Get(proxy.flvURL("live/" + stream + "." + ext))
 			c.Must(err, "get "+ext)
 			res.Body.Close()
 			c.CheckEqual(res.StatusCode, http.StatusForbidden, ext+" status")
 		}
+
 		c.CheckEqual(len(hooks.Requests(mock.Match{Action: "on_play", Stream: stream})), 3, "on_play of the viewers")
 		c.CheckEqual(len(origin.Hooks.Requests(mock.Match{Stream: stream})), 0, "the origin's hooks of the stream")
 	})
@@ -140,6 +144,7 @@ func TestProxyHooks(t *testing.T) {
 		defer cancel()
 		_, err := rtc.Publish(ctx, api+"/rtc/v1/whip/?app=live&stream="+stream, nil)
 		checkStatus(c, err, http.StatusForbidden, "WHIP")
+
 		_, err = rtc.Play(ctx, api+"/rtc/v1/whep/?app=live&stream="+stream, nil)
 		checkStatus(c, err, http.StatusForbidden, "WHEP")
 
@@ -157,6 +162,7 @@ func TestProxyHooks(t *testing.T) {
 		defer cancel()
 		conn, err := srt.Dial(ctx, proxy.srtAddr(), srt.Options{StreamID: srtID("live/"+stream, "publish") + ",token=abc"})
 		c.Must(err, "dial SRT")
+
 		f, err := os.Open(media.Path(c, media.H264HighAACTS))
 		c.Must(err, "open the media")
 		defer f.Close()
@@ -174,12 +180,14 @@ func TestProxyHooks(t *testing.T) {
 	check.Case(t, "RefusedSrt", check.Normal, func(c *check.C) {
 		stream := streamName(c)
 		hooks.Script(mock.Match{Action: "on_publish", Stream: stream}, mock.Reject(403))
+
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		conn, err := srt.Dial(ctx, proxy.srtAddr(), srt.Options{StreamID: srtID("live/"+stream, "publish")})
 		if err == nil {
 			conn.Close()
 		}
+
 		c.Check(err != nil, "the SRT caller connected, want rejected")
 		waitProxyHook(c, hooks, "on_publish", stream)
 		c.CheckEqual(len(origin.Hooks.Requests(mock.Match{Stream: stream})), 0, "the origin's hooks of the stream")
@@ -195,6 +203,7 @@ func startProxyHooks(t *testing.T) (*mock.Server, *server.Server, *proxyServer) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { hooks.Close() })
+
 	env := map[string]string{
 		"PROXY_HOOKS_ON_PUBLISH":   hooks.URL("/api/v1/streams"),
 		"PROXY_HOOKS_ON_UNPUBLISH": hooks.URL("/api/v1/streams"),
@@ -221,6 +230,7 @@ func TestTimer_ProxyHooks_HlsSession(t *testing.T) {
 	check.Case(t, "HlsSession", check.Timer, func(c *check.C) {
 		stream := streamName(c)
 		noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 		res, err := noRedirect.Get(proxy.flvURL("live/" + stream + ".m3u8?token=abc"))
 		c.Must(err, "get the playlist")
 		res.Body.Close()
@@ -238,12 +248,12 @@ func TestTimer_ProxyHooks_HlsSession(t *testing.T) {
 		h := waitProxyHook(c, hooks, "on_play", stream)
 		c.CheckEqual(h.Field("type"), "hls-play", "on_play type")
 		c.CheckEqual(h.Field("param"), "?token=abc", "on_play param")
+
 		start := time.Now()
 		waitProxyHookWithin(c, hooks, "on_stop", stream, proxyHLSSessionTTL+2*time.Second)
 		c.Check(time.Since(start) >= proxyHLSSessionTTL/2, "on_stop after %v, want about %v", time.Since(start), proxyHLSSessionTTL)
 		c.CheckEqual(len(hooks.Requests(mock.Match{Action: "on_play", Stream: stream})), 1, "on_play of the session")
 	})
-
 }
 
 // waitProxyHook waits for a hook of a stream on the proxy's mock.

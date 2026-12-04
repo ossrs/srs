@@ -524,6 +524,7 @@ func TestNewProxyEnvironment_PreservesHooks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProxyEnvironment: %v", err)
 	}
+
 	for name, c := range map[string][2]string{
 		"HooksOnPublish":   {env.HooksOnPublish(), "http://127.0.0.1:8085/api/v1/streams http://127.0.0.1:8086/streams"},
 		"HooksOnUnpublish": {env.HooksOnUnpublish(), "http://127.0.0.1:8085/api/v1/streams"},

@@ -76,6 +76,7 @@ func TestMemoryLB_RTCSessionLifecycle(t *testing.T) {
 	if first, err := v.DeleteRTC(ctx, "a:b"); err != nil || first {
 		t.Fatalf("second end: %v, %v, want not first", first, err)
 	}
+
 	if got, _ := v.LoadRTC(ctx, "a:b"); got != nil {
 		t.Fatalf("load after end: %+v", got)
 	}
@@ -105,9 +106,11 @@ func TestMemoryLB_RTCSessionExpires(t *testing.T) {
 	if err := v.CreateRTC(ctx, testRTCSession("a:b")); err != nil {
 		t.Fatalf("create: %+v", err)
 	}
+
 	if first, _ := v.DeleteRTC(ctx, "c:d"); !first {
 		t.Fatal("first end of c:d is not first")
 	}
+
 	time.Sleep(25 * time.Millisecond)
 	if got, _ := v.LoadRTC(ctx, "a:b"); got == nil {
 		t.Fatal("gone after one TTL, want it kept for two")
@@ -115,10 +118,12 @@ func TestMemoryLB_RTCSessionExpires(t *testing.T) {
 	if first, _ := v.DeleteRTC(ctx, "c:d"); first {
 		t.Fatal("the mark of c:d is gone after one TTL, want it kept for two")
 	}
+
 	time.Sleep(30 * time.Millisecond)
 	if got, _ := v.LoadRTC(ctx, "a:b"); got != nil {
 		t.Fatalf("kept after twice the TTL: %+v", got)
 	}
+
 	if err := v.CreateRTC(ctx, testRTCSession("a:b")); err != nil {
 		t.Fatalf("create after it expired: %+v", err)
 	}
@@ -168,6 +173,7 @@ func TestRedisLB_RTCSession(t *testing.T) {
 	if err := v.CreateRTC(ctx, session); err == nil {
 		t.Fatal("create of a taken ufrag passed")
 	}
+
 	rdb.SetNXReturns(boolCmd(false, errors.New("down")))
 	if err := v.CreateRTC(ctx, session); err == nil {
 		t.Fatal("create with Redis down passed")
@@ -180,10 +186,12 @@ func TestRedisLB_RTCSession(t *testing.T) {
 	if _, key, _, expiration := rdb.SetXXArgsForCall(0); key != "p:srs-proxy-ufrag:a:b" || expiration != 20*time.Second {
 		t.Fatalf("SETXX %v for %v", key, expiration)
 	}
+
 	rdb.SetXXReturns(boolCmd(false, nil))
 	if err := v.UpdateRTC(ctx, session); !errors.Is(err, ErrNoRTCSession) {
 		t.Fatalf("update of an ended session: %v, want ErrNoRTCSession", err)
 	}
+
 	rdb.SetXXReturns(boolCmd(false, errors.New("down")))
 	if err := v.UpdateRTC(ctx, session); err == nil || errors.Is(err, ErrNoRTCSession) {
 		t.Fatalf("update with Redis down: %v, want its error", err)
@@ -193,14 +201,17 @@ func TestRedisLB_RTCSession(t *testing.T) {
 	if got, err := v.LoadRTC(ctx, "a:b"); err != nil || !reflect.DeepEqual(got, session) {
 		t.Fatalf("load: %+v, %v", got, err)
 	}
+
 	rdb.GetReturns(stringErr(redis.Nil))
 	if got, err := v.LoadRTC(ctx, "a:b"); err != nil || got != nil {
 		t.Fatalf("load of none: %+v, %v, want none", got, err)
 	}
+
 	rdb.GetReturns(stringErr(errors.New("down")))
 	if _, err := v.LoadRTC(ctx, "a:b"); err == nil {
 		t.Fatal("load with Redis down passed")
 	}
+
 	rdb.GetReturns(stringOK([]byte("{")))
 	if _, err := v.LoadRTC(ctx, "a:b"); err == nil {
 		t.Fatal("load of bad JSON passed")
@@ -218,14 +229,17 @@ func TestRedisLB_RTCSession(t *testing.T) {
 	if _, key, _, expiration := rdb.SetNXArgsForCall(n - 1); key != "p:srs-proxy-ufrag-ended:a:b" || expiration != 20*time.Second {
 		t.Fatalf("SETNX of the mark %v for %v", key, expiration)
 	}
+
 	rdb.SetNXReturns(boolCmd(false, nil))
 	if first, err := v.DeleteRTC(ctx, "a:b"); err != nil || first {
 		t.Fatalf("second end: %v, %+v, want not first", first, err)
 	}
+
 	rdb.SetNXReturns(boolCmd(false, errors.New("down")))
 	if _, err := v.DeleteRTC(ctx, "a:b"); err == nil {
 		t.Fatal("end with the mark failing passed")
 	}
+
 	rdb.DelReturns(intResult(0, errors.New("down")))
 	if _, err := v.DeleteRTC(ctx, "a:b"); err == nil {
 		t.Fatal("end with Redis down passed")
@@ -249,6 +263,7 @@ func TestRedisLB_RTCSessionUsesRTCSessionTTL(t *testing.T) {
 		env := &envfakes.FakeProxyEnvironment{}
 		env.RedisDBReturns("0")
 		env.RTCSessionTTLReturns(tt.value)
+
 		lb := withFakeClient(env, fake)
 		if err := lb.Initialize(context.Background()); err != nil {
 			t.Fatalf("Initialize: %v", err)

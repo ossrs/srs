@@ -1459,6 +1459,7 @@ func TestHTTPStreamProxyServer_Run_HandlerM3U8StartsSession(t *testing.T) {
 	if !strings.HasSuffix(capturedStreamURL, "/live/s") || !strings.Contains(capturedFullURL, "live/s.m3u8") {
 		t.Errorf("captured streamURL %q, fullURL %q", capturedStreamURL, capturedFullURL)
 	}
+
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status = %d, want 302", rec.Code)
 	}
@@ -1466,6 +1467,7 @@ func TestHTTPStreamProxyServer_Run_HandlerM3U8StartsSession(t *testing.T) {
 	if err != nil || location.Path != "/live/s.m3u8" || location.Query().Get("token") != "abc" {
 		t.Fatalf("Location %q, want the playlist with its query", rec.Header().Get("Location"))
 	}
+
 	spbhid := location.Query().Get("spbhid")
 	if session, ok := srv.hlsSessions.Load(spbhid); !ok || session.StreamURL != capturedStreamURL {
 		t.Fatalf("no session %q of %v", spbhid, capturedStreamURL)
@@ -1489,6 +1491,7 @@ func TestHTTPStreamProxyServer_Run_HandlerM3U8PreflightStartsNoSession(t *testin
 	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
 		t.Fatalf("status = %d, headers %v", rec.Code, rec.Header())
 	}
+
 	srv.hlsSessions.Range(func(spbhid string, _ *hlsSession) bool {
 		t.Fatalf("preflight started session %v", spbhid)
 		return false

@@ -42,6 +42,7 @@ func newProxyTestHooks(t *testing.T, reply string) *proxyTestHooks {
 		b, _ := io.ReadAll(r.Body)
 		var body map[string]any
 		json.Unmarshal(b, &body)
+
 		v.got <- body
 		if body["action"] == "on_play" || body["action"] == "on_publish" {
 			w.Write([]byte(v.reply))
@@ -110,8 +111,10 @@ func TestRTMPHooks_OnPlayRefusesViewer(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "refused by hook") {
 		t.Fatalf("connection ended with %+v, want refused", err)
 	}
+
 	h.next(t, "on_play", map[string]any{"type": "rtmp-play", "stream": "livestream", "param": "?token=bad"})
 	h.none(t)
+
 	if got := f.backendCalls.Load(); got != 0 {
 		t.Fatalf("a refused viewer opened %v backends, want 0", got)
 	}
@@ -124,8 +127,10 @@ func TestRTMPHooks_OnPublishRefusesPublisher(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "refused by hook") {
 		t.Fatalf("connection ended with %+v, want refused", err)
 	}
+
 	h.next(t, "on_publish", map[string]any{"type": "fmle-publish", "stream": "livestream"})
 	h.none(t)
+
 	if got := f.backendCalls.Load(); got != 0 {
 		t.Fatalf("a refused publisher opened %v backends, want 0", got)
 	}
@@ -139,9 +144,11 @@ func TestRTMPHooks_OnPlayAllowsAndOnStop(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "connect backend") {
 		t.Fatalf("connection ended with %+v, want the backend error", err)
 	}
+
 	if got := f.backendCalls.Load(); got != 1 {
 		t.Fatalf("an allowed viewer opened %v backends, want 1", got)
 	}
+
 	h.next(t, "on_play", map[string]any{"type": "rtmp-play", "stream": "livestream"})
 	h.next(t, "on_stop", map[string]any{"stream": "livestream"})
 	h.none(t)
@@ -153,6 +160,7 @@ func TestRTMPHooks_OnPublishAllowsAndOnUnpublish(t *testing.T) {
 	if _, err := serveRTMPHooks(t, h, publishReqPacket("livestream")); err == nil || !strings.Contains(err.Error(), "connect backend") {
 		t.Fatalf("connection ended with %+v, want the backend error", err)
 	}
+
 	h.next(t, "on_publish", map[string]any{"type": "fmle-publish", "stream": "livestream"})
 	h.next(t, "on_unpublish", map[string]any{"stream": "livestream"})
 	h.none(t)
@@ -163,6 +171,7 @@ func newHooksMux(t *testing.T, h *proxyTestHooks, opts ...func(*httpStreamProxyS
 	environment := &envfakes.FakeProxyEnvironment{}
 	environment.HttpServerReturns(":0")
 	h.env(environment)
+
 	lbFake := &lbfakes.FakeOriginLoadBalancer{}
 	lbFake.PickReturns(nil, errors.New("no backend in hook tests"))
 	withHLSStore(t, lbFake)
@@ -185,8 +194,10 @@ func TestHTTPHooks_OnPlayRefusesFlvAndTs(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("%v: status %v, want 403", ext, rec.Code)
 		}
+
 		h.next(t, "on_play", map[string]any{"type": typ, "app": "live", "stream": "s", "param": "?token=bad"})
 		h.none(t)
+
 		if lbFake.PickCallCount() != 0 {
 			t.Fatalf("%v: a refused viewer picked an origin", ext)
 		}
@@ -201,8 +212,10 @@ func TestHTTPHooks_OnPlayAllowsAndOnStop(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/live/s.flv", nil))
+
 	h.next(t, "on_play", map[string]any{"type": "flv-play"})
 	h.next(t, "on_stop", map[string]any{"type": "flv-play", "stream": "s"})
+
 	if lbFake.PickCallCount() != 1 {
 		t.Fatalf("picked %v origins, want 1", lbFake.PickCallCount())
 	}
@@ -218,7 +231,9 @@ func TestHLSHooks_OnPlayRefuses(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status %v, want 403", rec.Code)
 	}
+
 	h.next(t, "on_play", map[string]any{"type": "hls-play", "stream": "s", "param": "?token=bad"})
+
 	srv.hlsSessions.Range(func(spbhid string, _ *hlsSession) bool {
 		t.Fatalf("a refused viewer started session %v", spbhid)
 		return false
@@ -237,6 +252,7 @@ func TestHLSHooks_OneSessionPerViewer(t *testing.T) {
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status %v, want 302", rec.Code)
 	}
+
 	h.next(t, "on_play", map[string]any{"type": "hls-play", "param": "?token=abc"})
 
 	// The player follows the redirect and fetches its segments.
@@ -254,8 +270,10 @@ func TestHLSHooks_OneSessionPerViewer(t *testing.T) {
 	// Before the TTL the session stays; past it, it ends with on_stop.
 	srv.expireHLSSessions(time.Now())
 	h.none(t)
+
 	srv.expireHLSSessions(time.Now().Add(srv.hlsSessionTTL))
 	h.next(t, "on_stop", map[string]any{"type": "hls-play", "stream": "s"})
+
 	if _, ok := srv.hlsSessions.Load(spbhid); ok {
 		t.Fatal("the session is left after its end")
 	}
@@ -266,6 +284,7 @@ func TestHLSHooks_OneSessionPerViewer(t *testing.T) {
 	if rec.Code != http.StatusFound || mustQuery(t, rec.Header().Get("Location"), "spbhid") == spbhid {
 		t.Fatalf("status %v, Location %v, want a new session", rec.Code, rec.Header().Get("Location"))
 	}
+
 	h.next(t, "on_play", nil)
 }
 
@@ -280,7 +299,9 @@ func TestHLSHooks_SessionServesOnlyItsSegments(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/live/public.m3u8", nil))
+
 	h.next(t, "on_play", map[string]any{"stream": "public"})
+
 	location := rec.Header().Get("Location")
 	spbhid := mustQuery(t, location, "spbhid")
 
@@ -310,6 +331,7 @@ func TestHLSHooks_SessionServesOnlyItsSegments(t *testing.T) {
 	for path := range fetched {
 		paths = append(paths, path)
 	}
+
 	if got, want := strings.Join(paths, " "), "/live/public.m3u8 /live/public-0.ts"; got != want {
 		t.Fatalf("origin served %v, want %v", got, want)
 	}
@@ -341,6 +363,7 @@ func TestHTTPHooks_RefusesQueryOfAnotherStream(t *testing.T) {
 	if rec.Code != http.StatusFound {
 		t.Fatalf("query of the same stream: status %v body %q, want 302", rec.Code, rec.Body.String())
 	}
+
 	h.next(t, "on_play", map[string]any{"stream": "secret"})
 
 	close(fetched)
@@ -359,12 +382,14 @@ func TestHLSHooks_RedirectAllowsCORS(t *testing.T) {
 	req.Header.Set("Origin", "http://player.example.com")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
+
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status %v body %q, want 302", rec.Code, rec.Body.String())
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
 		t.Fatalf("Access-Control-Allow-Origin %q, want *", got)
 	}
+
 	h.next(t, "on_play", map[string]any{"stream": "livestream"})
 }
 
@@ -408,6 +433,7 @@ func TestWebRTCHooks_StartRefuses(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodPost, "http://example.com/rtc/v1/"+c.api+"/?app=live&stream=demo&token=bad", strings.NewReader(sampleSDPOffer))
 		rec := httptest.NewRecorder()
+
 		handle := f.server.HandleApiForWHIP
 		if c.api == "whep" {
 			handle = f.server.HandleApiForWHEP
@@ -418,8 +444,10 @@ func TestWebRTCHooks_StartRefuses(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("%v: status %v, want 403", c.api, rec.Code)
 		}
+
 		h.next(t, c.action, map[string]any{"type": c.typ, "app": "live", "stream": "demo"})
 		h.none(t)
+
 		if f.lb.PickCallCount() != 0 {
 			t.Fatalf("%v: a refused client picked an origin", c.api)
 		}
@@ -437,6 +465,7 @@ func TestWebRTCHooks_OnUnpublishWhenSessionCloses(t *testing.T) {
 		w.Write([]byte(sampleSDPAnswer("18000")))
 	}))
 	defer backend.Close()
+
 	f.server.backendURL = func(b *lb.OriginServer, r *http.Request) (string, error) {
 		return backend.URL + r.URL.Path, nil
 	}
@@ -446,6 +475,7 @@ func TestWebRTCHooks_OnUnpublishWhenSessionCloses(t *testing.T) {
 	if err := f.server.HandleApiForWHIP(context.Background(), httptest.NewRecorder(), req); err != nil {
 		t.Fatalf("WHIP: %+v", err)
 	}
+
 	h.next(t, "on_publish", map[string]any{"type": "rtc-publish"})
 	h.none(t)
 
@@ -453,6 +483,7 @@ func TestWebRTCHooks_OnUnpublishWhenSessionCloses(t *testing.T) {
 	session, _ := f.server.usernames.Load(stored.Ufrag)
 	f.server.closeConnection(context.Background(), session)
 	f.server.closeConnection(context.Background(), session)
+
 	h.next(t, "on_unpublish", map[string]any{"type": "rtc-publish", "stream": "demo"})
 	h.none(t)
 }
@@ -468,6 +499,7 @@ func TestWebRTCHooks_OriginFailureEndsTheHook(t *testing.T) {
 	if err := f.server.HandleApiForWHIP(context.Background(), httptest.NewRecorder(), req); err == nil {
 		t.Fatal("WHIP passed, want the pick error")
 	}
+
 	h.next(t, "on_publish", nil)
 	h.next(t, "on_unpublish", nil)
 }
@@ -485,6 +517,7 @@ func TestSRTHooks_ClientOfStreamID(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %+v", sid, err)
 		}
+
 		if client.Type != want[0] || client.App != want[1] || client.Stream != want[2] || client.Param != want[3] || client.IP != "1.2.3.4" {
 			t.Fatalf("%v: client %+v, want %v", sid, client, want)
 		}
@@ -510,6 +543,7 @@ func TestSRTHooks_RefusedCallerGetsRejection(t *testing.T) {
 		if _, err := f.conn.HandlePacket(hs2, addr, marshalOrFatal(t, hs2)); err != nil {
 			t.Fatalf("handshake 2: %+v", err)
 		}
+
 		reply := &SRTHandshakePacket{}
 		if err := reply.UnmarshalBinary(drainListenerWrite(t, f.listener, addr)); err != nil {
 			t.Fatalf("unmarshal: %+v", err)
@@ -518,8 +552,10 @@ func TestSRTHooks_RefusedCallerGetsRejection(t *testing.T) {
 			t.Fatalf("reply type %v to socket 0x%x, want %v to 0x1111", reply.HandshakeType, reply.SocketID, srtRejectForbidden)
 		}
 	}
+
 	h.next(t, "on_publish", map[string]any{"type": "srt-publish", "stream": "livestream"})
 	h.none(t)
+
 	if f.lb.PickCallCount() != 0 {
 		t.Fatal("a refused caller picked an origin")
 	}
@@ -540,6 +576,7 @@ func TestSRTHooks_ShutdownClosesTheConnection(t *testing.T) {
 		c.socketID = 0x2222
 		c.hooks, c.hookClient = h.hooks(), publisher
 	})
+
 	f.server.sockets.Store(0x1111, conn)
 	f.server.sockets.Store(0x2222, conn)
 
@@ -558,8 +595,10 @@ func TestSRTHooks_ShutdownClosesTheConnection(t *testing.T) {
 	if !backend.closed.Load() {
 		t.Fatal("the backend is not closed")
 	}
+
 	h.next(t, "on_unpublish", nil)
 	h.none(t)
+
 	f.server.sockets.Range(func(socketID uint32, c *SRTConnection) bool {
 		if c == conn {
 			t.Fatalf("socket 0x%x of the closed connection left", socketID)
@@ -578,13 +617,16 @@ func TestSRTHooks_IdleConnectionCloses(t *testing.T) {
 		c.ctx = logger.WithContext(context.Background())
 		c.hooks, c.hookClient = h.hooks(), publisher
 	})
+
 	f.server.sockets.Store(1, idle)
 
 	f.server.closeIdleConnections(time.Now())
 	h.none(t)
+
 	f.server.closeIdleConnections(time.Now().Add(f.server.sessionTTL + time.Second))
 	h.next(t, "on_unpublish", nil)
 	h.none(t)
+
 	if _, ok := f.server.sockets.Load(1); ok {
 		t.Fatal("the idle connection is left")
 	}
@@ -604,13 +646,16 @@ func TestSRTHooks_OriginShutdownClosesTheConnection(t *testing.T) {
 		t.Fatalf("handshake 0: %+v", err)
 	}
 	drainListenerWrite(t, f.listener, client)
+
 	f.backend.reads <- marshalOrFatal(t, &SRTHandshakePacket{ControlFlag: 0x80, SynCookie: 0x1234, PeerIP: net.ParseIP("127.0.0.1")})
 	f.backend.reads <- marshalOrFatal(t, &SRTHandshakePacket{ControlFlag: 0x80, SRTSocketID: 0x2222, SynCookie: 0x1234, PeerIP: net.ParseIP("127.0.0.1")})
+
 	hs2 := newHandshake2(0x1111, 0x418d5e4e, "#!::r=live/livestream,m=request")
 	if _, err := f.conn.HandlePacket(hs2, client, marshalOrFatal(t, hs2)); err != nil {
 		t.Fatalf("handshake 2: %+v", err)
 	}
 	drainListenerWrite(t, f.listener, client)
+
 	h.next(t, "on_play", map[string]any{"type": "srt-play"})
 
 	shutdown := make([]byte, 16)
@@ -619,6 +664,7 @@ func TestSRTHooks_OriginShutdownClosesTheConnection(t *testing.T) {
 	if got := drainListenerWrite(t, f.listener, client); string(got) != string(shutdown) {
 		t.Fatal("the client did not get the shutdown")
 	}
+
 	h.next(t, "on_stop", map[string]any{"type": "srt-play", "stream": "livestream"})
 	if !f.backend.closed.Load() {
 		t.Fatal("the backend is open after the shutdown")
@@ -632,6 +678,7 @@ func allowedSRTPublisher(t *testing.T, h *proxyTestHooks) *hooks.Client {
 	if err != nil {
 		t.Fatalf("hook client: %+v", err)
 	}
+
 	if err := h.hooks().OnPublish(context.Background(), client); err != nil {
 		t.Fatalf("on_publish: %+v", err)
 	}
@@ -661,6 +708,7 @@ func TestSRTHooks_RetriedConclusionAsksOnce(t *testing.T) {
 			t.Fatalf("conclusion %v with no origin passed", i)
 		}
 	}
+
 	h.next(t, "on_publish", map[string]any{"stream": "livestream"})
 	h.none(t)
 

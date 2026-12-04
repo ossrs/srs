@@ -40,6 +40,7 @@ func newCrossProxies(t *testing.T, segment string, ttl string) *crossProxies {
 	if err := v.shared.Initialize(ctx); err != nil {
 		t.Fatalf("initialize the load balancer: %+v", err)
 	}
+
 	origin := newHLSTestOrigin(t, segment, nil)
 	origin.ServerID, origin.UpdatedAt = "origin", time.Now()
 	if err := v.shared.Update(ctx, origin); err != nil {
@@ -68,6 +69,7 @@ func (v *crossProxies) start(t *testing.T, i int, stream string) (string, string
 	if rec.Code != http.StatusFound {
 		t.Fatalf("proxy %v: status %v %q, want 302", i+1, rec.Code, rec.Body.String())
 	}
+
 	v.h.next(t, "on_play", map[string]any{"type": "hls-play", "stream": stream, "param": "?token=abc"})
 	location := rec.Header().Get("Location")
 	return location, mustQuery(t, location, "spbhid")
@@ -137,6 +139,7 @@ func TestHLSCrossProxy_TwoViewersOnTwoProxies(t *testing.T) {
 			p.want(t, i, location, http.StatusOK)
 		}
 	}
+
 	for _, spbhid := range []string{spbhid1, spbhid2} {
 		for i := 0; i < 2; i++ {
 			p.want(t, i, "/live/s-0.ts?spbhid="+spbhid, http.StatusOK)
@@ -153,11 +156,13 @@ func TestHLSCrossProxy_ServesOnlyTheSessionSegments(t *testing.T) {
 
 	p.want(t, 1, "/live/public-0.ts?spbhid="+spbhid, http.StatusForbidden)
 	p.want(t, 0, location, http.StatusOK)
+
 	for i := 0; i < 2; i++ {
 		p.want(t, i, "/live/public-0.ts?spbhid="+spbhid, http.StatusOK)
 		p.want(t, i, "/live/secret-0.ts?spbhid="+spbhid, http.StatusForbidden)
 		p.want(t, i, "/live/secret.flv?spbhid="+spbhid, http.StatusForbidden)
 	}
+
 	// A session of another stream starts a new one, on either proxy.
 	for i := 0; i < 2; i++ {
 		p.want(t, i, "/live/secret.m3u8?spbhid="+spbhid, http.StatusFound)
@@ -182,6 +187,7 @@ func TestHLSCrossProxy_ViewerMovesToAnotherProxy(t *testing.T) {
 	const ttl = time.Second
 	p := newCrossProxies(t, "s-0.ts", ttl.String())
 	location, spbhid := p.start(t, 0, "s")
+
 	p.want(t, 0, location, http.StatusOK)
 
 	// Proxy 1 sees nothing for longer than the TTL, while proxy 2 serves the
@@ -201,12 +207,14 @@ func TestHLSCrossProxy_ViewerMovesToAnotherProxy(t *testing.T) {
 	for _, srv := range p.srvs {
 		srv.expireHLSSessions(time.Now())
 	}
+
 	p.h.next(t, "on_stop", map[string]any{"type": "hls-play", "stream": "s", "param": "?token=abc"})
 	p.h.none(t)
 
 	for i := 0; i < 2; i++ {
 		p.want(t, i, "/live/s-0.ts?spbhid="+spbhid, http.StatusNotFound)
 	}
+
 	p.want(t, 1, location, http.StatusFound)
 	p.h.next(t, "on_play", nil)
 }
@@ -216,6 +224,7 @@ func TestHLSCrossProxy_ViewerMovesToAnotherProxy(t *testing.T) {
 func TestHLSCrossProxy_StartingProxyStops(t *testing.T) {
 	p := newCrossProxies(t, "s-0.ts", "")
 	location, spbhid := p.start(t, 0, "s")
+
 	p.want(t, 1, location, http.StatusOK)
 	p.want(t, 1, "/live/s-0.ts?spbhid="+spbhid, http.StatusOK)
 
@@ -234,6 +243,7 @@ func newHLSStore(t *testing.T, spbhids ...string) lb.OriginLoadBalancer {
 	if err := store.Initialize(context.Background()); err != nil {
 		t.Fatalf("initialize the load balancer: %+v", err)
 	}
+
 	for _, spbhid := range spbhids {
 		if err := store.CreateHLS(context.Background(), &lb.HLSSession{SPBHID: spbhid}); err != nil {
 			t.Fatalf("store HLS session %v: %+v", spbhid, err)
@@ -260,6 +270,7 @@ func TestHLSCrossProxy_LoadBalancerLosesTheSession(t *testing.T) {
 		p := newCrossProxies(t, "s-0.ts", "")
 		location, spbhid := p.start(t, 0, "s")
 		p.want(t, 0, location, http.StatusOK)
+
 		if err := p.shared.DeleteHLS(context.Background(), spbhid); err != nil {
 			t.Fatalf("delete the session: %+v", err)
 		}
@@ -269,6 +280,7 @@ func TestHLSCrossProxy_LoadBalancerLosesTheSession(t *testing.T) {
 		} else {
 			p.want(t, 0, "/live/s-1.ts?spbhid="+spbhid, http.StatusNotFound)
 		}
+
 		p.h.next(t, "on_stop", map[string]any{"stream": "s"})
 		if i == 0 {
 			p.h.next(t, "on_play", nil)
