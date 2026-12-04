@@ -114,6 +114,16 @@ srs_error_t SrsHttpHeartbeat::do_heartbeat()
             }
         }
 
+        if (config_->get_https_stream_enabled()) {
+            SrsJsonArray *o = SrsJsonAny::array();
+            obj->set("https", o);
+
+            vector<string> endpoints = config_->get_https_stream_listens();
+            for (int i = 0; i < (int)endpoints.size(); i++) {
+                o->append(SrsJsonAny::str(endpoints.at(i).c_str()));
+            }
+        }
+
         if (config_->get_http_api_enabled()) {
             SrsJsonArray *o = SrsJsonAny::array();
             obj->set("api", o);

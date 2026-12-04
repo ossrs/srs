@@ -36,6 +36,9 @@ func NewDefaultOriginServerForDebugging(environment env.ProxyEnvironment) (*Orig
 	if environment.DefaultBackendHttp() != "" {
 		server.HTTP = []string{environment.DefaultBackendHttp()}
 	}
+	if environment.DefaultBackendHttps() != "" {
+		server.HTTPS = []string{environment.DefaultBackendHttps()}
+	}
 	if environment.DefaultBackendAPI() != "" {
 		server.API = []string{environment.DefaultBackendAPI()}
 	}

@@ -14,21 +14,16 @@ import (
 
 // The delay probes measure the fixed delays of C7: how long SRS takes to
 // answer an RTMP player's pause and unpause while it plays, and the lag a
-// forward and an edge add. The origin forwards every stream to a second SRS on
-// forwardPort, and an edge SRS on edgePort pulls a played stream from the
-// origin and forwards a published one to it; both run in the SRS container's
-// network namespace, each from its own env.
+// forward adds. The origin forwards every stream to a second SRS on
+// forwardPort, which runs in the SRS container's network namespace from its
+// own env.
 const (
 	forwardPort = "19351"
-	edgePort    = "19352"
-	// delayStream is published at the origin; delayEdgeStream at the edge,
-	// which forwards it to the origin.
-	delayStream     = "perf-delays"
-	delayEdgeStream = "perf-delays-edge"
-	// delayClients is the probe's players: one each at the origin, the
-	// forward target and the edge for lag, one at the origin for the stream
-	// published at the edge, and one at the origin for pauses.
-	delayClients = 5
+	// delayStream is published at the origin.
+	delayStream = "perf-delays"
+	// delayClients is the probe's players: one each at the origin and the
+	// forward target for lag, and one at the origin for pauses.
+	delayClients = 3
 )
 
 // delayStat is a delay's samples in milliseconds: their count, mean, sample
@@ -55,20 +50,14 @@ func delayStatOf(values []float64) delayStat {
 // publisher's send to the player's receive:
 //   - origin: published and played at the origin.
 //   - forward: published at the origin, played at the forward target.
-//   - edge play: published at the origin, played at the edge.
-//   - edge publish: published at the edge, played at the origin.
 //
 // An added lag is a path's mean lag over the origin's.
 type delays struct {
-	PauseMillis            delayStat `json:"pause_millis"`
-	UnpauseMillis          delayStat `json:"unpause_millis"`
-	OriginLagMillis        delayStat `json:"origin_lag_millis"`
-	ForwardLagMillis       delayStat `json:"forward_lag_millis"`
-	EdgePlayLagMillis      delayStat `json:"edge_play_lag_millis"`
-	EdgePublishLagMillis   delayStat `json:"edge_publish_lag_millis"`
-	ForwardAddedMillis     float64   `json:"forward_added_millis"`
-	EdgePlayAddedMillis    float64   `json:"edge_play_added_millis"`
-	EdgePublishAddedMillis float64   `json:"edge_publish_added_millis"`
+	PauseMillis        delayStat `json:"pause_millis"`
+	UnpauseMillis      delayStat `json:"unpause_millis"`
+	OriginLagMillis    delayStat `json:"origin_lag_millis"`
+	ForwardLagMillis   delayStat `json:"forward_lag_millis"`
+	ForwardAddedMillis float64   `json:"forward_added_millis"`
 }
 
 // delayCounters is one second of the probe: the messages and bytes the lag
@@ -78,18 +67,17 @@ type delayCounters struct {
 }
 
 // delayProbe is where the probe's servers listen and how long it runs: it
-// settles, for the forward and the edge to start and the GOP caches to pass,
-// then counts the window. notifyTimeout fails a pause SRS does not answer.
+// settles, for the forward to start and the GOP caches to pass, then counts
+// the window. notifyTimeout fails a pause SRS does not answer.
 type delayProbe struct {
-	origin, forward, edge string
-	settle, window        time.Duration
-	notifyTimeout         time.Duration
+	origin, forward string
+	settle, window  time.Duration
+	notifyTimeout   time.Duration
 }
 
 var srsDelayProbe = delayProbe{
 	origin:        "127.0.0.1:1935",
 	forward:       "127.0.0.1:" + forwardPort,
-	edge:          "127.0.0.1:" + edgePort,
 	notifyTimeout: 5 * time.Second,
 }
 
@@ -165,7 +153,7 @@ func (r *lagRecorder) all() []float64 {
 var errProbeStopped = errors.New("probe stopped")
 
 // dialRTMPUntil dials until it connects, the deadline passes or stop, since
-// the forward target and the edge may still be starting.
+// the forward target may still be starting.
 func dialRTMPUntil(addr string, deadline time.Time, stop <-chan struct{}) (*rtmpClient, error) {
 	for {
 		c, err := dialRTMP(addr, "live")
@@ -314,22 +302,12 @@ func (p delayProbe) awaitNotify(notify <-chan string, code string, stop <-chan s
 	}
 }
 
-// publishUntil publishes the source as stream at addr, dialing until the
-// deadline, since the edge may still be starting.
-func publishUntil(addr, stream string, deadline time.Time, tags []rtmpMessage, clock *mediaClock, stop <-chan struct{}) error {
-	c, err := dialRTMPUntil(addr, deadline, stop)
-	if err != nil {
-		return err
-	}
-	return publishRTMP(c, stream, tags, clock, stop)
-}
-
-// measure publishes the source at the origin and at the edge, plays each
-// path's stream, probes pauses at the origin, and calls onSecond each second
+// measure publishes the source at the origin, plays each path's stream,
+// probes pauses at the origin, and calls onSecond each second
 // of the settle and the window. The probe is unhealthy when a client fails, a
 // pause goes unanswered, or a path's lag has no sample.
 func (p delayProbe) measure(tags []rtmpMessage, timeline *sourceTimeline, onSecond func(second int, c delayCounters) error) (delays, health, error) {
-	clock, edgeClock := &mediaClock{}, &mediaClock{}
+	clock := &mediaClock{}
 	stop := make(chan struct{})
 	var stopOnce sync.Once
 	stopAll := func() { stopOnce.Do(func() { close(stop) }) }
@@ -378,19 +356,12 @@ func (p delayProbe) measure(tags []rtmpMessage, timeline *sourceTimeline, onSeco
 		}
 	}
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		running("edge publisher", publishUntil(p.edge, delayEdgeStream, counted, tags, edgeClock, stop))
-	}()
 	paths := []struct {
 		name, addr, stream string
 		clock              *mediaClock
 	}{
 		{"origin", p.origin, delayStream, clock},
 		{"forward", p.forward, delayStream, clock},
-		{"edge play", p.edge, delayStream, clock},
-		{"edge publish", p.origin, delayEdgeStream, edgeClock},
 	}
 	lags := make([]*lagRecorder, len(paths))
 	for i := range paths {
@@ -453,15 +424,11 @@ func (p delayProbe) measure(tags []rtmpMessage, timeline *sourceTimeline, onSeco
 		return s.Mean - stats[0].Mean
 	}
 	d := delays{
-		PauseMillis:            delayStatOf(pauses.all()),
-		UnpauseMillis:          delayStatOf(unpauses.all()),
-		OriginLagMillis:        stats[0],
-		ForwardLagMillis:       stats[1],
-		EdgePlayLagMillis:      stats[2],
-		EdgePublishLagMillis:   stats[3],
-		ForwardAddedMillis:     added(stats[1]),
-		EdgePlayAddedMillis:    added(stats[2]),
-		EdgePublishAddedMillis: added(stats[3]),
+		PauseMillis:        delayStatOf(pauses.all()),
+		UnpauseMillis:      delayStatOf(unpauses.all()),
+		OriginLagMillis:    stats[0],
+		ForwardLagMillis:   stats[1],
+		ForwardAddedMillis: added(stats[1]),
 	}
 	h := health{Healthy: true}
 	if failure != "" {
@@ -581,8 +548,6 @@ func compareDelays(output io.Writer, old, newer result) error {
 		{"unpause", o.UnpauseMillis, n.UnpauseMillis},
 		{"origin lag", o.OriginLagMillis, n.OriginLagMillis},
 		{"forward lag", o.ForwardLagMillis, n.ForwardLagMillis},
-		{"edge play lag", o.EdgePlayLagMillis, n.EdgePlayLagMillis},
-		{"edge publish lag", o.EdgePublishLagMillis, n.EdgePublishLagMillis},
 	} {
 		lines = append(lines, fmt.Sprintf("%s: %s ± %s (%d) -> %s ± %s (%d)", row.name, g(row.a.Mean), g(row.a.SD), row.a.Samples, g(row.b.Mean), g(row.b.SD), row.b.Samples))
 	}
@@ -591,8 +556,6 @@ func compareDelays(output io.Writer, old, newer result) error {
 		a, b float64
 	}{
 		{"forward added", o.ForwardAddedMillis, n.ForwardAddedMillis},
-		{"edge play added", o.EdgePlayAddedMillis, n.EdgePlayAddedMillis},
-		{"edge publish added", o.EdgePublishAddedMillis, n.EdgePublishAddedMillis},
 	}
 	for _, row := range added {
 		lines = append(lines, fmt.Sprintf("%s: %s -> %s", row.name, g(row.a), g(row.b)))

@@ -247,7 +247,7 @@ func (v *systemAPI) Run(ctx context.Context) error {
 	mux.HandleFunc("/api/v1/srs/register", v.withHTTPAPIAuth(func(w http.ResponseWriter, r *http.Request) {
 		if err := func() error {
 			var deviceID, ip, serverID, serviceID, pid string
-			var rtmp, stream, api, srt, rtc []string
+			var rtmp, stream, secureStream, api, srt, rtc []string
 			if err := utils.ParseBody(r.Body, &struct {
 				IP        *string   `json:"ip"`
 				ServerID  *string   `json:"server"`
@@ -255,6 +255,7 @@ func (v *systemAPI) Run(ctx context.Context) error {
 				PID       *string   `json:"pid"`
 				RTMP      *[]string `json:"rtmp"`
 				HTTP      *[]string `json:"http"`
+				HTTPS     *[]string `json:"https"`
 				API       *[]string `json:"api"`
 				SRT       *[]string `json:"srt"`
 				RTC       *[]string `json:"rtc"`
@@ -262,7 +263,7 @@ func (v *systemAPI) Run(ctx context.Context) error {
 			}{
 				IP: &ip, DeviceID: &deviceID,
 				ServerID: &serverID, ServiceID: &serviceID, PID: &pid,
-				RTMP: &rtmp, HTTP: &stream, API: &api, SRT: &srt, RTC: &rtc,
+				RTMP: &rtmp, HTTP: &stream, HTTPS: &secureStream, API: &api, SRT: &srt, RTC: &rtc,
 			}); err != nil {
 				return errors.Wrapf(err, "parse body")
 			}
@@ -287,6 +288,7 @@ func (v *systemAPI) Run(ctx context.Context) error {
 				srs.IP, srs.DeviceID = ip, deviceID
 				srs.ServerID, srs.ServiceID, srs.PID = serverID, serviceID, pid
 				srs.RTMP, srs.HTTP, srs.API = rtmp, stream, api
+				srs.HTTPS = secureStream
 				srs.SRT, srs.RTC = srt, rtc
 				srs.UpdatedAt = time.Now()
 			})

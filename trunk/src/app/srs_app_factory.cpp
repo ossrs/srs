@@ -9,7 +9,6 @@
 #include <srs_app_config.hpp>
 #include <srs_app_dash.hpp>
 #include <srs_app_dvr.hpp>
-#include <srs_app_edge.hpp>
 #include <srs_app_ffmpeg.hpp>
 #include <srs_app_fragment.hpp>
 #ifdef SRS_GB28181
@@ -80,9 +79,9 @@ SrsPath *SrsAppFactory::create_path()
     return new SrsPath();
 }
 
-SrsLiveSource *SrsAppFactory::create_live_source()
+SrsRtmpSource *SrsAppFactory::create_rtmp_source()
 {
-    SrsLiveSource *source = new SrsLiveSource();
+    SrsRtmpSource *source = new SrsRtmpSource();
     source->assemble();
     return source;
 }
@@ -109,26 +108,6 @@ ISrsBasicRtmpClient *SrsAppFactory::create_rtmp_client(std::string url, srs_utim
 ISrsHttpClient *SrsAppFactory::create_http_client()
 {
     return new SrsHttpClient();
-}
-
-ISrsFileReader *SrsAppFactory::create_http_file_reader(ISrsHttpResponseReader *r)
-{
-    return new SrsHttpFileReader(r);
-}
-
-ISrsFlvDecoder *SrsAppFactory::create_flv_decoder()
-{
-    return new SrsFlvDecoder();
-}
-
-ISrsEdgeUpstream *SrsAppFactory::create_edge_flv_upstream(std::string schema)
-{
-    return new SrsEdgeFlvUpstream(schema);
-}
-
-ISrsEdgeUpstream *SrsAppFactory::create_edge_rtmp_upstream(std::string redirect)
-{
-    return new SrsEdgeRtmpUpstream(redirect);
 }
 
 #ifdef SRS_RTSP

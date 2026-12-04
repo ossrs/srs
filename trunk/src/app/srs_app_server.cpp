@@ -24,6 +24,7 @@ using namespace std;
 #include <srs_app_http_api.hpp>
 #include <srs_app_http_conn.hpp>
 #include <srs_app_http_hooks.hpp>
+#include <srs_app_http_source.hpp>
 #include <srs_app_ingest.hpp>
 #include <srs_app_log.hpp>
 #include <srs_app_mpegts_udp.hpp>
@@ -95,11 +96,16 @@ srs_error_t srs_global_initialize()
     // The global objects below depend on ST. _srs_stages goes first, since the SrsServer constructor needs it.
     _srs_stages = new SrsStageManager();
 
-    // Initialize stream publish token manager before _srs_sources, which captures it.
+    // Initialize stream publish token manager before _srs_rtmp_sources, which captures it.
     _srs_stream_publish_tokens = new SrsStreamPublishTokenManager();
 
-    _srs_sources = new SrsLiveSourceManager();
-    _srs_sources->assemble();
+    _srs_rtmp_sources = new SrsRtmpSourceManager();
+    _srs_rtmp_sources->assemble();
+    _srs_http_sources = new SrsHttpSourceManager();
+    _srs_http_sources->assemble();
+    _srs_origin_hubs = new SrsOriginHubManager();
+    _srs_origin_hubs->assemble();
+
     _srs_circuit_breaker = new SrsCircuitBreaker();
 
     // Initialize global statistic instance before _srs_hooks, as SrsHttpHooks depends on it.
@@ -226,7 +232,9 @@ SrsServer::SrsServer()
     rtc_session_manager_ = new SrsRtcSessionManager();
 
     config_ = _srs_config;
-    live_sources_ = _srs_sources;
+    rtmp_sources_ = _srs_rtmp_sources;
+    http_sources_ = _srs_http_sources;
+    origin_hubs_ = _srs_origin_hubs;
     conn_manager_ = _srs_conn_manager;
     rtc_dtls_certificate_ = _srs_rtc_dtls_certificate;
     dvr_async_ = _srs_dvr_async;
@@ -303,7 +311,9 @@ SrsServer::~SrsServer()
     srs_freep(rtc_session_manager_);
 
     config_ = NULL;
-    live_sources_ = NULL;
+    rtmp_sources_ = NULL;
+    http_sources_ = NULL;
+    origin_hubs_ = NULL;
     conn_manager_ = NULL;
     rtc_dtls_certificate_ = NULL;
     dvr_async_ = NULL;
@@ -346,7 +356,8 @@ void SrsServer::dispose()
 
     ingester_->dispose();
 
-    live_sources_->dispose();
+    rtmp_sources_->dispose();
+    origin_hubs_->dispose();
 
     // Connections are not disposed, which is too slow.
 }
@@ -387,7 +398,8 @@ void SrsServer::gracefully_dispose()
         srs_trace("wait for %d conns to quit", (int)conn_manager_->size());
     }
 
-    live_sources_->dispose();
+    rtmp_sources_->dispose();
+    origin_hubs_->dispose();
     srs_trace("source disposed");
 
     srs_usleep(config_->get_grace_final_wait());
@@ -510,8 +522,16 @@ srs_error_t SrsServer::run()
         return srs_error_wrap(err, "ingest");
     }
 
-    if ((err = live_sources_->initialize()) != srs_success) {
-        return srs_error_wrap(err, "live sources");
+    if ((err = rtmp_sources_->initialize()) != srs_success) {
+        return srs_error_wrap(err, "rtmp sources");
+    }
+
+    if ((err = http_sources_->initialize()) != srs_success) {
+        return srs_error_wrap(err, "http sources");
+    }
+
+    if ((err = origin_hubs_->initialize()) != srs_success) {
+        return srs_error_wrap(err, "origin hubs");
     }
 
     if ((err = srt_sources_->initialize()) != srs_success) {
@@ -1605,10 +1625,6 @@ srs_error_t SrsServer::on_publish(ISrsRequest *r)
 {
     srs_error_t err = srs_success;
 
-    if ((err = http_server_->http_mount(r)) != srs_success) {
-        return srs_error_wrap(err, "http mount");
-    }
-
     if ((err = coworkers_->on_publish(r)) != srs_success) {
         return srs_error_wrap(err, "coworkers");
     }
@@ -1618,9 +1634,17 @@ srs_error_t SrsServer::on_publish(ISrsRequest *r)
 
 void SrsServer::on_unpublish(ISrsRequest *r)
 {
-    http_server_->http_unmount(r);
-
     coworkers_->on_unpublish(r);
+}
+
+srs_error_t SrsServer::http_mount(ISrsRequest *r)
+{
+    return http_server_->http_mount(r);
+}
+
+void SrsServer::http_unmount(ISrsRequest *r)
+{
+    http_server_->http_unmount(r);
 }
 
 SrsAsyncClientPeeker::SrsAsyncClientPeeker(SrsServer *server, ISrsListener *listener, srs_netfd_t stfd, std::string ip, int port)

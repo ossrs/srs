@@ -176,16 +176,14 @@ func ConvertURLToStreamURL(r *http.Request) (unifiedURL, fullURL string) {
 		scheme = "https"
 	}
 
-	hostname := "__defaultVhost__"
-	if strings.Contains(r.Host, ":") {
-		if v, _, err := net.SplitHostPort(r.Host); err == nil {
-			hostname = v
-		}
+	q := r.URL.Query()
+	hostname := vhostOfHTTP(r.Host, q)
+	if strings.Contains(hostname, ":") {
+		hostname = "[" + hostname + "]"
 	}
 
 	var appStream, streamExt string
 
-	q := r.URL.Query()
 	if app := q.Get("app"); app != "" {
 		appStream = "/" + app
 	}
@@ -201,6 +199,31 @@ func ConvertURLToStreamURL(r *http.Request) (unifiedURL, fullURL string) {
 	unifiedURL = fmt.Sprintf("%v://%v%v", scheme, hostname, appStream)
 	fullURL = fmt.Sprintf("%v%v", unifiedURL, streamExt)
 	return
+}
+
+// The vhost of an HTTP request, as SRS's SrsHttpMessage::host gives it for
+// HTTP-FLV, HTTP-TS, HLS, WHIP and WHEP: the vhost of the query, else its domain,
+// else the host without its port.
+func vhostOfHTTP(host string, query url.Values) string {
+	if vhost := query.Get("vhost"); vhost != "" {
+		return vhost
+	}
+	if domain := query.Get("domain"); domain != "" {
+		return domain
+	}
+
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	} else if strings.Contains(host, ":") {
+		host = ""
+	}
+
+	if host == "" {
+		return "__defaultVhost__"
+	}
+	return host
 }
 
 func RtcIsSTUN(data []byte) bool {

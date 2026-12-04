@@ -122,8 +122,7 @@ srs_error_t SrsBasicRtmpClient::do_connect_app(string local_ip, bool debug)
     // SrsRtmpClient::connect_app() sends the request's tcUrl when it is set, not its tcUrl argument.
     req_->tcUrl_ = tc_url;
 
-    // The connect_app() sends the identity args only when debug is set; SrsSimpleRtmpClient
-    // sets it from the vhost debug_srs_upnode config, default true.
+    // The connect_app() sends the identity args only when debug is set, as SrsSimpleRtmpClient does.
     SrsServerInfo si;
     if ((err = client_->connect_app(req_->app_, tc_url, req_, debug, &si)) != srs_success) {
         return srs_error_wrap(err, "connect app tcUrl=%s, debug=%d", tc_url.c_str(), debug);

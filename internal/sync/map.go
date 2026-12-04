@@ -7,6 +7,7 @@ import "sync"
 
 type Map[K comparable, V any] interface {
 	CompareAndDelete(key K, old V) (deleted bool)
+	CompareAndSwap(key K, old, new V) (swapped bool)
 	Delete(key K)
 	Load(key K) (value V, ok bool)
 	LoadAndDelete(key K) (value V, loaded bool)
@@ -25,6 +26,10 @@ type mapImpl[K comparable, V any] struct {
 
 func (m *mapImpl[K, V]) CompareAndDelete(key K, old V) (deleted bool) {
 	return m.m.CompareAndDelete(key, old)
+}
+
+func (m *mapImpl[K, V]) CompareAndSwap(key K, old, new V) (swapped bool) {
+	return m.m.CompareAndSwap(key, old, new)
 }
 
 func (m *mapImpl[K, V]) Delete(key K) {

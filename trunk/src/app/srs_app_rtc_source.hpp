@@ -40,7 +40,7 @@ class SrsRtpNackForReceiver;
 class SrsJsonObject;
 class SrsErrorPithyPrint;
 class SrsRtcFrameBuilder;
-class SrsLiveSource;
+class SrsRtmpSource;
 class SrsRtpVideoBuilder;
 class ISrsRtcConsumer;
 class ISrsCircuitBreaker;
@@ -295,6 +295,7 @@ public:
     virtual srs_error_t create_consumer(ISrsRtcConsumer *&consumer);
     virtual srs_error_t consumer_dumps(ISrsRtcConsumer *consumer, bool ds = true, bool dm = true, bool dg = true);
     virtual void on_consumer_destroy(ISrsRtcConsumer *consumer);
+    virtual bool has_players();
     virtual bool can_publish();
     // Called when SDP is done, before DTLS.
     virtual void set_stream_created();

@@ -654,10 +654,13 @@ void SrsRtcSource::on_consumer_destroy(ISrsRtcConsumer *consumer)
     }
 }
 
+bool SrsRtcSource::has_players()
+{
+    return !consumers_.empty();
+}
+
 bool SrsRtcSource::can_publish()
 {
-    // TODO: FIXME: Should check the status of bridge.
-
     return !is_created_;
 }
 
@@ -741,7 +744,9 @@ void SrsRtcSource::on_unpublish()
             shared_timer_->timer100ms()->unsubscribe(this);
         }
 
-        rtc_bridge_->on_unpublish();
+        if (is_delivering_packets_) {
+            rtc_bridge_->on_unpublish();
+        }
         srs_freep(rtc_bridge_);
     }
 
@@ -1903,7 +1908,7 @@ srs_error_t SrsRtcFrameBuilder::on_rtp(SrsRtpPacket *pkt)
     }
 
     // Before the first Sender Report of the track, or when the SDP has no sample rate, the packet has no time on
-    // the stream's clock, so it is discarded to avoid timestamp problems in the live source.
+    // the stream's clock, so it is discarded to avoid timestamp problems in the RTMP source.
     const SrsRtpHeader &h = pkt->header_;
     if (pkt->get_avsync_time() <= 0) {
         if (sync_state_ < 0) {

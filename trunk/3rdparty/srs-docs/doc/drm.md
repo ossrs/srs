@@ -10,7 +10,7 @@ hide_table_of_contents: false
 DRM use to protect the content, can use many strategys:
 * Referer Anti-suck: Check the referer(PageUrl) of RTMP connect params, which is set by flash player.
 * Token Authentication: Check the token of RTMP connect params, SRS can use http-callback to verify the token.
-* FMS token tranverse: Edge server will verify each connection on origin server.
+* FMS token tranverse: Edge server will verify each connection on origin server. SRS removed it.
 * Access Server: Adobe Access Server.
 * Publish Authentication: The authentication protocol for publish.
 
@@ -100,21 +100,11 @@ Recomment the token authentication to use http protocol;
 the token tranverse must use RTMP protocol, so many RTMP servers do not 
 support the token tranverse.
 
-SRS supports token tranverse like FMS, but SRS always create a new connection
-to verify the client info on origin server.
-
-THe config for token tranverse, see `edge.token.traverse.conf`：
-
-```bash
-listen              1935;
-vhost __defaultVhost__ {
-    cluster {
-        mode            remote;
-        origin          127.0.0.1:19350;
-        token_traverse  on;
-    }
-}
-```
+SRS supported token tranverse like FMS, but always created a new connection
+to verify the client info on origin server. It is removed: SRS refuses to start
+with `token_traverse`. Since SRS 8, the edge is the Go proxy, which pulls a stream
+once with the params of its first viewer, so the origin cannot verify every viewer.
+Verify the viewers in front of the edge, see [Dropped from the C++ Edge](./edge.md#dropped-from-the-c-edge).
 
 ## Access Server
 

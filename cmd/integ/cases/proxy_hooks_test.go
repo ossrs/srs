@@ -30,11 +30,12 @@ import (
 const proxyHLSSessionTTL = 2 * time.Second
 
 // TestProxyHooks checks the proxy's own hooks, PROXY_HOOKS_ON_*, on a mock of
-// its own, for a client of every protocol: on_publish or on_play before the client reaches the origin, which
+// its own, for a client of every protocol, passed through to the origin or on
+// the edge: on_publish or on_play before the client reaches the origin, which
 // may refuse it, and on_unpublish or on_stop once it ends.
 func TestProxyHooks(t *testing.T) {
 	t.Parallel()
-	hooks, origin, proxy := startProxyHooks(t)
+	hooks, origin, proxy, edge := startProxyHooks(t)
 
 	// RtmpPublish publishes through the proxy with a token: on_publish has
 	// the client's own stream and param, and on_unpublish comes when it
@@ -53,7 +54,7 @@ func TestProxyHooks(t *testing.T) {
 		c.CheckEqual(h.Field("client_id"), waitProxyHook(c, hooks, "on_publish", stream).Field("client_id"), "on_unpublish client_id")
 	})
 
-	// RtmpPlay and the HTTP-FLV and HTTP-TS viewers play through the
+	// RtmpPlay and the HTTP-FLV, HTTP-TS and edge viewers play through the
 	// proxy: on_play has the viewer's type, and on_stop comes when it leaves.
 	for _, viewer := range []struct {
 		name, typ string
@@ -73,6 +74,14 @@ func TestProxyHooks(t *testing.T) {
 			c.Must(err, "get the HTTP-TS stream")
 			io.Copy(io.Discard, res.Body)
 			res.Body.Close()
+		}},
+		{"EdgeRtmpPlay", "rtmp-play", func(c *check.C, stream string) {
+			checkPlayed(c, playUntil(c, edge.rtmpURL("live/"+stream+"?token=abc"), playedUntil), "h264", "aac")
+		}},
+		{"EdgeHttpFlvPlay", "flv-play", func(c *check.C, stream string) {
+			p := proxyFlvPlayer(c, edge, "live/"+stream+".flv?token=abc")
+			checkPlayed(c, readHTTPFlv(c, p, playedUntil), "h264", "aac")
+			p.Close()
 		}},
 	} {
 		check.Case(t, viewer.name, check.Normal, func(c *check.C) {
@@ -194,9 +203,9 @@ func TestProxyHooks(t *testing.T) {
 	})
 }
 
-// startProxyHooks starts an origin and a proxy with its hooks on a mock of
-// its own, for a group.
-func startProxyHooks(t *testing.T) (*mock.Server, *server.Server, *proxyServer) {
+// startProxyHooks starts an origin, a proxy and an edge proxy, both with
+// their hooks on a mock of their own, for a group.
+func startProxyHooks(t *testing.T) (*mock.Server, *server.Server, *proxyServer, *proxyServer) {
 	t.Helper()
 	hooks, err := mock.Start("127.0.0.1:" + strconv.Itoa(server.ReservePort(t)))
 	if err != nil {
@@ -215,14 +224,22 @@ func startProxyHooks(t *testing.T) (*mock.Server, *server.Server, *proxyServer) 
 	origin := server.Group(t, server.CommonConfig())
 	proxy := startProxy(t, proxyBinary(t), "proxy", env)
 	proxy.register(t, origin, "origin")
-	return hooks, origin, proxy
+
+	edgeEnv := map[string]string{"PROXY_EDGE": "on"}
+	for k, v := range env {
+		edgeEnv[k] = v
+	}
+	edge := startProxy(t, proxyBinary(t), "edge", edgeEnv)
+	edge.register(t, origin, "origin")
+
+	return hooks, origin, proxy, edge
 }
 
 // TestTimer_ProxyHooks_HlsSession checks the end of an HLS session, after
 // PROXY_HLS_SESSION_TTL.
 func TestTimer_ProxyHooks_HlsSession(t *testing.T) {
 	t.Parallel()
-	hooks, _, proxy := startProxyHooks(t)
+	hooks, _, proxy, _ := startProxyHooks(t)
 
 	// HlsSession: an HLS viewer is one session, however many times it
 	// fetches the playlist: one on_play, then on_stop once it stops fetching
