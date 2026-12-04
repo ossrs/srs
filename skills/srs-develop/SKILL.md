@@ -41,6 +41,16 @@ Environment-specific values belong to the user:
 - No plan IDs, task step names, or process history in comments.
 - Example: `if v.handshake3 != nil { resend v.handshake3 }` needs no comment; "a client resends its conclusion when our answer was lost" goes in the commit message.
 
+## Blank Lines Group the Code
+
+A blank line separates one logical group from the next, in struct fields and in function bodies. Code with no blank lines reads as one long step.
+
+- Struct fields: the objects the constructor passes in first, then each kind of state, such as a socket and its wait group, a lock and the fields it guards, or the TTLs, then the funcs that tests replace. A new field joins the group it belongs to, not the nearest line.
+- Function bodies: a blank line between steps, such as after the guard block that ends one step and before the next.
+- Keep together: a call and its error check, guards on the same value, a parse with its check and assignment, and a function of a few lines.
+- Before committing, reread every changed struct and function, tests included, for missing blank lines.
+- Example: in the SRT handshake, making the hook client, calling the hook, and keeping the allowed client are three groups.
+
 ## Independent Implementation from a Reference PR
 
 When reimplementing a fix instead of adopting a specific pull request as-is — most often a "fixes"/"resolves" PR whose implementation is rejected — read only its problem description and discussion to understand what is broken. Do not open, re-read, or pattern-match its diff while designing or writing the fix. Design and implement from the current codebase and the problem statement alone.
