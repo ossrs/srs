@@ -5,12 +5,13 @@ package lb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
-)
 
-const HLSAliveDuration = 120 * time.Second
+	"srsx/internal/hooks"
+)
 
 // DefaultRTCSessionTTL is how long a WebRTC session lives after the client's last packet, unless
 // PROXY_RTC_SESSION_TTL sets it.
@@ -23,6 +24,16 @@ func parseOriginServerTTL(value string) (time.Duration, error) {
 // ParseRTCSessionTTL parses PROXY_RTC_SESSION_TTL, a positive Go duration, DefaultRTCSessionTTL when empty.
 func ParseRTCSessionTTL(value string) (time.Duration, error) {
 	return parseTTL("PROXY_RTC_SESSION_TTL", value, DefaultRTCSessionTTL)
+}
+
+// DefaultHLSSessionTTL is how long an HLS session lives after the viewer's last request, unless
+// PROXY_HLS_SESSION_TTL sets it. It is twice the default hls_window of SRS, after which SRS ends
+// its own HLS sessions.
+const DefaultHLSSessionTTL = 120 * time.Second
+
+// ParseHLSSessionTTL parses PROXY_HLS_SESSION_TTL, a positive Go duration, DefaultHLSSessionTTL when empty.
+func ParseHLSSessionTTL(value string) (time.Duration, error) {
+	return parseTTL("PROXY_HLS_SESSION_TTL", value, DefaultHLSSessionTTL)
 }
 
 func parseTTL(name, value string, defaultTTL time.Duration) (time.Duration, error) {
@@ -108,14 +119,54 @@ func NewOriginServer(opts ...func(*OriginServer)) *OriginServer {
 	return v
 }
 
-type HLSPlayStream interface {
-	// The SRS Proxy Backend HLS ID.
-	GetSPBHID() string
-	Initialize(ctx context.Context) HLSPlayStream
+// The WebRTC session of a client, which every proxy of the load balancer
+// serves: a UDP load balancer may send the client's media to another proxy
+// than its WHIP or WHEP request, and an L7 one its DELETE.
+type RTCSession struct {
+	// The ICE username of the client's STUN binding requests, the answer's
+	// ufrag and the offer's with a colon between.
+	Ufrag     string `json:"ufrag"`
+	StreamURL string `json:"stream_url"`
+
+	// The token in the Location of the answer, which a DELETE must carry.
+	DeleteToken string `json:"delete_token,omitempty"`
+	// The client that the start hook allowed, which gets the end hook.
+	Client *hooks.Client `json:"client,omitempty"`
+
+	// When a proxy last got a packet of the client.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-type RTCConnection interface {
-	GetUfrag() string
+// The session is not stored, as it never was or has ended.
+var ErrNoRTCSession = errors.New("no WebRTC session")
+
+// The HLS session of a viewer, which every proxy of the load balancer serves:
+// an L7 load balancer may send each request of a viewer to another proxy.
+type HLSSession struct {
+	// The SRS Proxy Backend HLS ID.
+	SPBHID    string `json:"spbhid"`
+	StreamURL string `json:"stream_url"`
+	FullURL   string `json:"full_url"`
+
+	// The paths of the segments in the last two playlists of the session.
+	Segments     []string `json:"segments,omitempty"`
+	LastSegments []string `json:"last_segments,omitempty"`
+
+	// When a proxy last served a playlist of the session.
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// The session is not stored, as it never was or has ended.
+var ErrNoHLSSession = errors.New("no HLS session")
+
+type HLSService interface {
+	// Stores a new session, and fails when its spbhid is taken.
+	CreateHLS(ctx context.Context, session *HLSSession) error
+	// Replaces a stored session, or returns ErrNoHLSSession.
+	UpdateHLS(ctx context.Context, session *HLSSession) error
+	// The stored session of a spbhid, or nil.
+	LoadHLS(ctx context.Context, spbhid string) (*HLSSession, error)
+	DeleteHLS(ctx context.Context, spbhid string) error
 }
 
 type OriginService interface {
@@ -124,22 +175,23 @@ type OriginService interface {
 	Pick(ctx context.Context, streamURL string) (*OriginServer, error)
 }
 
-// Players fetch the M3U8 by stream URL and the TS files by SPBHID.
-type HLSService interface {
-	LoadOrStoreHLS(ctx context.Context, streamURL string, value HLSPlayStream) (HLSPlayStream, error)
-	LoadHLSBySPBHID(ctx context.Context, spbhid string) (HLSPlayStream, error)
-}
-
 type RTCService interface {
-	StoreWebRTC(ctx context.Context, streamURL string, value RTCConnection) error
-	LoadWebRTCByUfrag(ctx context.Context, ufrag string) (RTCConnection, error)
-	// Removes the entries that still hold value, so a newer session of the stream keeps its own.
-	DeleteWebRTC(ctx context.Context, streamURL string, value RTCConnection) error
+	// Stores a new session, and fails when its ufrag is taken.
+	CreateRTC(ctx context.Context, session *RTCSession) error
+	// Replaces a stored session, or returns ErrNoRTCSession.
+	UpdateRTC(ctx context.Context, session *RTCSession) error
+	// The stored session of a ufrag, or nil.
+	LoadRTC(ctx context.Context, ufrag string) (*RTCSession, error)
+	// Ends a session: deletes it, and returns whether this call is the first to
+	// end it. An ended session leaves a mark for twice the TTL, so one of the
+	// proxies that serve it sends its end hook, even when the load balancer
+	// lost it.
+	DeleteRTC(ctx context.Context, ufrag string) (bool, error)
 }
 
 type OriginLoadBalancer interface {
 	OriginService
-	HLSService
 	RTCService
+	HLSService
 	Initialize(ctx context.Context) error
 }

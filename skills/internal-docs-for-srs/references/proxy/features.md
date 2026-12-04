@@ -33,11 +33,19 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
 
 **HLS proxy** (`internal/proxy/http.go`)
 
-- Serves `.m3u8` playlists by proxying to the backend, then rewriting TS segment
-  URLs to carry an `spbhid` query parameter (SRS Proxy Backend HLS ID).
-- Subsequent TS segment requests carrying `spbhid` are routed back to the *same*
-  backend, keeping a multi-request HLS session pinned to one origin (with the
-  memory LB; see Notes for the current Redis limitation).
+- One session per viewer: the first `.m3u8` request starts it and is redirected
+  to the playlist with its `spbhid` query parameter (SRS Proxy Backend HLS ID),
+  as SRS does with `hls_ctx`.
+- Serves the playlists of a session by proxying to the backend, then rewriting
+  TS segment URLs to carry its `spbhid`, so its segment requests find it again.
+- A session is in the load balancer, so with Redis every proxy serves it, as an
+  L7 load balancer may send each request of a viewer to another proxy. The
+  proxy that started it ends it, with `on_stop`, once `PROXY_HLS_SESSION_TTL`
+  (default `120s`) passes with no playlist request on any proxy.
+- Sessions are always on, with or without hooks. Unlike SRS, the proxy has no
+  mode like `hls_ctx off` and `hls_ts_ctx off` that serves plain playlist and
+  segment URLs, so a cache such as NGINX in front of the proxy misses every
+  segment. The proxy itself caches nothing: each request goes to the origin.
 
 **Static file server** (`internal/proxy/http.go`)
 
@@ -49,12 +57,10 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
 - Two-phase: (1) signaling — forwards the WHIP/WHEP SDP exchange to the backend's
   HTTP API and rewrites the backend's WebRTC UDP port in the SDP answer to the
   proxy's own port; (2) media — relays UDP packets bidirectionally.
-- Identifies connections by ICE ufrag parsed from the STUN binding request, so a
-  client that migrates to a new UDP address is re-associated with its stream on
-  the same proxy. (Cross-proxy re-association is designed for via the shared
-  load balancer, but does not work with the Redis LB yet — see Notes.)
-- Stateful per-connection; the ufrag→connection mapping is stored in the load
-  balancer and cached locally for fast lookup.
+- Identifies a session by the ICE ufrag of the client's STUN binding requests.
+  The load balancer holds each session as plain data, so a proxy serves a
+  client whose media reaches it, or whose DELETE does, though another proxy
+  answered its WHIP or WHEP request; each proxy caches its sessions locally.
 - Backward compatible with the legacy SRS `/rtc/v1/publish/` and `/rtc/v1/play/`
   APIs, including unwrapping the `{"sdp":"..."}` JSON envelope before parsing ICE
   attributes.
@@ -69,6 +75,20 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   `localhost`) and `r=` (app/stream) are used for routing; `m=` is ignored.
 - Relays UDP bidirectionally per connection, keyed by SRT socket ID. Does **not**
   support client address migration (unlike WebRTC).
+
+## HTTP Hooks
+
+(`internal/hooks`, `PROXY_HOOKS_ON_PUBLISH`, `PROXY_HOOKS_ON_UNPUBLISH`,
+`PROXY_HOOKS_ON_PLAY`, `PROXY_HOOKS_ON_STOP`)
+
+- Checks every client of every protocol with the body and reply of the SRS
+  `http_hooks`: `on_publish` or `on_play` before it reaches the origin, which
+  may refuse it, and one `on_unpublish` or `on_stop` when it ends.
+- `Hooks.OnPublish` and `Hooks.OnPlay` ask the start hook, and each server keeps
+  the allowed client and calls `Hooks.OnUnpublish` or `Hooks.OnStop` when it
+  ends: an RTMP or HTTP connection closes, a WebRTC session ends, an SRT
+  connection gets its shutdown or goes silent for 30s, or an HLS session ends.
+- The env is in [origin-cluster.md](../cpp-docs/doc/origin-cluster.md#http-hooks).
 
 ## HTTP APIs
 
@@ -107,13 +127,11 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   is random for even distribution. The memory LB falls back to all registered
   servers when none are healthy; the Redis LB expires dead servers using the
   configured TTL instead.
-- **HLS session state** — dual-indexed by stream URL and by `spbhid`. In Redis,
-  entries expire after 120s (`HLSAliveDuration`); the memory LB keeps them
-  in-process without expiration.
-- **WebRTC session state** — dual-indexed by stream URL and by ICE ufrag. In
-  Redis, entries expire after `PROXY_RTC_SESSION_TTL` (default `120s`); the
-  memory LB deletes them when the proxy ends the session: on the client's DELETE,
-  after `PROXY_RTC_SESSION_TTL` with no packet from the client, or at shutdown.
+- **WebRTC session state** — one entry per session, by ICE ufrag, which every
+  proxy serves. A session ends on the client's DELETE through any proxy, after
+  `PROXY_RTC_SESSION_TTL` (default `120s`) with no packet on any proxy, or when
+  a proxy that holds it stops; of the proxies that end it, the first sends the
+  end hook.
 
 ## Backend Registration
 
@@ -176,11 +194,4 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   RTMP-published stream as HLS/HTTP-FLV/WebRTC) is performed by the **backend
   origin**, not the proxy. The proxy's job is to route each protocol's request to
   an origin that can serve it.
-- **Redis LB limitation** — the Redis load balancer cannot yet deserialize HLS
-  and WebRTC session objects back from Redis (`LoadHLSBySPBHID` and
-  `LoadWebRTCByUfrag` return an error). So with
-  `PROXY_LOAD_BALANCER_TYPE=redis`, HLS playback through the proxy fails on TS
-  segment requests, and a WebRTC client is only recognized by the proxy that
-  handled its signaling (no cross-proxy migration). RTMP, HTTP-FLV/TS, and SRT
-  are unaffected.
 - Current version: SRS `8.0.x` (Go proxy server, signature `SRSX`).

@@ -445,3 +445,35 @@ func TestParseListenEndpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildRTMPStreamURL(t *testing.T) {
+	cases := []struct {
+		tcUrl, stream, want string
+	}{
+		{"rtmp://127.0.0.1/live", "livestream", "__defaultVhost__/live/livestream"},
+		{"rtmp://a.com:1935/live", "livestream?token=abc", "a.com/live/livestream"},
+		{"rtmp://127.0.0.1/live?vhost=a.com", "s1", "a.com/live/s1"},
+		{"rtmp://127.0.0.1/live?vhost=a.com", "s2?token=abc", "a.com/live/s2"},
+		{"rtmp://127.0.0.1/live?domain=a.com", "s1", "a.com/live/s1"},
+		{"rtmp://127.0.0.1/live", "livestream?vhost=b.com", "b.com/live/livestream"},
+		{"rtmp://127.0.0.1/live", "livestream?token=abc&domain=b.com", "b.com/live/livestream"},
+		{"rtmp://x.com/live?vhost=a.com", "livestream", "a.com/live/livestream"},
+		{"rtmp://x.com/live?vhost=__defaultVhost__", "livestream", "x.com/live/livestream"},
+		{"rtmp://127.0.0.1/live", "livestream?token=%zz&vhost=a.com", "a.com/live/livestream"},
+	}
+	for _, c := range cases {
+		got, err := BuildRTMPStreamURL(c.tcUrl, c.stream)
+		if err != nil {
+			t.Fatalf("%v %v: err = %v", c.tcUrl, c.stream, err)
+		}
+		if got != c.want {
+			t.Fatalf("%v %v: got %q want %q", c.tcUrl, c.stream, got, c.want)
+		}
+	}
+}
+
+func TestBuildRTMPStreamURL_ParseError(t *testing.T) {
+	if _, err := BuildRTMPStreamURL("rtmp://%zz/live", "livestream"); err == nil {
+		t.Fatal("want error")
+	}
+}

@@ -156,7 +156,7 @@ wait_for_hls_playlist() {
 
   echo "Waiting for HLS playlist to be generated (up to ${deadline}s): $url"
   for ((i = 1; i <= deadline; i++)); do
-    if curl -fsS "$url" 2>/dev/null | grep -q "#EXTM3U"; then
+    if curl -fsSL "$url" 2>/dev/null | grep -q "#EXTM3U"; then
       echo "HLS playlist is ready."
       return
     fi

@@ -107,6 +107,56 @@ type FakeProxyEnvironment struct {
 	graceQuitTimeoutReturnsOnCall map[int]struct {
 		result1 string
 	}
+	HLSSessionTTLStub        func() string
+	hLSSessionTTLMutex       sync.RWMutex
+	hLSSessionTTLArgsForCall []struct {
+	}
+	hLSSessionTTLReturns struct {
+		result1 string
+	}
+	hLSSessionTTLReturnsOnCall map[int]struct {
+		result1 string
+	}
+	HooksOnPlayStub        func() string
+	hooksOnPlayMutex       sync.RWMutex
+	hooksOnPlayArgsForCall []struct {
+	}
+	hooksOnPlayReturns struct {
+		result1 string
+	}
+	hooksOnPlayReturnsOnCall map[int]struct {
+		result1 string
+	}
+	HooksOnPublishStub        func() string
+	hooksOnPublishMutex       sync.RWMutex
+	hooksOnPublishArgsForCall []struct {
+	}
+	hooksOnPublishReturns struct {
+		result1 string
+	}
+	hooksOnPublishReturnsOnCall map[int]struct {
+		result1 string
+	}
+	HooksOnStopStub        func() string
+	hooksOnStopMutex       sync.RWMutex
+	hooksOnStopArgsForCall []struct {
+	}
+	hooksOnStopReturns struct {
+		result1 string
+	}
+	hooksOnStopReturnsOnCall map[int]struct {
+		result1 string
+	}
+	HooksOnUnpublishStub        func() string
+	hooksOnUnpublishMutex       sync.RWMutex
+	hooksOnUnpublishArgsForCall []struct {
+	}
+	hooksOnUnpublishReturns struct {
+		result1 string
+	}
+	hooksOnUnpublishReturnsOnCall map[int]struct {
+		result1 string
+	}
 	HttpAPIStub        func() string
 	httpAPIMutex       sync.RWMutex
 	httpAPIArgsForCall []struct {
@@ -817,6 +867,271 @@ func (fake *FakeProxyEnvironment) GraceQuitTimeoutReturnsOnCall(i int, result1 s
 		})
 	}
 	fake.graceQuitTimeoutReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HLSSessionTTL() string {
+	fake.hLSSessionTTLMutex.Lock()
+	ret, specificReturn := fake.hLSSessionTTLReturnsOnCall[len(fake.hLSSessionTTLArgsForCall)]
+	fake.hLSSessionTTLArgsForCall = append(fake.hLSSessionTTLArgsForCall, struct {
+	}{})
+	stub := fake.HLSSessionTTLStub
+	fakeReturns := fake.hLSSessionTTLReturns
+	fake.recordInvocation("HLSSessionTTL", []interface{}{})
+	fake.hLSSessionTTLMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) HLSSessionTTLCallCount() int {
+	fake.hLSSessionTTLMutex.RLock()
+	defer fake.hLSSessionTTLMutex.RUnlock()
+	return len(fake.hLSSessionTTLArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) HLSSessionTTLCalls(stub func() string) {
+	fake.hLSSessionTTLMutex.Lock()
+	defer fake.hLSSessionTTLMutex.Unlock()
+	fake.HLSSessionTTLStub = stub
+}
+
+func (fake *FakeProxyEnvironment) HLSSessionTTLReturns(result1 string) {
+	fake.hLSSessionTTLMutex.Lock()
+	defer fake.hLSSessionTTLMutex.Unlock()
+	fake.HLSSessionTTLStub = nil
+	fake.hLSSessionTTLReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HLSSessionTTLReturnsOnCall(i int, result1 string) {
+	fake.hLSSessionTTLMutex.Lock()
+	defer fake.hLSSessionTTLMutex.Unlock()
+	fake.HLSSessionTTLStub = nil
+	if fake.hLSSessionTTLReturnsOnCall == nil {
+		fake.hLSSessionTTLReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.hLSSessionTTLReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPlay() string {
+	fake.hooksOnPlayMutex.Lock()
+	ret, specificReturn := fake.hooksOnPlayReturnsOnCall[len(fake.hooksOnPlayArgsForCall)]
+	fake.hooksOnPlayArgsForCall = append(fake.hooksOnPlayArgsForCall, struct {
+	}{})
+	stub := fake.HooksOnPlayStub
+	fakeReturns := fake.hooksOnPlayReturns
+	fake.recordInvocation("HooksOnPlay", []interface{}{})
+	fake.hooksOnPlayMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPlayCallCount() int {
+	fake.hooksOnPlayMutex.RLock()
+	defer fake.hooksOnPlayMutex.RUnlock()
+	return len(fake.hooksOnPlayArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPlayCalls(stub func() string) {
+	fake.hooksOnPlayMutex.Lock()
+	defer fake.hooksOnPlayMutex.Unlock()
+	fake.HooksOnPlayStub = stub
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPlayReturns(result1 string) {
+	fake.hooksOnPlayMutex.Lock()
+	defer fake.hooksOnPlayMutex.Unlock()
+	fake.HooksOnPlayStub = nil
+	fake.hooksOnPlayReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPlayReturnsOnCall(i int, result1 string) {
+	fake.hooksOnPlayMutex.Lock()
+	defer fake.hooksOnPlayMutex.Unlock()
+	fake.HooksOnPlayStub = nil
+	if fake.hooksOnPlayReturnsOnCall == nil {
+		fake.hooksOnPlayReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.hooksOnPlayReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPublish() string {
+	fake.hooksOnPublishMutex.Lock()
+	ret, specificReturn := fake.hooksOnPublishReturnsOnCall[len(fake.hooksOnPublishArgsForCall)]
+	fake.hooksOnPublishArgsForCall = append(fake.hooksOnPublishArgsForCall, struct {
+	}{})
+	stub := fake.HooksOnPublishStub
+	fakeReturns := fake.hooksOnPublishReturns
+	fake.recordInvocation("HooksOnPublish", []interface{}{})
+	fake.hooksOnPublishMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPublishCallCount() int {
+	fake.hooksOnPublishMutex.RLock()
+	defer fake.hooksOnPublishMutex.RUnlock()
+	return len(fake.hooksOnPublishArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPublishCalls(stub func() string) {
+	fake.hooksOnPublishMutex.Lock()
+	defer fake.hooksOnPublishMutex.Unlock()
+	fake.HooksOnPublishStub = stub
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPublishReturns(result1 string) {
+	fake.hooksOnPublishMutex.Lock()
+	defer fake.hooksOnPublishMutex.Unlock()
+	fake.HooksOnPublishStub = nil
+	fake.hooksOnPublishReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPublishReturnsOnCall(i int, result1 string) {
+	fake.hooksOnPublishMutex.Lock()
+	defer fake.hooksOnPublishMutex.Unlock()
+	fake.HooksOnPublishStub = nil
+	if fake.hooksOnPublishReturnsOnCall == nil {
+		fake.hooksOnPublishReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.hooksOnPublishReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnStop() string {
+	fake.hooksOnStopMutex.Lock()
+	ret, specificReturn := fake.hooksOnStopReturnsOnCall[len(fake.hooksOnStopArgsForCall)]
+	fake.hooksOnStopArgsForCall = append(fake.hooksOnStopArgsForCall, struct {
+	}{})
+	stub := fake.HooksOnStopStub
+	fakeReturns := fake.hooksOnStopReturns
+	fake.recordInvocation("HooksOnStop", []interface{}{})
+	fake.hooksOnStopMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) HooksOnStopCallCount() int {
+	fake.hooksOnStopMutex.RLock()
+	defer fake.hooksOnStopMutex.RUnlock()
+	return len(fake.hooksOnStopArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) HooksOnStopCalls(stub func() string) {
+	fake.hooksOnStopMutex.Lock()
+	defer fake.hooksOnStopMutex.Unlock()
+	fake.HooksOnStopStub = stub
+}
+
+func (fake *FakeProxyEnvironment) HooksOnStopReturns(result1 string) {
+	fake.hooksOnStopMutex.Lock()
+	defer fake.hooksOnStopMutex.Unlock()
+	fake.HooksOnStopStub = nil
+	fake.hooksOnStopReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnStopReturnsOnCall(i int, result1 string) {
+	fake.hooksOnStopMutex.Lock()
+	defer fake.hooksOnStopMutex.Unlock()
+	fake.HooksOnStopStub = nil
+	if fake.hooksOnStopReturnsOnCall == nil {
+		fake.hooksOnStopReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.hooksOnStopReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnUnpublish() string {
+	fake.hooksOnUnpublishMutex.Lock()
+	ret, specificReturn := fake.hooksOnUnpublishReturnsOnCall[len(fake.hooksOnUnpublishArgsForCall)]
+	fake.hooksOnUnpublishArgsForCall = append(fake.hooksOnUnpublishArgsForCall, struct {
+	}{})
+	stub := fake.HooksOnUnpublishStub
+	fakeReturns := fake.hooksOnUnpublishReturns
+	fake.recordInvocation("HooksOnUnpublish", []interface{}{})
+	fake.hooksOnUnpublishMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) HooksOnUnpublishCallCount() int {
+	fake.hooksOnUnpublishMutex.RLock()
+	defer fake.hooksOnUnpublishMutex.RUnlock()
+	return len(fake.hooksOnUnpublishArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) HooksOnUnpublishCalls(stub func() string) {
+	fake.hooksOnUnpublishMutex.Lock()
+	defer fake.hooksOnUnpublishMutex.Unlock()
+	fake.HooksOnUnpublishStub = stub
+}
+
+func (fake *FakeProxyEnvironment) HooksOnUnpublishReturns(result1 string) {
+	fake.hooksOnUnpublishMutex.Lock()
+	defer fake.hooksOnUnpublishMutex.Unlock()
+	fake.HooksOnUnpublishStub = nil
+	fake.hooksOnUnpublishReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnUnpublishReturnsOnCall(i int, result1 string) {
+	fake.hooksOnUnpublishMutex.Lock()
+	defer fake.hooksOnUnpublishMutex.Unlock()
+	fake.HooksOnUnpublishStub = nil
+	if fake.hooksOnUnpublishReturnsOnCall == nil {
+		fake.hooksOnUnpublishReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.hooksOnUnpublishReturnsOnCall[i] = struct {
 		result1 string
 	}{result1}
 }

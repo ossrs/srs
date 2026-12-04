@@ -12,21 +12,6 @@ import (
 	"srsx/internal/env/envfakes"
 )
 
-// stubHLS is a minimal HLSPlayStream for testing.
-type stubHLS struct {
-	spbhid string
-}
-
-func (s *stubHLS) GetSPBHID() string                            { return s.spbhid }
-func (s *stubHLS) Initialize(ctx context.Context) HLSPlayStream { return s }
-
-// stubRTC is a minimal RTCConnection for testing.
-type stubRTC struct {
-	ufrag string
-}
-
-func (s *stubRTC) GetUfrag() string { return s.ufrag }
-
 // newMem returns a fresh in-memory load balancer with a default fake env.
 func newMem() *memoryLoadBalancer {
 	env := &envfakes.FakeProxyEnvironment{}
@@ -211,105 +196,5 @@ func TestMemLB_Pick_OnlyDeadServers_Fallback(t *testing.T) {
 	}
 	if got != s {
 		t.Fatalf("expected dead-server fallback to return %v, got %v", s, got)
-	}
-}
-
-func TestMemLB_LoadHLSBySPBHID_NotFound(t *testing.T) {
-	lb := newMem()
-	_, err := lb.LoadHLSBySPBHID(context.Background(), "missing")
-	if err == nil || !strings.Contains(err.Error(), "no HLS streaming") {
-		t.Fatalf("expected error, got %v", err)
-	}
-}
-
-func TestMemLB_LoadOrStoreHLS_New(t *testing.T) {
-	lb := newMem()
-	s := &stubHLS{spbhid: "abc"}
-	got, err := lb.LoadOrStoreHLS(context.Background(), "url1", s)
-	if err != nil {
-		t.Fatalf("LoadOrStoreHLS: %v", err)
-	}
-	if got != s {
-		t.Fatalf("LoadOrStoreHLS returned %v, want %v", got, s)
-	}
-
-	// Lookup via SPBHID works (dual-index write).
-	bySPBHID, err := lb.LoadHLSBySPBHID(context.Background(), "abc")
-	if err != nil {
-		t.Fatalf("LoadHLSBySPBHID: %v", err)
-	}
-	if bySPBHID != s {
-		t.Fatalf("LoadHLSBySPBHID returned %v, want %v", bySPBHID, s)
-	}
-}
-
-func TestMemLB_LoadOrStoreHLS_Existing(t *testing.T) {
-	lb := newMem()
-	s1 := &stubHLS{spbhid: "first"}
-	s2 := &stubHLS{spbhid: "second"}
-	_, _ = lb.LoadOrStoreHLS(context.Background(), "url1", s1)
-	got, err := lb.LoadOrStoreHLS(context.Background(), "url1", s2)
-	if err != nil {
-		t.Fatalf("LoadOrStoreHLS: %v", err)
-	}
-	if got != s1 {
-		t.Fatalf("expected existing s1, got %v", got)
-	}
-	// SPBHID 'second' (from the rejected s2) maps to the existing s1.
-	bySPBHID, _ := lb.LoadHLSBySPBHID(context.Background(), "second")
-	if bySPBHID != s1 {
-		t.Fatalf("expected SPBHID 'second' to map to s1, got %v", bySPBHID)
-	}
-}
-
-func TestMemLB_StoreWebRTC_And_Load(t *testing.T) {
-	lb := newMem()
-	s := &stubRTC{ufrag: "ufrg1"}
-	if err := lb.StoreWebRTC(context.Background(), "url1", s); err != nil {
-		t.Fatalf("StoreWebRTC: %v", err)
-	}
-	got, err := lb.LoadWebRTCByUfrag(context.Background(), "ufrg1")
-	if err != nil {
-		t.Fatalf("LoadWebRTCByUfrag: %v", err)
-	}
-	if got != s {
-		t.Fatalf("got %v, want %v", got, s)
-	}
-}
-
-func TestMemLB_LoadWebRTCByUfrag_NotFound(t *testing.T) {
-	lb := newMem()
-	_, err := lb.LoadWebRTCByUfrag(context.Background(), "missing")
-	if err == nil || !strings.Contains(err.Error(), "no WebRTC streaming") {
-		t.Fatalf("expected error, got %v", err)
-	}
-}
-
-// Viewers of one stream each store a session, and each one ends on its own.
-func TestMemLB_DeleteWebRTC_KeepsNewerSessionOfStream(t *testing.T) {
-	b := newMem()
-	ctx := context.Background()
-	older, newer := &stubRTC{ufrag: "older:R"}, &stubRTC{ufrag: "newer:R"}
-	_ = b.StoreWebRTC(ctx, "live/demo", older)
-	_ = b.StoreWebRTC(ctx, "live/demo", newer)
-
-	if err := b.DeleteWebRTC(ctx, "live/demo", older); err != nil {
-		t.Fatalf("DeleteWebRTC: %v", err)
-	}
-	if _, err := b.LoadWebRTCByUfrag(ctx, "older:R"); err == nil {
-		t.Fatal("ended session is still found by its ufrag")
-	}
-	if got, err := b.LoadWebRTCByUfrag(ctx, "newer:R"); err != nil || got != newer {
-		t.Fatalf("live session lost its ufrag entry, got %v, %v", got, err)
-	}
-	if got, ok := b.rtcStreamURL.Load("live/demo"); !ok || got != newer {
-		t.Fatalf("live session lost its stream entry, got %v, %v", got, ok)
-	}
-
-	if err := b.DeleteWebRTC(ctx, "live/demo", newer); err != nil {
-		t.Fatalf("DeleteWebRTC: %v", err)
-	}
-	if _, ok := b.rtcStreamURL.Load("live/demo"); ok {
-		t.Fatal("stream entry of the last session is left")
 	}
 }

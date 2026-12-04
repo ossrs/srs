@@ -11,6 +11,18 @@ import (
 )
 
 type FakeRedisClient struct {
+	DelStub        func(context.Context, ...string) *redis.IntCmd
+	delMutex       sync.RWMutex
+	delArgsForCall []struct {
+		arg1 context.Context
+		arg2 []string
+	}
+	delReturns struct {
+		result1 *redis.IntCmd
+	}
+	delReturnsOnCall map[int]struct {
+		result1 *redis.IntCmd
+	}
 	GetStub        func(context.Context, string) *redis.StringCmd
 	getMutex       sync.RWMutex
 	getArgsForCall []struct {
@@ -48,6 +60,34 @@ type FakeRedisClient struct {
 	setReturnsOnCall map[int]struct {
 		result1 *redis.StatusCmd
 	}
+	SetNXStub        func(context.Context, string, interface{}, time.Duration) *redis.BoolCmd
+	setNXMutex       sync.RWMutex
+	setNXArgsForCall []struct {
+		arg1 context.Context
+		arg2 string
+		arg3 interface{}
+		arg4 time.Duration
+	}
+	setNXReturns struct {
+		result1 *redis.BoolCmd
+	}
+	setNXReturnsOnCall map[int]struct {
+		result1 *redis.BoolCmd
+	}
+	SetXXStub        func(context.Context, string, interface{}, time.Duration) *redis.BoolCmd
+	setXXMutex       sync.RWMutex
+	setXXArgsForCall []struct {
+		arg1 context.Context
+		arg2 string
+		arg3 interface{}
+		arg4 time.Duration
+	}
+	setXXReturns struct {
+		result1 *redis.BoolCmd
+	}
+	setXXReturnsOnCall map[int]struct {
+		result1 *redis.BoolCmd
+	}
 	StringStub        func() string
 	stringMutex       sync.RWMutex
 	stringArgsForCall []struct {
@@ -60,6 +100,68 @@ type FakeRedisClient struct {
 	}
 	invocations      map[string][][]interface{}
 	invocationsMutex sync.RWMutex
+}
+
+func (fake *FakeRedisClient) Del(arg1 context.Context, arg2 ...string) *redis.IntCmd {
+	fake.delMutex.Lock()
+	ret, specificReturn := fake.delReturnsOnCall[len(fake.delArgsForCall)]
+	fake.delArgsForCall = append(fake.delArgsForCall, struct {
+		arg1 context.Context
+		arg2 []string
+	}{arg1, arg2})
+	stub := fake.DelStub
+	fakeReturns := fake.delReturns
+	fake.recordInvocation("Del", []interface{}{arg1, arg2})
+	fake.delMutex.Unlock()
+	if stub != nil {
+		return stub(arg1, arg2...)
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeRedisClient) DelCallCount() int {
+	fake.delMutex.RLock()
+	defer fake.delMutex.RUnlock()
+	return len(fake.delArgsForCall)
+}
+
+func (fake *FakeRedisClient) DelCalls(stub func(context.Context, ...string) *redis.IntCmd) {
+	fake.delMutex.Lock()
+	defer fake.delMutex.Unlock()
+	fake.DelStub = stub
+}
+
+func (fake *FakeRedisClient) DelArgsForCall(i int) (context.Context, []string) {
+	fake.delMutex.RLock()
+	defer fake.delMutex.RUnlock()
+	argsForCall := fake.delArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2
+}
+
+func (fake *FakeRedisClient) DelReturns(result1 *redis.IntCmd) {
+	fake.delMutex.Lock()
+	defer fake.delMutex.Unlock()
+	fake.DelStub = nil
+	fake.delReturns = struct {
+		result1 *redis.IntCmd
+	}{result1}
+}
+
+func (fake *FakeRedisClient) DelReturnsOnCall(i int, result1 *redis.IntCmd) {
+	fake.delMutex.Lock()
+	defer fake.delMutex.Unlock()
+	fake.DelStub = nil
+	if fake.delReturnsOnCall == nil {
+		fake.delReturnsOnCall = make(map[int]struct {
+			result1 *redis.IntCmd
+		})
+	}
+	fake.delReturnsOnCall[i] = struct {
+		result1 *redis.IntCmd
+	}{result1}
 }
 
 func (fake *FakeRedisClient) Get(arg1 context.Context, arg2 string) *redis.StringCmd {
@@ -246,6 +348,134 @@ func (fake *FakeRedisClient) SetReturnsOnCall(i int, result1 *redis.StatusCmd) {
 	}
 	fake.setReturnsOnCall[i] = struct {
 		result1 *redis.StatusCmd
+	}{result1}
+}
+
+func (fake *FakeRedisClient) SetNX(arg1 context.Context, arg2 string, arg3 interface{}, arg4 time.Duration) *redis.BoolCmd {
+	fake.setNXMutex.Lock()
+	ret, specificReturn := fake.setNXReturnsOnCall[len(fake.setNXArgsForCall)]
+	fake.setNXArgsForCall = append(fake.setNXArgsForCall, struct {
+		arg1 context.Context
+		arg2 string
+		arg3 interface{}
+		arg4 time.Duration
+	}{arg1, arg2, arg3, arg4})
+	stub := fake.SetNXStub
+	fakeReturns := fake.setNXReturns
+	fake.recordInvocation("SetNX", []interface{}{arg1, arg2, arg3, arg4})
+	fake.setNXMutex.Unlock()
+	if stub != nil {
+		return stub(arg1, arg2, arg3, arg4)
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeRedisClient) SetNXCallCount() int {
+	fake.setNXMutex.RLock()
+	defer fake.setNXMutex.RUnlock()
+	return len(fake.setNXArgsForCall)
+}
+
+func (fake *FakeRedisClient) SetNXCalls(stub func(context.Context, string, interface{}, time.Duration) *redis.BoolCmd) {
+	fake.setNXMutex.Lock()
+	defer fake.setNXMutex.Unlock()
+	fake.SetNXStub = stub
+}
+
+func (fake *FakeRedisClient) SetNXArgsForCall(i int) (context.Context, string, interface{}, time.Duration) {
+	fake.setNXMutex.RLock()
+	defer fake.setNXMutex.RUnlock()
+	argsForCall := fake.setNXArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3, argsForCall.arg4
+}
+
+func (fake *FakeRedisClient) SetNXReturns(result1 *redis.BoolCmd) {
+	fake.setNXMutex.Lock()
+	defer fake.setNXMutex.Unlock()
+	fake.SetNXStub = nil
+	fake.setNXReturns = struct {
+		result1 *redis.BoolCmd
+	}{result1}
+}
+
+func (fake *FakeRedisClient) SetNXReturnsOnCall(i int, result1 *redis.BoolCmd) {
+	fake.setNXMutex.Lock()
+	defer fake.setNXMutex.Unlock()
+	fake.SetNXStub = nil
+	if fake.setNXReturnsOnCall == nil {
+		fake.setNXReturnsOnCall = make(map[int]struct {
+			result1 *redis.BoolCmd
+		})
+	}
+	fake.setNXReturnsOnCall[i] = struct {
+		result1 *redis.BoolCmd
+	}{result1}
+}
+
+func (fake *FakeRedisClient) SetXX(arg1 context.Context, arg2 string, arg3 interface{}, arg4 time.Duration) *redis.BoolCmd {
+	fake.setXXMutex.Lock()
+	ret, specificReturn := fake.setXXReturnsOnCall[len(fake.setXXArgsForCall)]
+	fake.setXXArgsForCall = append(fake.setXXArgsForCall, struct {
+		arg1 context.Context
+		arg2 string
+		arg3 interface{}
+		arg4 time.Duration
+	}{arg1, arg2, arg3, arg4})
+	stub := fake.SetXXStub
+	fakeReturns := fake.setXXReturns
+	fake.recordInvocation("SetXX", []interface{}{arg1, arg2, arg3, arg4})
+	fake.setXXMutex.Unlock()
+	if stub != nil {
+		return stub(arg1, arg2, arg3, arg4)
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeRedisClient) SetXXCallCount() int {
+	fake.setXXMutex.RLock()
+	defer fake.setXXMutex.RUnlock()
+	return len(fake.setXXArgsForCall)
+}
+
+func (fake *FakeRedisClient) SetXXCalls(stub func(context.Context, string, interface{}, time.Duration) *redis.BoolCmd) {
+	fake.setXXMutex.Lock()
+	defer fake.setXXMutex.Unlock()
+	fake.SetXXStub = stub
+}
+
+func (fake *FakeRedisClient) SetXXArgsForCall(i int) (context.Context, string, interface{}, time.Duration) {
+	fake.setXXMutex.RLock()
+	defer fake.setXXMutex.RUnlock()
+	argsForCall := fake.setXXArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3, argsForCall.arg4
+}
+
+func (fake *FakeRedisClient) SetXXReturns(result1 *redis.BoolCmd) {
+	fake.setXXMutex.Lock()
+	defer fake.setXXMutex.Unlock()
+	fake.SetXXStub = nil
+	fake.setXXReturns = struct {
+		result1 *redis.BoolCmd
+	}{result1}
+}
+
+func (fake *FakeRedisClient) SetXXReturnsOnCall(i int, result1 *redis.BoolCmd) {
+	fake.setXXMutex.Lock()
+	defer fake.setXXMutex.Unlock()
+	fake.SetXXStub = nil
+	if fake.setXXReturnsOnCall == nil {
+		fake.setXXReturnsOnCall = make(map[int]struct {
+			result1 *redis.BoolCmd
+		})
+	}
+	fake.setXXReturnsOnCall[i] = struct {
+		result1 *redis.BoolCmd
 	}{result1}
 }
 

@@ -14,6 +14,7 @@ import (
 
 	"srsx/internal/env"
 	"srsx/internal/errors"
+	"srsx/internal/hooks"
 	"srsx/internal/lb"
 	"srsx/internal/logger"
 	"srsx/internal/rtmp"
@@ -30,16 +31,19 @@ type RTMPProxyServer interface {
 type rtmpProxyServer struct {
 	environment  env.ProxyEnvironment
 	loadBalancer lb.OriginLoadBalancer
+	hooks        *hooks.Hooks
+
 	// An interface, so a test listen can return a fake.
 	listener net.Listener
 	wg       sync.WaitGroup
+
 	// Tests replace listen and newConnection.
 	listen        func(ctx context.Context, addr string) (net.Listener, error)
 	newConnection func() *rtmpConnection
 }
 
 func NewRTMPProxyServer(environment env.ProxyEnvironment, loadBalancer lb.OriginLoadBalancer, opts ...func(*rtmpProxyServer)) RTMPProxyServer {
-	v := &rtmpProxyServer{environment: environment, loadBalancer: loadBalancer}
+	v := &rtmpProxyServer{environment: environment, loadBalancer: loadBalancer, hooks: hooks.NewFromEnv(environment)}
 
 	// ctx bounds only the setup, such as address resolution; Close, not ctx,
 	// stops the listener.
@@ -50,6 +54,7 @@ func NewRTMPProxyServer(environment env.ProxyEnvironment, loadBalancer lb.Origin
 	v.newConnection = func() *rtmpConnection {
 		return newRTMPConnection(func(c *rtmpConnection) {
 			c.loadBalancer = v.loadBalancer
+			c.hooks = v.hooks
 		})
 	}
 
@@ -126,6 +131,8 @@ func (v *rtmpProxyServer) Run(ctx context.Context) error {
 // The publish or play request holds all the state, so nothing is shared between proxy servers.
 type rtmpConnection struct {
 	loadBalancer lb.OriginLoadBalancer
+	hooks        *hooks.Hooks
+
 	// Tests replace these funcs.
 	newHandshake func() rtmp.Handshake
 	newProtocol  func(rw io.ReadWriter) rtmp.Protocol
@@ -133,7 +140,7 @@ type rtmpConnection struct {
 }
 
 func newRTMPConnection(opts ...func(*rtmpConnection)) *rtmpConnection {
-	v := &rtmpConnection{}
+	v := &rtmpConnection{hooks: hooks.New("", "", "", "")}
 
 	v.newHandshake = rtmp.NewHandshake
 	v.newProtocol = rtmp.NewProtocol
@@ -305,6 +312,28 @@ func (v *rtmpConnection) serve(ctx context.Context, conn net.Conn) error {
 	}
 	logger.Debug(ctx, "RTMP identify tcUrl=%v, stream=%v, id=%v, type=%v",
 		tcUrl, streamName, currentStreamID, clientType)
+
+	hookType := "rtmp-play"
+	if clientType == RTMPClientTypePublisher {
+		hookType = "fmle-publish"
+	}
+
+	hookClient, err := hooks.NewRTMPClient(ctx, conn.RemoteAddr().String(), hookType, tcUrl, streamName)
+	if err != nil {
+		return errors.Wrapf(err, "hook client, tcUrl=%v, stream=%v", tcUrl, streamName)
+	}
+
+	if clientType == RTMPClientTypePublisher {
+		if err = v.hooks.OnPublish(ctx, hookClient); err != nil {
+			return errors.Wrapf(err, "refused by hook, tcUrl=%v, stream=%v", tcUrl, streamName)
+		}
+		defer v.hooks.OnUnpublish(ctx, hookClient)
+	} else {
+		if err = v.hooks.OnPlay(ctx, hookClient); err != nil {
+			return errors.Wrapf(err, "refused by hook, tcUrl=%v, stream=%v", tcUrl, streamName)
+		}
+		defer v.hooks.OnStop(ctx, hookClient)
+	}
 
 	backend = v.newBackend(clientType)
 	defer backend.Close()

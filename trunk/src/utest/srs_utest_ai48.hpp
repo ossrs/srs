@@ -50,6 +50,7 @@ private:
     int forwarded_[2];
     int lost_[2];
     int blackholed_[2];
+    int rounds_;
     bool started_;
 #ifdef _WIN32
     HANDLE thread_;
@@ -71,6 +72,7 @@ public:
     void set_loss(int percent);
     void set_loss(Direction dir, int percent);
     // Drop every packet both ways, as a network that went down, until restore(); the loss stays as set.
+    // Returns when the relay thread drops every packet it reads.
     void blackhole();
     void restore();
     // Send a packet to the listener from the relay's socket, as the client would on its connection,

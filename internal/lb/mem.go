@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	stdSync "sync"
 	"time"
 
 	"srsx/internal/env"
@@ -16,16 +17,24 @@ import (
 )
 
 type memoryLoadBalancer struct {
-	environment  env.ProxyEnvironment
-	servers      sync.Map[string, *OriginServer]
-	picked       sync.Map[string, *OriginServer]
-	hlsStreamURL sync.Map[string, HLSPlayStream]
-	hlsSPBHID    sync.Map[string, HLSPlayStream]
-	rtcStreamURL sync.Map[string, RTCConnection]
-	rtcUfrag     sync.Map[string, RTCConnection]
+	environment env.ProxyEnvironment
+
+	servers sync.Map[string, *OriginServer]
+	picked  sync.Map[string, *OriginServer]
+
+	rtcLock     stdSync.Mutex
+	rtcSessions map[string]*storedRTCSession
+	rtcEnded    map[string]time.Time
+
+	hlsLock     stdSync.Mutex
+	hlsSessions map[string]*storedHLSSession
+
 	// A field, not a package global, so concurrent tests can each set their own.
 	keepaliveInterval time.Duration
-	originServerTTL   time.Duration
+
+	originServerTTL time.Duration
+	rtcSessionTTL   time.Duration
+	hlsSessionTTL   time.Duration
 }
 
 func NewMemoryLoadBalancer(environment env.ProxyEnvironment) OriginLoadBalancer {
@@ -33,10 +42,9 @@ func NewMemoryLoadBalancer(environment env.ProxyEnvironment) OriginLoadBalancer 
 		environment:       environment,
 		servers:           sync.NewMap[string, *OriginServer](),
 		picked:            sync.NewMap[string, *OriginServer](),
-		hlsStreamURL:      sync.NewMap[string, HLSPlayStream](),
-		hlsSPBHID:         sync.NewMap[string, HLSPlayStream](),
-		rtcStreamURL:      sync.NewMap[string, RTCConnection](),
-		rtcUfrag:          sync.NewMap[string, RTCConnection](),
+		rtcSessions:       make(map[string]*storedRTCSession),
+		rtcEnded:          make(map[string]time.Time),
+		hlsSessions:       make(map[string]*storedHLSSession),
 		keepaliveInterval: 30 * time.Second,
 	}
 }
@@ -47,6 +55,18 @@ func (v *memoryLoadBalancer) Initialize(ctx context.Context) error {
 		return err
 	}
 	v.originServerTTL = originServerTTL
+
+	rtcSessionTTL, err := ParseRTCSessionTTL(v.environment.RTCSessionTTL())
+	if err != nil {
+		return err
+	}
+	v.rtcSessionTTL = rtcSessionTTL
+
+	hlsSessionTTL, err := ParseHLSSessionTTL(v.environment.HLSSessionTTL())
+	if err != nil {
+		return err
+	}
+	v.hlsSessionTTL = hlsSessionTTL
 
 	server, err := NewDefaultOriginServerForDebugging(v.environment)
 	if err != nil {
@@ -111,42 +131,134 @@ func (v *memoryLoadBalancer) Pick(ctx context.Context, streamURL string) (*Origi
 	return server, nil
 }
 
-func (v *memoryLoadBalancer) LoadHLSBySPBHID(ctx context.Context, spbhid string) (HLSPlayStream, error) {
-	if actual, ok := v.hlsSPBHID.Load(spbhid); !ok {
-		return nil, errors.Errorf("no HLS streaming for SPBHID %v", spbhid)
-	} else {
-		return actual, nil
-	}
+// A stored WebRTC session, which ends at its deadline as a Redis key expires.
+type storedRTCSession struct {
+	session  RTCSession
+	deadline time.Time
 }
 
-func (v *memoryLoadBalancer) LoadOrStoreHLS(ctx context.Context, streamURL string, value HLSPlayStream) (HLSPlayStream, error) {
-	actual, _ := v.hlsStreamURL.LoadOrStore(streamURL, value)
-	if actual == nil {
-		return nil, errors.Errorf("load or store HLS streaming for %v failed", streamURL)
+// A session lives for twice the TTL after its last update, so a proxy that
+// looks for its end can still read it.
+func (v *memoryLoadBalancer) rtcSessionOf(ufrag string) *storedRTCSession {
+	stored, ok := v.rtcSessions[ufrag]
+	if !ok {
+		return nil
 	}
-
-	v.hlsSPBHID.Store(value.GetSPBHID(), actual)
-
-	return actual, nil
+	if time.Now().After(stored.deadline) {
+		delete(v.rtcSessions, ufrag)
+		return nil
+	}
+	return stored
 }
 
-func (v *memoryLoadBalancer) StoreWebRTC(ctx context.Context, streamURL string, value RTCConnection) error {
-	v.rtcStreamURL.Store(streamURL, value)
+func (v *memoryLoadBalancer) storeRTC(session *RTCSession) {
+	v.rtcSessions[session.Ufrag] = &storedRTCSession{*session, time.Now().Add(2 * v.rtcSessionTTL)}
+}
 
-	v.rtcUfrag.Store(value.GetUfrag(), value)
+func (v *memoryLoadBalancer) CreateRTC(ctx context.Context, session *RTCSession) error {
+	v.rtcLock.Lock()
+	defer v.rtcLock.Unlock()
+
+	if v.rtcSessionOf(session.Ufrag) != nil {
+		return errors.Errorf("WebRTC session %v exists", session.Ufrag)
+	}
+	v.storeRTC(session)
 	return nil
 }
 
-func (v *memoryLoadBalancer) LoadWebRTCByUfrag(ctx context.Context, ufrag string) (RTCConnection, error) {
-	if actual, ok := v.rtcUfrag.Load(ufrag); !ok {
-		return nil, errors.Errorf("no WebRTC streaming for ufrag %v", ufrag)
-	} else {
-		return actual, nil
+func (v *memoryLoadBalancer) UpdateRTC(ctx context.Context, session *RTCSession) error {
+	v.rtcLock.Lock()
+	defer v.rtcLock.Unlock()
+
+	if v.rtcSessionOf(session.Ufrag) == nil {
+		return ErrNoRTCSession
 	}
+	v.storeRTC(session)
+	return nil
 }
 
-func (v *memoryLoadBalancer) DeleteWebRTC(ctx context.Context, streamURL string, value RTCConnection) error {
-	v.rtcStreamURL.CompareAndDelete(streamURL, value)
-	v.rtcUfrag.CompareAndDelete(value.GetUfrag(), value)
+func (v *memoryLoadBalancer) LoadRTC(ctx context.Context, ufrag string) (*RTCSession, error) {
+	v.rtcLock.Lock()
+	defer v.rtcLock.Unlock()
+
+	stored := v.rtcSessionOf(ufrag)
+	if stored == nil {
+		return nil, nil
+	}
+	session := stored.session
+	return &session, nil
+}
+
+func (v *memoryLoadBalancer) DeleteRTC(ctx context.Context, ufrag string) (bool, error) {
+	v.rtcLock.Lock()
+	defer v.rtcLock.Unlock()
+
+	delete(v.rtcSessions, ufrag)
+	if deadline, ok := v.rtcEnded[ufrag]; ok && time.Now().Before(deadline) {
+		return false, nil
+	}
+	v.rtcEnded[ufrag] = time.Now().Add(2 * v.rtcSessionTTL)
+	return true, nil
+}
+
+// A stored HLS session, which ends at its deadline as a Redis key expires.
+type storedHLSSession struct {
+	session  HLSSession
+	deadline time.Time
+}
+
+// A session lives for twice the TTL after its last update, so the proxy that
+// started it can still read it when it looks for the end.
+func (v *memoryLoadBalancer) hlsSessionOf(spbhid string) *storedHLSSession {
+	stored, ok := v.hlsSessions[spbhid]
+	if !ok {
+		return nil
+	}
+	if time.Now().After(stored.deadline) {
+		delete(v.hlsSessions, spbhid)
+		return nil
+	}
+	return stored
+}
+
+func (v *memoryLoadBalancer) CreateHLS(ctx context.Context, session *HLSSession) error {
+	v.hlsLock.Lock()
+	defer v.hlsLock.Unlock()
+
+	if v.hlsSessionOf(session.SPBHID) != nil {
+		return errors.Errorf("HLS session %v exists", session.SPBHID)
+	}
+	v.hlsSessions[session.SPBHID] = &storedHLSSession{*session, time.Now().Add(2 * v.hlsSessionTTL)}
+	return nil
+}
+
+func (v *memoryLoadBalancer) UpdateHLS(ctx context.Context, session *HLSSession) error {
+	v.hlsLock.Lock()
+	defer v.hlsLock.Unlock()
+
+	if v.hlsSessionOf(session.SPBHID) == nil {
+		return ErrNoHLSSession
+	}
+	v.hlsSessions[session.SPBHID] = &storedHLSSession{*session, time.Now().Add(2 * v.hlsSessionTTL)}
+	return nil
+}
+
+func (v *memoryLoadBalancer) LoadHLS(ctx context.Context, spbhid string) (*HLSSession, error) {
+	v.hlsLock.Lock()
+	defer v.hlsLock.Unlock()
+
+	stored := v.hlsSessionOf(spbhid)
+	if stored == nil {
+		return nil, nil
+	}
+	session := stored.session
+	return &session, nil
+}
+
+func (v *memoryLoadBalancer) DeleteHLS(ctx context.Context, spbhid string) error {
+	v.hlsLock.Lock()
+	defer v.hlsLock.Unlock()
+
+	delete(v.hlsSessions, spbhid)
 	return nil
 }
