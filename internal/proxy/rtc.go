@@ -42,13 +42,12 @@ type WebRTCProxyServer interface {
 type webRTCProxyServer struct {
 	environment  env.ProxyEnvironment
 	loadBalancer lb.OriginLoadBalancer
+	hooks        *hooks.Hooks
 	// An interface, so a test listenUDP can return a fake.
 	listener net.PacketConn
 
 	// How long a session lives after its client's last packet: PROXY_RTC_SESSION_TTL, set by Run.
 	sessionTTL time.Duration
-
-	hooks *hooks.Hooks
 
 	usernames sync.Map[string, *rtcConnection]
 	// TODO: Support fast search by uint64 address.
@@ -155,11 +154,13 @@ func (v *webRTCProxyServer) HandleApiForWHIP(ctx context.Context, w http.Respons
 		if err != nil {
 			return errors.Wrapf(err, "hook client of %v", fullURL)
 		}
+
 		if err = v.hooks.OnPublish(ctx, client); err != nil {
 			logger.Warn(ctx, "WebRTC WHIP of %v refused by hook, %+v", streamURL, err)
 			http.Error(w, "refused by hook", http.StatusForbidden)
 			return nil
 		}
+
 		hookClient = client
 	}
 
@@ -205,11 +206,13 @@ func (v *webRTCProxyServer) HandleApiForWHEP(ctx context.Context, w http.Respons
 		if err != nil {
 			return errors.Wrapf(err, "hook client of %v", fullURL)
 		}
+
 		if err = v.hooks.OnPlay(ctx, client); err != nil {
 			logger.Warn(ctx, "WebRTC WHEP of %v refused by hook, %+v", streamURL, err)
 			http.Error(w, "refused by hook", http.StatusForbidden)
 			return nil
 		}
+
 		hookClient = client
 	}
 
@@ -303,10 +306,12 @@ func (v *webRTCProxyServer) proxyApiToBackend(
 		RemoteICEUfrag: remoteICEUfrag, RemoteICEPwd: remoteICEPwd,
 		LocalICEUfrag: localICEUfrag, LocalICEPwd: localICEPwd,
 	}
+
 	location, err := url.Parse(resp.Header.Get("Location"))
 	if err != nil {
 		return errors.Wrapf(err, "parse location %v", resp.Header.Get("Location"))
 	}
+
 	session := &lb.RTCSession{
 		Ufrag: icePair.Ufrag(), StreamURL: streamURL, DeleteToken: location.Query().Get("token"),
 		Client: hookClient, UpdatedAt: clock.Now(),
@@ -314,6 +319,7 @@ func (v *webRTCProxyServer) proxyApiToBackend(
 	if err := v.loadBalancer.CreateRTC(ctx, session); err != nil {
 		return errors.Wrapf(err, "store WebRTC session of %v", streamURL)
 	}
+
 	c := v.newConnection(ctx, session)
 	c.hookClient = hookClient
 	c.cacheBy(v.usernames, c.Ufrag)
@@ -425,6 +431,7 @@ func (v *webRTCProxyServer) handleClientUDP(ctx context.Context, addr net.Addr, 
 		if c == nil {
 			return errors.Errorf("no WebRTC session of ufrag %v", pkt.Username)
 		}
+
 		connection = c
 		return nil
 	}(); err != nil {
@@ -705,6 +712,7 @@ func (v *webRTCProxyServer) loadConnection(ctx context.Context, ufrag string) (*
 	if err != nil || session == nil {
 		return nil, err
 	}
+
 	c := v.newConnection(ctx, session)
 	c.hookClient = session.Client
 	c.cacheBy(v.usernames, ufrag)
@@ -768,6 +776,7 @@ func (v *webRTCProxyServer) endHook(ctx context.Context, client *hooks.Client) {
 func (v *webRTCProxyServer) expireIdleConnections(now time.Time) {
 	v.usernames.Range(func(_ string, c *rtcConnection) bool {
 		ctx := c.ctx
+
 		if c.idleSince(now) < v.sessionTTL {
 			if session, changed := c.stored(); changed {
 				if err := v.loadBalancer.UpdateRTC(ctx, session); stdErrors.Is(err, lb.ErrNoRTCSession) {
@@ -785,6 +794,7 @@ func (v *webRTCProxyServer) expireIdleConnections(now time.Time) {
 		} else if session != nil && now.Sub(session.UpdatedAt) < v.sessionTTL {
 			return true
 		}
+
 		v.closeConnection(ctx, c)
 		return true
 	})

@@ -31,10 +31,12 @@ type RTMPProxyServer interface {
 type rtmpProxyServer struct {
 	environment  env.ProxyEnvironment
 	loadBalancer lb.OriginLoadBalancer
+	hooks        *hooks.Hooks
+
 	// An interface, so a test listen can return a fake.
 	listener net.Listener
 	wg       sync.WaitGroup
-	hooks    *hooks.Hooks
+
 	// Tests replace listen and newConnection.
 	listen        func(ctx context.Context, addr string) (net.Listener, error)
 	newConnection func() *rtmpConnection
@@ -130,6 +132,7 @@ func (v *rtmpProxyServer) Run(ctx context.Context) error {
 type rtmpConnection struct {
 	loadBalancer lb.OriginLoadBalancer
 	hooks        *hooks.Hooks
+
 	// Tests replace these funcs.
 	newHandshake func() rtmp.Handshake
 	newProtocol  func(rw io.ReadWriter) rtmp.Protocol
@@ -314,10 +317,12 @@ func (v *rtmpConnection) serve(ctx context.Context, conn net.Conn) error {
 	if clientType == RTMPClientTypePublisher {
 		hookType = "fmle-publish"
 	}
+
 	hookClient, err := hooks.NewRTMPClient(ctx, conn.RemoteAddr().String(), hookType, tcUrl, streamName)
 	if err != nil {
 		return errors.Wrapf(err, "hook client, tcUrl=%v, stream=%v", tcUrl, streamName)
 	}
+
 	if clientType == RTMPClientTypePublisher {
 		if err = v.hooks.OnPublish(ctx, hookClient); err != nil {
 			return errors.Wrapf(err, "refused by hook, tcUrl=%v, stream=%v", tcUrl, streamName)

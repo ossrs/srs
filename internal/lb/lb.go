@@ -127,10 +127,12 @@ type RTCSession struct {
 	// ufrag and the offer's with a colon between.
 	Ufrag     string `json:"ufrag"`
 	StreamURL string `json:"stream_url"`
+
 	// The token in the Location of the answer, which a DELETE must carry.
 	DeleteToken string `json:"delete_token,omitempty"`
 	// The client that the start hook allowed, which gets the end hook.
 	Client *hooks.Client `json:"client,omitempty"`
+
 	// When a proxy last got a packet of the client.
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -145,9 +147,11 @@ type HLSSession struct {
 	SPBHID    string `json:"spbhid"`
 	StreamURL string `json:"stream_url"`
 	FullURL   string `json:"full_url"`
+
 	// The paths of the segments in the last two playlists of the session.
 	Segments     []string `json:"segments,omitempty"`
 	LastSegments []string `json:"last_segments,omitempty"`
+
 	// When a proxy last served a playlist of the session.
 	UpdatedAt time.Time `json:"updated_at"`
 }

@@ -41,7 +41,8 @@ type Hooks struct {
 	onUnpublish []string
 	onPlay      []string
 	onStop      []string
-	client      *http.Client
+
+	client *http.Client
 }
 
 // The hooks of the URLs, separated by spaces. A hook without URLs allows every
@@ -88,6 +89,7 @@ func NewClient(ctx context.Context, ip, typ, streamURL, tcUrl, query string) (*C
 	if !ok || vhost == "" {
 		vhost, appStream = defaultVhost, strings.TrimPrefix(streamURL, "/")
 	}
+
 	app, stream := path.Dir(appStream), path.Base(appStream)
 	if app == "." || app == "/" || stream == "." || stream == "/" {
 		return nil, errors.Errorf("no app or stream in %v", streamURL)
@@ -97,6 +99,7 @@ func NewClient(ctx context.Context, ip, typ, streamURL, tcUrl, query string) (*C
 	if query != "" {
 		param = "?" + query
 	}
+
 	return &Client{
 		ID: logger.ContextID(ctx), IP: remoteIP(ip), Type: typ,
 		Vhost: vhost, App: app, Stream: stream, TcUrl: tcUrl, Param: param,
@@ -115,6 +118,7 @@ func NewRTMPClient(ctx context.Context, ip, typ, tcUrl, streamName string) (*Cli
 	if query == "" {
 		_, query, _ = strings.Cut(tcUrl, "?")
 	}
+
 	return NewClient(ctx, ip, typ, streamURL, tcUrl, query)
 }
 
@@ -226,6 +230,7 @@ func (v *Hooks) post(ctx context.Context, url, action string, client *Client) er
 	if err != nil {
 		return errors.Wrapf(err, "read response")
 	}
+
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated {
 		return errors.Errorf("status %v, response %v", res.StatusCode, string(b))
 	}
@@ -244,6 +249,7 @@ func checkResponse(b []byte) error {
 	if reply == "" || reply[0] != '{' || json.Unmarshal([]byte(reply), &obj) != nil {
 		return errors.Errorf("response %q, want 0 or a JSON object with code 0", reply)
 	}
+
 	if obj.Code == nil {
 		return errors.Errorf("response %q has no code", reply)
 	}

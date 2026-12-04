@@ -22,13 +22,15 @@ import (
 type redisLoadBalancer struct {
 	environment env.ProxyEnvironment
 	rdb         redisclient.RedisClient
+
 	// newClient and keepaliveInterval are fields, not package globals, so
 	// concurrent tests can each set their own.
 	newClient         func(addr, password string, db int) redisclient.RedisClient
 	keepaliveInterval time.Duration
-	originServerTTL   time.Duration
-	rtcSessionTTL     time.Duration
-	hlsSessionTTL     time.Duration
+
+	originServerTTL time.Duration
+	rtcSessionTTL   time.Duration
+	hlsSessionTTL   time.Duration
 }
 
 func NewRedisLoadBalancer(environment env.ProxyEnvironment) OriginLoadBalancer {

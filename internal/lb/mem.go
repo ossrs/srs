@@ -31,9 +31,10 @@ type memoryLoadBalancer struct {
 
 	// A field, not a package global, so concurrent tests can each set their own.
 	keepaliveInterval time.Duration
-	originServerTTL   time.Duration
-	rtcSessionTTL     time.Duration
-	hlsSessionTTL     time.Duration
+
+	originServerTTL time.Duration
+	rtcSessionTTL   time.Duration
+	hlsSessionTTL   time.Duration
 }
 
 func NewMemoryLoadBalancer(environment env.ProxyEnvironment) OriginLoadBalancer {

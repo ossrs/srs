@@ -41,12 +41,13 @@ const srtRejectForbidden = 1000 + 1403
 type srsSRTProxyServer struct {
 	environment  env.ProxyEnvironment
 	loadBalancer lb.OriginLoadBalancer
+	hooks        *hooks.Hooks
 	// An interface, so a test listenUDP can return a fake.
 	listener net.PacketConn
 
 	sockets sync.Map[uint32, *SRTConnection]
 	start   time.Time
-	hooks   *hooks.Hooks
+
 	// How long a connection lives after its client's last packet.
 	sessionTTL time.Duration
 	// Stops the timer that closes idle connections; set by Run.
@@ -231,6 +232,9 @@ func (v *srsSRTProxyServer) closeIdleConnections(now time.Time) {
 type SRTConnection struct {
 	ctx          context.Context
 	loadBalancer lb.OriginLoadBalancer
+	hooks        *hooks.Hooks
+	// Closes the connection and removes it from the server.
+	closeByServer func()
 
 	socketID uint32
 
@@ -245,14 +249,10 @@ type SRTConnection struct {
 	handshake1 *SRTHandshakePacket
 	handshake2 *SRTHandshakePacket
 	handshake3 *SRTHandshakePacket
-
-	startReader stdSync.Once
-
-	hooks *hooks.Hooks
 	// The answer to a caller that a hook refused, which its retries get again.
 	rejection *SRTHandshakePacket
-	// Closes the connection and removes it from the server.
-	closeByServer func()
+
+	startReader stdSync.Once
 
 	// The UDP read loop and the timer that closes idle connections reach these.
 	lock         stdSync.Mutex
@@ -306,6 +306,7 @@ func (v *SRTConnection) Close() bool {
 	if backendUDP != nil {
 		_ = backendUDP.Close()
 	}
+
 	if hookClient != nil && hookClient.IsPublisher() {
 		v.hooks.OnUnpublish(v.ctx, hookClient)
 	} else {
@@ -404,6 +405,7 @@ func (v *SRTConnection) handleHandshake(ctx context.Context, pkt *SRTHandshakePa
 		if err != nil {
 			return errors.Wrapf(err, "hook client of %v", streamID)
 		}
+
 		if client.IsPublisher() {
 			err = v.hooks.OnPublish(ctx, client)
 		} else {
@@ -411,11 +413,13 @@ func (v *SRTConnection) handleHandshake(ctx context.Context, pkt *SRTHandshakePa
 		}
 		if err != nil {
 			logger.Warn(ctx, "SRT %v refused by hook, %+v", streamID, err)
+
 			rejection := *pkt
 			rejection.SocketID, rejection.HandshakeType = pkt.SRTSocketID, srtRejectForbidden
 			v.rejection = &rejection
 			return v.reject(addr)
 		}
+
 		v.lock.Lock()
 		v.hookClient = client
 		v.lock.Unlock()
