@@ -145,10 +145,10 @@ Candidates a round may try after its bottleneck chains end. Each is judged like 
 - [ ] gprof: `--gprof=on` (`-pg -lc_p`).
 - [ ] valgrind: `--valgrind=on` and `/api/v1/valgrind`.
 
-**Fixed delays:** kept when the delay drops and CPU per client in its scenarios does not rise by 10% or more, measured with the `delays` scenario: the RTMP pause and unpause, and the lag added by a forward and an edge.
+**Fixed delays:** kept when the delay drops and CPU per client in its scenarios does not rise by 10% or more, measured with the `delays` scenario: the RTMP pause and unpause, and the lag added by a forward.
 
 - [ ] The RTMP player's receive thread sleeps 350ms (`SRS_PERF_MW_SLEEP`), which delays a command sent while playing.
-- [ ] Forwarders and edges dump their queue once per 500ms receive timeout (`SRS_CONSTS_RTMP_PULSE`), adding up to 500ms to a forwarded stream.
+- [ ] Forwarders dump their queue once per 500ms receive timeout (`SRS_CONSTS_RTMP_PULSE`), adding up to 500ms to a forwarded stream.
 - [ ] The 3s source check in `srs_app_rtmp_source.cpp`.
 - [ ] The 5s `hls_ctx` timer.
 

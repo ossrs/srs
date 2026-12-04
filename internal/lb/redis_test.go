@@ -577,3 +577,159 @@ func TestRedisLB_KeyHelpers(t *testing.T) {
 		})
 	}
 }
+
+// ----------------------------------------------------------------------------
+// Pick past the TTL and Repick.
+// ----------------------------------------------------------------------------
+
+// fakeRedisStore is a Redis key space for the pick tests: a key that Redis expired is a key
+// that is not in the map.
+type fakeRedisStore struct {
+	keys map[string]string
+}
+
+// newPickLB returns a Redis load balancer on a fake key space that lists the origins and holds
+// the keys of the live ones.
+func newPickLB(t *testing.T, live []*OriginServer, listed ...*OriginServer) (*redisLoadBalancer, *fakeRedisStore, *redisclientfakes.FakeRedisClient) {
+	store := &fakeRedisStore{keys: map[string]string{}}
+	fake := &redisclientfakes.FakeRedisClient{}
+	fake.GetStub = func(ctx context.Context, key string) *redis.StringCmd {
+		if value, ok := store.keys[key]; ok {
+			return stringOK([]byte(value))
+		}
+		return stringErr(redis.Nil)
+	}
+	fake.SetStub = func(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.StatusCmd {
+		switch value := value.(type) {
+		case []byte:
+			store.keys[key] = string(value)
+		case string:
+			store.keys[key] = value
+		default:
+			t.Fatalf("Set %v with a value of type %T", key, value)
+		}
+		return statusCmd(nil)
+	}
+
+	lb := newRedisLB(fake)
+	var serverKeys []string
+	for _, server := range append(append([]*OriginServer{}, live...), listed...) {
+		serverKeys = append(serverKeys, lb.redisKeyServer(server.ID()))
+	}
+	b, _ := json.Marshal(serverKeys)
+	store.keys[lb.redisKeyServers()] = string(b)
+	for _, server := range live {
+		b, _ := json.Marshal(server)
+		store.keys[lb.redisKeyServer(server.ID())] = string(b)
+	}
+	return lb, store, fake
+}
+
+// Redis expired the key of the picked origin, so the stream moves to a live origin of the list.
+func TestRedisLB_Pick_RepicksWhenPickedOriginExpired(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	b := &OriginServer{ServerID: "b", ServiceID: "s", PID: "1"}
+	for i := 0; i < 20; i++ {
+		lb, store, _ := newPickLB(t, []*OriginServer{b}, a)
+		store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(a.ID())
+
+		got, err := lb.Pick(context.Background(), "url1")
+		if err != nil || got.ID() != b.ID() {
+			t.Fatalf("Pick %v returned %v, %v, want the live origin %v", i, got, err, b)
+		}
+		if pick := store.keys[lb.redisKeyURL("url1")]; pick != lb.redisKeyServer(b.ID()) {
+			t.Fatalf("Pick %v stored the pick %q, want the key of %v", i, pick, b)
+		}
+	}
+}
+
+// The server list keeps the keys of dead origins until the next heartbeat; Pick tries every
+// listed origin before it gives up.
+func TestRedisLB_Pick_TriesEveryListedOrigin(t *testing.T) {
+	alive := &OriginServer{ServerID: "alive", ServiceID: "s", PID: "1"}
+	var dead []*OriginServer
+	for i := 0; i < 5; i++ {
+		dead = append(dead, &OriginServer{ServerID: fmt.Sprintf("dead%v", i), ServiceID: "s", PID: "1"})
+	}
+	for i := 0; i < 20; i++ {
+		lb, _, _ := newPickLB(t, []*OriginServer{alive}, dead...)
+		if got, err := lb.Pick(context.Background(), "url1"); err != nil || got.ID() != alive.ID() {
+			t.Fatalf("Pick %v returned %v, %v, want the only live origin %v", i, got, err, alive)
+		}
+	}
+}
+
+func TestRedisLB_Repick_ExcludesFailedOrigin(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	b := &OriginServer{ServerID: "b", ServiceID: "s", PID: "1"}
+	for i := 0; i < 20; i++ {
+		lb, store, _ := newPickLB(t, []*OriginServer{a, b})
+		store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(a.ID())
+
+		got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a})
+		if err != nil || got.ID() != b.ID() {
+			t.Fatalf("Repick %v returned %v, %v, want %v", i, got, err, b)
+		}
+		if got, err := lb.Pick(context.Background(), "url1"); err != nil || got.ID() != b.ID() {
+			t.Fatalf("Pick %v after Repick returned %v, %v, want %v", i, got, err, b)
+		}
+	}
+}
+
+// Two origins down within their TTL: a Repick without both never gives one back,
+// even when the stream's pick is one of them.
+func TestRedisLB_Repick_ExcludesEveryFailedOrigin(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	b := &OriginServer{ServerID: "b", ServiceID: "s", PID: "1"}
+	c := &OriginServer{ServerID: "c", ServiceID: "s", PID: "1"}
+	for i := 0; i < 20; i++ {
+		lb, store, _ := newPickLB(t, []*OriginServer{a, b, c})
+		store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(a.ID())
+		if i%2 == 1 {
+			store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(b.ID())
+		}
+
+		got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a, b})
+		if err != nil || got.ID() != c.ID() {
+			t.Fatalf("Repick %v returned %v, %v, want %v", i, got, err, c)
+		}
+	}
+
+	lb, _, _ := newPickLB(t, []*OriginServer{a, b})
+	if got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a, b}); err == nil || !strings.Contains(err.Error(), "no server available") {
+		t.Fatalf("Repick without every origin returned %v, %v, want no server available", got, err)
+	}
+}
+
+// Another proxy already moved the stream; a late Repick for the same failed origin follows it.
+func TestRedisLB_Repick_KeepsNewerPick(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	b := &OriginServer{ServerID: "b", ServiceID: "s", PID: "1"}
+	c := &OriginServer{ServerID: "c", ServiceID: "s", PID: "1"}
+	for i := 0; i < 20; i++ {
+		lb, store, fake := newPickLB(t, []*OriginServer{a, b, c})
+		store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(b.ID())
+
+		got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a})
+		if err != nil || got.ID() != b.ID() {
+			t.Fatalf("Repick %v returned %v, %v, want the newer pick %v", i, got, err, b)
+		}
+		if fake.SetCallCount() != 0 {
+			t.Fatalf("Repick %v stored a pick over the newer one", i)
+		}
+	}
+}
+
+func TestRedisLB_Repick_OnlyFailedOriginRefused(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	lb, store, _ := newPickLB(t, []*OriginServer{a})
+	store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(a.ID())
+
+	got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a})
+	if err == nil || !strings.Contains(err.Error(), "no server available") {
+		t.Fatalf("Repick returned %v, %v, want no server available", got, err)
+	}
+	if pick := store.keys[lb.redisKeyURL("url1")]; pick != lb.redisKeyServer(a.ID()) {
+		t.Fatalf("a refused Repick changed the pick to %q", pick)
+	}
+}

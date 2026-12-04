@@ -38,6 +38,8 @@ Both implementations maintain stream-to-server mappings to ensure stream consist
 - First request for a stream selects a backend server
 - All subsequent requests for that stream use the same server
 - Ensures session continuity and state consistency on backend
+- A pick whose server is past its heartbeat TTL is dropped, so the next request picks again
+- `Repick` moves a stream off the failed servers, excluding every one of them; the edge hub and edge publishers use it
 
 **Health-Based Selection**:
 - Only consider servers with recent heartbeats (within 300 seconds)

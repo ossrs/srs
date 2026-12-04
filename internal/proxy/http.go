@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"srsx/internal/clock"
+	"srsx/internal/edge"
 	"srsx/internal/env"
 	"srsx/internal/errors"
 	"srsx/internal/hooks"
@@ -111,6 +112,12 @@ type httpStreamProxyServer struct {
 	// Stops the timer that ends idle HLS sessions; set by Run.
 	stopTimer context.CancelFunc
 
+	// The RTMP server that owns the edge hubs; Run takes them from it.
+	edgeHubsOf RTMPProxyServer
+	// Nil with the edge off.
+	edgeHubs         *edge.Hubs
+	edgeWriteTimeout time.Duration
+
 	// Tests replace these funcs; a fake newServer binds no real port.
 	shutdown         func(ctx context.Context) error
 	newServer        func(addr string) (httpServer, *http.ServeMux)
@@ -125,6 +132,7 @@ func NewHTTPStreamProxyServer(environment env.ProxyEnvironment, loadBalancer lb.
 		gracefulQuitTimeout: gracefulQuitTimeout,
 		hooks:               hooks.NewFromEnv(environment),
 		hlsSessions:         sync.NewMap[string, *hlsSession](),
+		edgeWriteTimeout:    edgeViewerWriteTimeout,
 	}
 
 	// Reads v.server at call time, since Run sets it later.
@@ -184,6 +192,11 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 	server, mux := v.newServer(addr)
 	v.server = server
 	logger.Debug(ctx, "HTTP Stream server listen at %v", addr)
+
+	if rtmpServer, ok := v.edgeHubsOf.(*rtmpProxyServer); ok && rtmpServer.edgeHubs != nil {
+		v.edgeHubs = rtmpServer.edgeHubs
+		logger.Debug(ctx, "HTTP-FLV edge on, sharing the RTMP edge hubs")
+	}
 
 	// HTTP has no end of an HLS viewer, which only stops fetching.
 	timerCtx, stopTimer := context.WithCancel(ctx)
@@ -285,6 +298,12 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 			}
 			defer v.hooks.OnStop(playerCtx, hookClient)
 
+			// HTTP-TS keeps the pass-through with the edge on.
+			if v.edgeHubs != nil && strings.HasSuffix(r.URL.Path, ".flv") {
+				v.serveEdgeFLV(playerCtx, w, r)
+				return
+			}
+
 			v.newFlvTsConn(playerCtx).ServeHTTP(w, r)
 			return
 		}
@@ -341,12 +360,15 @@ func (v *httpStreamProxyServer) onHTTPPlay(ctx context.Context, w http.ResponseW
 	return client, true
 }
 
-// The stream URLs of an HTTP stream request by its path alone, and by its path
-// and its app and stream queries, which SRS ignores for HTTP-FLV, HTTP-TS and
-// HLS.
+// The stream URLs of an HTTP stream request without and with its app and stream
+// queries, which SRS ignores for HTTP-FLV, HTTP-TS and HLS.
 func streamOfPathAndQuery(r *http.Request) (byPath, byQuery string) {
+	query := r.URL.Query()
+	query.Del("app")
+	query.Del("stream")
+
 	pathURL := *r.URL
-	pathURL.RawQuery = ""
+	pathURL.RawQuery = query.Encode()
 	byPath, _ = utils.ConvertURLToStreamURL(&http.Request{URL: &pathURL, Host: r.Host, TLS: r.TLS})
 	byQuery, _ = utils.ConvertURLToStreamURL(r)
 	return

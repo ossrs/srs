@@ -159,24 +159,6 @@ public:
     void reset();
 };
 
-// Mock ISrsHttpResponseReader for testing SrsHttpFileReader
-class MockHttpResponseReaderForHttpFileReader : public ISrsHttpResponseReader
-{
-public:
-    std::string content_;
-    size_t read_pos_;
-    bool eof_;
-
-public:
-    MockHttpResponseReaderForHttpFileReader();
-    virtual ~MockHttpResponseReaderForHttpFileReader();
-
-public:
-    virtual bool eof();
-    virtual srs_error_t read(void *buf, size_t size, ssize_t *nread);
-    void reset();
-};
-
 // Mock ISrsPithyPrint for testing SrsIngester
 class MockPithyPrintForIngester : public ISrsPithyPrint
 {

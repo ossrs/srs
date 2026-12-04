@@ -31,6 +31,7 @@
 #include <srs_protocol_json.hpp>
 #include <srs_utest_ai14.hpp>
 #include <srs_utest_ai34.hpp>
+#include <srs_utest_ai56.hpp>
 
 #include <algorithm>
 
@@ -77,7 +78,7 @@ void MockHttpHooksForForwardBackendFailure::set_on_forward_backend_error(srs_err
 }
 
 // A dynamic-forward backend is an external dependency. If it fails, SRS should reject the
-// current publish attempt and roll back the partially acquired live source so the publisher
+// current publish attempt and roll back the partially acquired RTMP source so the publisher
 // can retry. This regression test defines the required rollback behavior.
 VOID TEST(BasicWorkflowForwardTest, ForwardBackendFailureRollsBackPublishState)
 {
@@ -91,19 +92,22 @@ VOID TEST(BasicWorkflowForwardTest, ForwardBackendFailureRollsBackPublishState)
     mock_config->set_forward_backend("http://127.0.0.1:8085/api/v1/forward");
     mock_hooks->set_on_forward_backend_error(srs_error_new(ERROR_HTTP_STATUS_INVALID, "mock HTTP 500"));
 
-    SrsLiveSource *raw_source = new SrsLiveSource();
+    SrsRtmpSource *raw_source = new SrsRtmpSource();
     raw_source->config_ = mock_config.get();
     raw_source->stat_ = mock_stat.get();
     raw_source->req_ = req->copy();
     raw_source->assemble();
-    SrsSharedPtr<SrsLiveSource> source(raw_source);
+    SrsSharedPtr<SrsRtmpSource> source(raw_source);
 
     SrsOriginHub *hub = new SrsOriginHub();
     hub->config_ = mock_config.get();
     hub->stat_ = mock_stat.get();
     hub->hooks_ = mock_hooks.get();
-    HELPER_EXPECT_SUCCESS(hub->initialize(source, raw_source->req_));
-    raw_source->hub_ = hub;
+    MockAppFactoryForOriginHubs factory;
+    factory.next_ = hub;
+    SrsOriginHubManager hubs;
+    hubs.app_factory_ = &factory;
+    raw_source->origin_hubs_ = &hubs;
 
     SrsUniquePtr<SrsRtmpConn> conn(new SrsRtmpConn(new MockRtmpTransport(), "127.0.0.1", 1935));
     conn->config_ = mock_config.get();
@@ -114,17 +118,16 @@ VOID TEST(BasicWorkflowForwardTest, ForwardBackendFailureRollsBackPublishState)
     conn->info_->req_->vhost_ = req->vhost_;
     conn->info_->req_->app_ = req->app_;
     conn->info_->req_->stream_ = req->stream_;
-    conn->info_->edge_ = false;
 
     // Each attempt should reach the backend and fail with its original error. Most importantly,
-    // the failed attempt must leave the live source available for the next publisher.
+    // the failed attempt must leave the RTMP source available for the next publisher.
     for (int i = 0; i < 2; i++) {
         err = conn->publishing(source);
         EXPECT_TRUE(err != srs_success);
         EXPECT_EQ(ERROR_HTTP_STATUS_INVALID, srs_error_code(err));
         srs_freep(err);
 
-        EXPECT_TRUE(source->can_publish(false));
+        EXPECT_TRUE(source->can_publish());
     }
     EXPECT_EQ(2, mock_hooks->on_forward_backend_count_);
 }
@@ -338,7 +341,8 @@ VOID TEST(BasicWorkflowForwardTest, ManuallyVerifyForwardingWithToken)
 // The publisher sends one packet through the origin hub, which fans it out to the forwarders.
 static srs_error_t utest_workflow_forward_publish(SrsOriginHub *hub, SrsMediaPacket *pkt)
 {
-    srs_error_t err = pkt->is_audio() ? hub->on_audio(pkt) : hub->on_video(pkt, false);
+    SrsRtmpFormat format;
+    srs_error_t err = pkt->is_audio() ? hub->on_audio(pkt, &format) : hub->on_video(pkt, &format, false);
     srs_freep(pkt);
     return err;
 }
@@ -440,7 +444,7 @@ VOID TEST(BasicWorkflowForwardTest, DestinationReconnectStartsAtKeyframe)
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
     SrsUniquePtr<MockAppFactoryForForwarderCycle> factory(new MockAppFactoryForForwarderCycle());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     // The source has the stream's metadata and sequence headers.
@@ -474,7 +478,7 @@ VOID TEST(BasicWorkflowForwardTest, BackendReconnectStartsAtKeyframe)
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
     SrsUniquePtr<MockAppFactoryForForwarderCycle> factory(new MockAppFactoryForForwarderCycle());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     source->meta()->meta_ = utest_forward_metadata(0, 'M');
@@ -526,7 +530,7 @@ static void utest_workflow_forward_single_reconnect(bool video, std::vector<Mock
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
     SrsUniquePtr<MockAppFactoryForForwarderCycle> factory(new MockAppFactoryForForwarderCycle());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     // The source has the metadata and the sequence header of its only track.
@@ -734,7 +738,7 @@ VOID TEST(BasicWorkflowForwardTest, DestinationStatusListsEveryForward)
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
     SrsUniquePtr<MockAppFactoryForForwarderCycle> factory(new MockAppFactoryForForwarderCycle());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
     req->param_ = "?token=abc";
 
@@ -770,7 +774,7 @@ VOID TEST(BasicWorkflowForwardTest, BackendStatusListsBackendUrls)
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
     SrsUniquePtr<MockAppFactoryForForwarderCycle> factory(new MockAppFactoryForForwarderCycle());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     config->set_forward_backend("http://127.0.0.1:8085/api/v1/forward");
@@ -813,7 +817,7 @@ VOID TEST(BasicWorkflowForwardTest, BackendAndDestinationListsOnlyBackend)
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
     SrsUniquePtr<MockAppFactoryForForwarderCycle> factory(new MockAppFactoryForForwarderCycle());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     std::vector<std::string> destinations;

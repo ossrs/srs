@@ -147,6 +147,11 @@ var badEnv = []struct {
 	// is removed, so it is refused on or off.
 	{name: "TokenTraverse", env: envOf("SRS_VHOST_CLUSTER_TOKEN_TRAVERSE", "on")},
 	{name: "TokenTraverseOff", env: envOf("SRS_VHOST_CLUSTER_TOKEN_TRAVERSE", "off")},
+	// The edge moved to the proxy, so an edge vhost and its origins and
+	// protocol are refused.
+	{name: "ClusterModeRemote", env: envOf("SRS_VHOST_CLUSTER_MODE", "remote")},
+	{name: "ClusterOrigin", env: envOf("SRS_VHOST_CLUSTER_ORIGIN", "127.0.0.1:1935")},
+	{name: "ClusterProtocol", env: envOf("SRS_VHOST_CLUSTER_PROTOCOL", "flv")},
 	// A vhost setting by env: forward conflicts with kickoff_for_idle.
 	{name: "ForwardWithKickoffForIdle", env: envOf("SRS_VHOST_FORWARD_ENABLED", "on", "SRS_VHOST_PUBLISH_KICKOFF_FOR_IDLE", "1000")},
 	// A time setting must be a finite number of seconds that is not negative:

@@ -74,7 +74,7 @@ trap cleanup EXIT
 ) &
 heartbeat_pid=$!
 
-for port in 1935 1985 8080 8554 19351 19352 10080/udp 8000/udp; do
+for port in 1935 1985 8080 8554 19351 10080/udp 8000/udp; do
     if [[ "$port" == */udp ]]; then
         in_use="$(lsof -nP -iUDP:"${port%/udp}" || true)"
     else

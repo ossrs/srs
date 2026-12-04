@@ -20,6 +20,7 @@ using namespace std;
 #include <srs_app_config.hpp>
 #include <srs_app_factory.hpp>
 #include <srs_app_http_hooks.hpp>
+#include <srs_app_http_source.hpp>
 #include <srs_app_recv_thread.hpp>
 #include <srs_app_rtmp_source.hpp>
 #include <srs_app_server.hpp>
@@ -56,7 +57,7 @@ SrsBufferCache::SrsBufferCache(ISrsRequest *r)
     fast_cache_ = 0;
 
     config_ = _srs_config;
-    live_sources_ = _srs_sources;
+    http_sources_ = _srs_http_sources;
     app_factory_ = _srs_app_factory;
 }
 
@@ -74,7 +75,7 @@ SrsBufferCache::~SrsBufferCache()
     srs_freep(req_);
 
     config_ = NULL;
-    live_sources_ = NULL;
+    http_sources_ = NULL;
     app_factory_ = NULL;
 }
 
@@ -127,7 +128,7 @@ bool SrsBufferCache::alive()
     return false;
 }
 
-srs_error_t SrsBufferCache::dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter)
+srs_error_t SrsBufferCache::dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter)
 {
     srs_error_t err = srs_success;
 
@@ -135,7 +136,7 @@ srs_error_t SrsBufferCache::dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitter
         return err;
     }
 
-    // The jitter is the vhost's time_jitter, which SrsLiveSource reads.
+    // The jitter is the vhost's time_jitter, which SrsHttpSource reads.
     if ((err = queue_->dump_packets(consumer, false, jitter)) != srs_success) {
         return srs_error_wrap(err, "dump packets");
     }
@@ -150,20 +151,18 @@ srs_error_t SrsBufferCache::cycle()
 {
     srs_error_t err = srs_success;
 
-    SrsSharedPtr<SrsLiveSource> live_source;
-    if ((err = live_sources_->fetch_or_create(req_, live_source)) != srs_success) {
-        return srs_error_wrap(err, "source create");
+    SrsSharedPtr<SrsHttpSource> http_source;
+    if ((err = http_sources_->fetch_or_create(req_, http_source)) != srs_success) {
+        return srs_error_wrap(err, "http source create");
     }
-    srs_assert(live_source.get() != NULL);
 
-    // On an edge, creating the consumer starts pulling the stream from the origin.
-    SrsLiveConsumer *consumer_raw = NULL;
-    if ((err = live_source->create_consumer(consumer_raw)) != srs_success) {
+    SrsHttpConsumer *consumer_raw = NULL;
+    if ((err = http_source->create_consumer(consumer_raw)) != srs_success) {
         return srs_error_wrap(err, "create consumer");
     }
-    SrsUniquePtr<SrsLiveConsumer> consumer(consumer_raw);
+    SrsUniquePtr<SrsHttpConsumer> consumer(consumer_raw);
 
-    if ((err = live_source->consumer_dumps(consumer.get(), false, false, true)) != srs_success) {
+    if ((err = http_source->consumer_dumps(consumer.get(), false, false, true)) != srs_success) {
         return srs_error_wrap(err, "dumps consumer");
     }
 
@@ -268,7 +267,7 @@ bool SrsTsStreamEncoder::has_cache()
     return false;
 }
 
-srs_error_t SrsTsStreamEncoder::dump_cache(ISrsLiveConsumer * /*consumer*/, SrsRtmpJitterAlgorithm /*jitter*/)
+srs_error_t SrsTsStreamEncoder::dump_cache(ISrsMediaConsumer * /*consumer*/, SrsRtmpJitterAlgorithm /*jitter*/)
 {
     return srs_success;
 }
@@ -371,7 +370,7 @@ bool SrsFlvStreamEncoder::has_cache()
     return false;
 }
 
-srs_error_t SrsFlvStreamEncoder::dump_cache(ISrsLiveConsumer * /*consumer*/, SrsRtmpJitterAlgorithm /*jitter*/)
+srs_error_t SrsFlvStreamEncoder::dump_cache(ISrsMediaConsumer * /*consumer*/, SrsRtmpJitterAlgorithm /*jitter*/)
 {
     return srs_success;
 }
@@ -494,7 +493,7 @@ bool SrsAacStreamEncoder::has_cache()
     return true;
 }
 
-srs_error_t SrsAacStreamEncoder::dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter)
+srs_error_t SrsAacStreamEncoder::dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter)
 {
     srs_assert(cache_);
     return cache_->dump_cache(consumer, jitter);
@@ -548,7 +547,7 @@ bool SrsMp3StreamEncoder::has_cache()
     return true;
 }
 
-srs_error_t SrsMp3StreamEncoder::dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter)
+srs_error_t SrsMp3StreamEncoder::dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter)
 {
     srs_assert(cache_);
     return cache_->dump_cache(consumer, jitter);
@@ -610,7 +609,7 @@ SrsLiveStream::SrsLiveStream(ISrsRequest *r, ISrsBufferCache *c)
     security_ = new SrsEnhancedSecurity();
 
     config_ = _srs_config;
-    live_sources_ = _srs_sources;
+    http_sources_ = _srs_http_sources;
     stat_ = _srs_stat;
     hooks_ = _srs_hooks;
 }
@@ -623,7 +622,7 @@ SrsLiveStream::~SrsLiveStream()
     srs_assert(viewers_.empty());
 
     config_ = NULL;
-    live_sources_ = NULL;
+    http_sources_ = NULL;
     stat_ = NULL;
     hooks_ = NULL;
 }
@@ -727,31 +726,27 @@ srs_error_t SrsLiveStream::serve_http_impl(ISrsHttpResponseWriter *w, ISrsHttpMe
         return srs_error_new(ERROR_RTMP_STREAM_NOT_FOUND, "stream not found");
     }
 
-    // The HTTP handler does not create the source.
-    SrsSharedPtr<SrsLiveSource> live_source;
-    if ((err = live_sources_->fetch_or_create(req.get(), live_source)) != srs_success) {
-        return srs_error_wrap(err, "source create");
+    SrsSharedPtr<SrsHttpSource> http_source;
+    if ((err = http_sources_->fetch_or_create(req.get(), http_source)) != srs_success) {
+        return srs_error_wrap(err, "http source create");
     }
-    srs_assert(live_source.get() != NULL);
 
     bool enabled_cache = config_->get_gop_cache(req->vhost_);
     int gcmf = config_->get_gop_cache_max_frames(req->vhost_);
-    live_source->set_cache(enabled_cache);
-    live_source->set_gop_cache_max_frames(gcmf);
+    http_source->set_cache(enabled_cache);
+    http_source->set_gop_cache_max_frames(gcmf);
 
-    SrsLiveConsumer *consumer_raw = NULL;
-    if ((err = live_source->create_consumer(consumer_raw)) != srs_success) {
+    SrsHttpConsumer *consumer_raw = NULL;
+    if ((err = http_source->create_consumer(consumer_raw)) != srs_success) {
         return srs_error_wrap(err, "create consumer");
     }
-    // On an edge, freeing the last consumer stops the ingest, which unpublishes the source and
-    // unmounts this stream.
-    SrsUniquePtr<SrsLiveConsumer> consumer(consumer_raw);
+    SrsUniquePtr<SrsHttpConsumer> consumer(consumer_raw);
 
     if (!entry_->enabled) {
         return srs_error_new(ERROR_RTMP_STREAM_NOT_FOUND, "stream not found");
     }
 
-    err = do_serve_http(live_source.get(), consumer.get(), w, r);
+    err = do_serve_http(http_source.get(), consumer.get(), w, r);
 
     http_hooks_on_stop(r, type);
 
@@ -772,7 +767,7 @@ void SrsLiveStream::expire()
     }
 }
 
-srs_error_t SrsLiveStream::do_serve_http(SrsLiveSource *source, ISrsLiveConsumer *consumer, ISrsHttpResponseWriter *w, ISrsHttpMessage *r)
+srs_error_t SrsLiveStream::do_serve_http(SrsHttpSource *source, ISrsMediaConsumer *consumer, ISrsHttpResponseWriter *w, ISrsHttpMessage *r)
 {
     srs_error_t err = srs_success;
 
@@ -1269,8 +1264,8 @@ srs_error_t SrsHttpStreamServer::dynamic_match(ISrsHttpMessage *request, ISrsHtt
             return err;
         }
 
-        // An origin mounts a stream when it is published. An edge pulls a stream only for a player,
-        // so the player's request mounts it here (the hstrs option, dropped in SRS 3 as always on).
+        // A stream is mounted when it is published, or here by a player that comes before its publisher
+        // (the hstrs option, dropped in SRS 3 as always on).
         entry = it->second;
 
         if (entry->is_flv()) {
@@ -1320,8 +1315,8 @@ srs_error_t SrsHttpStreamServer::dynamic_match(ISrsHttpMessage *request, ISrsHtt
     if (streamHandlers_.find(sid) != streamHandlers_.end()) {
         SrsLiveEntry *s_entry = streamHandlers_[sid];
         if (!s_entry->stream_->entry_->enabled) {
-            // The config is checked only for a disabled entry, since an edge mounts the stream to start
-            // its ingest even when the origin has no such stream.
+            // The config is checked only for a disabled entry, since a player mounts the stream even
+            // when it is not published.
             if (!config_->get_vhost_http_remux_enabled(r->vhost_)) {
                 return srs_error_new(ERROR_HTTP_DYNAMIC_MATCH, "stream disabled");
             }
@@ -1438,12 +1433,16 @@ srs_error_t SrsHttpStreamDestroy::call()
     stream->expire();
     cache->stop();
 
+    // The expire interrupts each viewer, which quits in a few milliseconds, so poll often; give up after 300s.
+    srs_utime_t interval = 30 * SRS_UTIME_MILLISECONDS;
+    int max_polls = (int)(300 * SRS_UTIME_SECONDS / interval);
+
     int i = 0;
-    for (; i < 3000; i++) {
+    for (; i < max_polls; i++) {
         if (!cache->alive() && !stream->alive()) {
             break;
         }
-        srs_usleep(100 * SRS_UTIME_MILLISECONDS);
+        srs_usleep(interval);
     }
 
     if (cache->alive() || stream->alive()) {

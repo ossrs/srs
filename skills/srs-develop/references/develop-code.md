@@ -12,7 +12,7 @@
 
 | Service | Route To | Status |
 |---|---|---|
-| **Proxy server** | → [Proxy Server](#proxy-server) | ✅ Supported |
+| **Proxy server**, including its edge mode | → [Proxy Server](#proxy-server) | ✅ Supported |
 | **SRS player** | → [SRS Player](#srs-player) | ✅ Supported |
 | **Dev Docker** | → [Dev Docker](#dev-docker) | ✅ Supported |
 | **Oryx** | → [Oryx](#oryx) | ✅ Supported |
@@ -20,7 +20,6 @@
 | **State Threads** | → [State Threads](#state-threads) | ✅ Supported |
 | **Website** | → [Website](#website) | 🔒 Private skill |
 | **New origin server** | → [New Origin Server](#new-origin-server) | ❌ Not yet supported |
-| **New edge server** | → [New Edge Server](#new-edge-server) | ❌ Not yet supported |
 
 **If the routed service is not yet supported**, stop and tell the user:
 - What service you routed to
@@ -244,7 +243,3 @@ Documentation content is not website development. Update the English documents b
 ## New Origin Server
 
 **Not yet supported.** This refers to a new origin server, separate from the C++ media server.
-
-## New Edge Server
-
-**Not yet supported.** This refers to a new edge server, separate from the C++ media server and the Go proxy.

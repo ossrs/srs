@@ -111,6 +111,21 @@ type FakeOriginLoadBalancer struct {
 		result1 *lb.OriginServer
 		result2 error
 	}
+	RepickStub        func(context.Context, string, []*lb.OriginServer) (*lb.OriginServer, error)
+	repickMutex       sync.RWMutex
+	repickArgsForCall []struct {
+		arg1 context.Context
+		arg2 string
+		arg3 []*lb.OriginServer
+	}
+	repickReturns struct {
+		result1 *lb.OriginServer
+		result2 error
+	}
+	repickReturnsOnCall map[int]struct {
+		result1 *lb.OriginServer
+		result2 error
+	}
 	UpdateStub        func(context.Context, *lb.OriginServer) error
 	updateMutex       sync.RWMutex
 	updateArgsForCall []struct {
@@ -653,6 +668,77 @@ func (fake *FakeOriginLoadBalancer) PickReturnsOnCall(i int, result1 *lb.OriginS
 		})
 	}
 	fake.pickReturnsOnCall[i] = struct {
+		result1 *lb.OriginServer
+		result2 error
+	}{result1, result2}
+}
+
+func (fake *FakeOriginLoadBalancer) Repick(arg1 context.Context, arg2 string, arg3 []*lb.OriginServer) (*lb.OriginServer, error) {
+	var arg3Copy []*lb.OriginServer
+	if arg3 != nil {
+		arg3Copy = make([]*lb.OriginServer, len(arg3))
+		copy(arg3Copy, arg3)
+	}
+	fake.repickMutex.Lock()
+	ret, specificReturn := fake.repickReturnsOnCall[len(fake.repickArgsForCall)]
+	fake.repickArgsForCall = append(fake.repickArgsForCall, struct {
+		arg1 context.Context
+		arg2 string
+		arg3 []*lb.OriginServer
+	}{arg1, arg2, arg3Copy})
+	stub := fake.RepickStub
+	fakeReturns := fake.repickReturns
+	fake.recordInvocation("Repick", []interface{}{arg1, arg2, arg3Copy})
+	fake.repickMutex.Unlock()
+	if stub != nil {
+		return stub(arg1, arg2, arg3)
+	}
+	if specificReturn {
+		return ret.result1, ret.result2
+	}
+	return fakeReturns.result1, fakeReturns.result2
+}
+
+func (fake *FakeOriginLoadBalancer) RepickCallCount() int {
+	fake.repickMutex.RLock()
+	defer fake.repickMutex.RUnlock()
+	return len(fake.repickArgsForCall)
+}
+
+func (fake *FakeOriginLoadBalancer) RepickCalls(stub func(context.Context, string, []*lb.OriginServer) (*lb.OriginServer, error)) {
+	fake.repickMutex.Lock()
+	defer fake.repickMutex.Unlock()
+	fake.RepickStub = stub
+}
+
+func (fake *FakeOriginLoadBalancer) RepickArgsForCall(i int) (context.Context, string, []*lb.OriginServer) {
+	fake.repickMutex.RLock()
+	defer fake.repickMutex.RUnlock()
+	argsForCall := fake.repickArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3
+}
+
+func (fake *FakeOriginLoadBalancer) RepickReturns(result1 *lb.OriginServer, result2 error) {
+	fake.repickMutex.Lock()
+	defer fake.repickMutex.Unlock()
+	fake.RepickStub = nil
+	fake.repickReturns = struct {
+		result1 *lb.OriginServer
+		result2 error
+	}{result1, result2}
+}
+
+func (fake *FakeOriginLoadBalancer) RepickReturnsOnCall(i int, result1 *lb.OriginServer, result2 error) {
+	fake.repickMutex.Lock()
+	defer fake.repickMutex.Unlock()
+	fake.RepickStub = nil
+	if fake.repickReturnsOnCall == nil {
+		fake.repickReturnsOnCall = make(map[int]struct {
+			result1 *lb.OriginServer
+			result2 error
+		})
+	}
+	fake.repickReturnsOnCall[i] = struct {
 		result1 *lb.OriginServer
 		result2 error
 	}{result1, result2}

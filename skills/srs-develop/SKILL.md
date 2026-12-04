@@ -1,6 +1,6 @@
 ---
 name: srs-develop
-description: Develop, modify, debug, review, maintain, and explain the SRS and Oryx codebases, the SRS Docker image toolchain, and the State Threads coroutine library. Use for planned changes to the SRS Go proxy, SRS browser player, ossrs/dev-docker images, ossrs/state-threads, or Oryx Go backend, React dashboard, integrated runtime, packaging, installers, releases, and tests; bug maintenance; issue and pull-request triage; pull-request review; and Learn Code questions. Development of a new origin or edge server is not yet supported. NOT for end-user support, usage questions, or configuration help — use srs-support for those.
+description: Develop, modify, debug, review, maintain, and explain the SRS and Oryx codebases, the SRS Docker image toolchain, and the State Threads coroutine library. Use for planned changes to the SRS Go proxy and its edge mode, SRS browser player, ossrs/dev-docker images, ossrs/state-threads, or Oryx Go backend, React dashboard, integrated runtime, packaging, installers, releases, and tests; bug maintenance; issue and pull-request triage; pull-request review; and Learn Code questions. Development of a new origin server is not yet supported. NOT for end-user support, usage questions, or configuration help — use srs-support for those.
 ---
 
 # SRS and Oryx Development
@@ -169,7 +169,7 @@ Route the user's request to exactly ONE task type. Follow that task only. Do not
 
 Choose exactly one supported task:
 
-- **Develop Code** — Use for any planned SRS, Oryx, Dev Docker, State Threads, project-documentation, or skill change. Its Service Router lists the supported services and stops at the ones not yet supported, a new origin or edge server. → [Develop Code workflow](references/develop-code.md)
+- **Develop Code** — Use for any planned SRS, Oryx, Dev Docker, State Threads, project-documentation, or skill change. Its Service Router lists the supported services and stops at the one not yet supported, a new origin server. Edge work goes to the Go proxy's edge mode. → [Develop Code workflow](references/develop-code.md)
 - **Scan Issues** — Use for a read-only scan of recently active open SRS or Oryx issues that may need attention. → [Scan Issues workflow](references/scan-issues.md)
 - **Scan PRs** — Use for a read-only assessment of a specified SRS or Oryx pull request, or the most recently updated open pull requests in one selected repository. → [Scan PRs workflow](references/scan-prs.md)
 - **Fix a Bug** — Use when an SRS or Oryx issue reports broken, unexpected, unsafe, or otherwise incorrect behavior and may require investigation or a maintenance fix. → [Fix a Bug workflow](references/fix-a-bug.md)

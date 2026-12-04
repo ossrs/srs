@@ -177,6 +177,7 @@ public:
     virtual srs_error_t create_consumer(SrsRtspConsumer *&consumer);
     virtual srs_error_t consumer_dumps(SrsRtspConsumer *consumer, bool ds = true, bool dm = true, bool dg = true);
     virtual void on_consumer_destroy(SrsRtspConsumer *consumer);
+    virtual bool has_players();
     virtual bool can_publish();
     virtual void set_stream_created();
     virtual srs_error_t on_publish();

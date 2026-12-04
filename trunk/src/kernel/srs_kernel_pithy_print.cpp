@@ -235,7 +235,6 @@ SrsPithyPrint *SrsPithyPrint::create(int stage_id)
 #define SRS_CONSTS_STAGE_ENCODER 4
 #define SRS_CONSTS_STAGE_HLS 5
 #define SRS_CONSTS_STAGE_INGESTER 6
-#define SRS_CONSTS_STAGE_EDGE 7
 #define SRS_CONSTS_STAGE_CASTER 8
 #define SRS_CONSTS_STAGE_HTTP_STREAM 9
 #define SRS_CONSTS_STAGE_HTTP_STREAM_CACHE 10
@@ -279,11 +278,6 @@ SrsPithyPrint *SrsPithyPrint::create_exec()
 SrsPithyPrint *SrsPithyPrint::create_ingester()
 {
     return create(SRS_CONSTS_STAGE_INGESTER);
-}
-
-SrsPithyPrint *SrsPithyPrint::create_edge()
-{
-    return create(SRS_CONSTS_STAGE_EDGE);
 }
 
 SrsPithyPrint *SrsPithyPrint::create_caster()

@@ -1,6 +1,6 @@
 ---
 name: internal-codemap-for-srs
-description: Use whenever support, development, debugging, review, or maintenance work needs to locate, read, modify, test, or verify SRS or Oryx code. Covers the C++ origin and edge media server, its State Threads dependency, the Go proxy server, browser publishers and players, the SRS Docker image toolchain, and the Oryx Go backend, React dashboard, integrated runtime, packaging, installers, releases, and tests. Used by the support and development skills, which own the user-facing result.
+description: Use whenever support, development, debugging, review, or maintenance work needs to locate, read, modify, test, or verify SRS or Oryx code. Covers the C++ origin media server, its State Threads dependency, the Go proxy server and its edge mode, browser publishers and players, the SRS Docker image toolchain, and the Oryx Go backend, React dashboard, integrated runtime, packaging, installers, releases, and tests. Used by the support and development skills, which own the user-facing result.
 ---
 
 # SRS and Oryx Internal Code Map
@@ -35,9 +35,9 @@ Route SRS and Oryx code work to focused codebase maps. The parent skill owns the
 
 | Code area | Use when | Load |
 |---|---|---|
-| C++ media server | The task concerns the C++ origin or edge server, `trunk/src/`, `trunk/conf/`, protocols, media processing, or its unit, black-box, E2E, or benchmark tests | `references/cpp-server.md` |
+| C++ media server | The task concerns the C++ origin server, `trunk/src/`, `trunk/conf/`, protocols, media processing, or its unit, black-box, E2E, or benchmark tests | `references/cpp-server.md` |
 | State Threads | The task concerns `ossrs/state-threads`, `state-threads/`, its vendored mirror `trunk/3rdparty/st-srs/`, coroutine scheduling, stacks, context-switch assembly, or ST tests | `references/state-threads.md` |
-| Go proxy server | The task concerns the Go proxy, `cmd/`, or `internal/` | `references/go-server.md` |
+| Go proxy server | The task concerns the Go proxy, its edge mode, `cmd/`, or `internal/` | `references/go-server.md` |
 | Browser publishers and players | The task concerns browser publishing or playback with WHIP, WHEP, HTTP-FLV, or HLS, including code under `trunk/research/players/` | `references/browser-clients.md` |
 | SRS Docker build images | The task concerns `ossrs/dev-docker`, Docker dependency or cache images, packaged FFmpeg and other build tools, image branches, or how the SRS release image receives those tools | `references/dev-docker.md` |
 | Oryx integrated video solution | The task concerns `ossrs/oryx`, `oryx/`, its Go platform, React dashboard, SRS/Redis runtime integration, Docker image, installers, release service, or integration tests | `references/oryx.md` |

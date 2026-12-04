@@ -47,8 +47,8 @@ func NewProxyBootstrap(opts ...func(*proxyBootstrap)) Bootstrap {
 	v.newSystemAPI = func(environment env.ProxyEnvironment, loadBalancer lb.OriginLoadBalancer, gracefulQuitTimeout time.Duration) proxyServer {
 		return proxy.NewSystemAPI(environment, loadBalancer, gracefulQuitTimeout)
 	}
-	v.newHTTPStreamProxyServer = func(environment env.ProxyEnvironment, loadBalancer lb.OriginLoadBalancer, gracefulQuitTimeout time.Duration) proxy.HTTPStreamProxyServer {
-		return proxy.NewHTTPStreamProxyServer(environment, loadBalancer, gracefulQuitTimeout)
+	v.newHTTPStreamProxyServer = func(environment env.ProxyEnvironment, loadBalancer lb.OriginLoadBalancer, gracefulQuitTimeout time.Duration, rtmp proxy.RTMPProxyServer) proxy.HTTPStreamProxyServer {
+		return proxy.NewHTTPStreamProxyServer(environment, loadBalancer, gracefulQuitTimeout, proxy.WithEdgeHubsOf(rtmp))
 	}
 
 	for _, opt := range opts {
@@ -70,7 +70,7 @@ type proxyBootstrap struct {
 	newHTTPAPIProxyServer    func(environment env.ProxyEnvironment, gracefulQuitTimeout time.Duration, rtc proxy.WebRTCProxyServer) proxy.HTTPAPIProxyServer
 	newSRSSRTProxyServer     func(environment env.ProxyEnvironment, loadBalancer lb.OriginLoadBalancer) proxyServer
 	newSystemAPI             func(environment env.ProxyEnvironment, loadBalancer lb.OriginLoadBalancer, gracefulQuitTimeout time.Duration) proxyServer
-	newHTTPStreamProxyServer func(environment env.ProxyEnvironment, loadBalancer lb.OriginLoadBalancer, gracefulQuitTimeout time.Duration) proxy.HTTPStreamProxyServer
+	newHTTPStreamProxyServer func(environment env.ProxyEnvironment, loadBalancer lb.OriginLoadBalancer, gracefulQuitTimeout time.Duration, rtmp proxy.RTMPProxyServer) proxy.HTTPStreamProxyServer
 }
 
 type signalHandler interface {
@@ -176,7 +176,8 @@ func (b *proxyBootstrap) startServers(ctx context.Context, environment env.Proxy
 	}
 	defer systemAPI.Close()
 
-	httpStreamProxyServer := b.newHTTPStreamProxyServer(environment, loadBalancer, gracefulQuitTimeout)
+	// Runs after the RTMP server, whose edge hubs it shares.
+	httpStreamProxyServer := b.newHTTPStreamProxyServer(environment, loadBalancer, gracefulQuitTimeout, rtmpProxyServer)
 	if err := httpStreamProxyServer.Run(ctx); err != nil {
 		return errors.Wrapf(err, "http server")
 	}
