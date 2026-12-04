@@ -111,6 +111,13 @@ Apply these rules to all SRS answers:
 - Scale through origin or edge clusters rather than adding threads.
 - Treat internal architecture and coroutine teaching as outside usage support.
 
+**Proxy and origin cluster questions**
+- Explain the proxy as a separate Go server, `srs-proxy`, in front of independent SRS origins: it routes each stream to one origin and forwards bytes, and the origins transmux.
+- Recommend the proxy for more streams than one origin carries, and its edge mode, `PROXY_EDGE=on`, for more RTMP or HTTP-FLV viewers of one stream.
+- Start from one proxy with the memory load balancer; use Redis only for several proxies.
+- Use the proxy section of `references/srs-overview.md` for ports, registration, load balancing, and limitations.
+- Load the docs router's origin-cluster document for setup, its edge document for edge mode, and its Go Proxy Documentation subsection for deployment modes and registration details.
+
 **Performance questions**
 - TCP protocols such as RTMP and HTTP-FLV handle thousands of connections.
 - UDP protocols such as WebRTC and SRT handle hundreds; audio transcoding may reduce WebRTC capacity to dozens.
@@ -185,6 +192,16 @@ Gather these details first when missing:
 **Ports and firewall**
 - RTMP 1935/TCP, HTTP API 1985/TCP, HTTP streaming 8080/TCP, WebRTC 8000/UDP, and SRT 10080/UDP.
 - Verify UDP firewall rules explicitly.
+
+**Proxy or origin cluster fails**
+- Get the proxy version from `curl http://<proxy>:11985/api/v1/versions` and the proxy's console log; logs are JSON, with a `cid` per connection.
+- The proxy's default ports differ from SRS: 11935, 11985, 18080, 18000/UDP, and 20080/UDP, unless the `PROXY_*` port variables are set.
+- An origin that gets no streams has not registered: check the proxy log for "Register SRS media server", the origin's `SRS_HEARTBEAT_*` settings, and that it reaches System API port 12025.
+- A protocol that fails only through the proxy usually lacks its conversion on some origin; every origin needs the same conversions.
+- WebRTC through the proxy fails when an origin's candidate is not the address clients use to reach the proxy.
+- A stream stays on a stopped origin until that origin is past `PROXY_ORIGIN_SERVER_TTL`, 300s by default; a lower value, still above the origins' heartbeat interval, moves it sooner.
+- Several proxies need `PROXY_LOAD_BALANCER_TYPE=redis` and the same Redis; separate clusters on one Redis need different `PROXY_REDIS_KEY_PREFIX` values.
+- An HLS cache in front of the proxy always misses, because each viewer's URLs carry its own `spbhid`.
 
 ## Oryx Workflow
 
