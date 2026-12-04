@@ -103,12 +103,12 @@ done
 for port in $(sed -nE 's/^SRS_(SRT|RTC)_SERVER_LISTEN=([0-9]+)$/\2/p' ../../cmd/perf/env/*.env | sort -u); do
     if grep -qF -- "$port/udp" <<< "$ports"; then pass "perf-run.sh checks UDP port $port"; else fail "perf-run.sh checks UDP port $port"; fi
 done
-# The delay probes run a forward target and an edge SRS beside the origin, in its
-# network namespace, each from its own env; perf-down removes them, and the run
-# measures only the delays, with no ramp, holds or profiles.
+# The delay probes run a forward target SRS beside the origin, in its network
+# namespace, from its own env; perf-down removes it, and the run measures only
+# the delays, with no ramp, holds or profiles.
 has scripts/perf-up.sh '"$PWD/cmd/perf/env/$scenario-$role.env"'
 has scripts/perf-up.sh '--network "container:$owner"'
-has scripts/perf-down.sh '"$name-forward" "$name-edge"'
+has scripts/perf-down.sh '"$name-forward" "$name-srs"'
 # -target proxy: the Go proxy from the image on its own core, its one to four
 # origins behind it in its network namespace; perf-down removes them all.
 has ../../cmd/perf/Dockerfile "COPY --from=proxy /out/srs-proxy /srs/bin/srs-proxy"
@@ -211,7 +211,7 @@ for text in '`perf-run.sh -target proxy`' "](../scripts/perf-profile-go.sh)" "](
 done
 has scripts/perf-run.sh '-mode probe'
 has scripts/perf-smoke.sh '.delays.pause_millis.samples'
-for text in "C7" "NetStream.Pause.Notify" '`delays-forward.env`' '`delays-edge.env`'; do
+for text in "C7" "NetStream.Pause.Notify" '`delays-forward.env`'; do
     has "$cpp" "$text"
 done
 # Lag is in publisher time, since SRS starts each player's timestamps near zero.

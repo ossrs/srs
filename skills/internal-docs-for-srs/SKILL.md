@@ -63,7 +63,7 @@ For C++ media server user documentation, select the smallest relevant document:
 - `references/cpp-docs/doc/http-callback.md` — Event callbacks for connection, publishing, playback, DVR, authentication, and business logic.
 - `references/cpp-docs/doc/exporter.md` — Prometheus metrics, Grafana integration, labels, tags, and cloud-native observability.
 - `references/cpp-docs/doc/origin-cluster.md` — Proxy-based load balancing across origin servers and the Go proxy architecture.
-- `references/cpp-docs/doc/edge.md` — Edge caching, pull-on-play, push-on-publish, and multi-level CDN topology.
+- `references/cpp-docs/doc/edge.md` — The edge mode of the Go proxy (`PROXY_EDGE`): fan-out, failover, FLV upstream, vhost transform, publish through the edge, and migration from the removed C++ edge.
 - `references/cpp-docs/doc/nginx-for-hls.md` — Distribute and cache HLS/DASH through NGINX.
 - `references/cpp-docs/doc/resource.md` — Port, firewall, HTTPS, and resource reference.
 - `references/cpp-docs/doc/low-latency.md` — RTMP latency tuning, GOP and queue settings, merge-write optimization, and protocol comparison.

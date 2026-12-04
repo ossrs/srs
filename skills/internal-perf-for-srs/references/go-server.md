@@ -12,6 +12,7 @@ The Go server is the code in `cmd/` and `internal/`. Today it is the proxy (`cmd
 - **`perf-run.sh -target proxy`:** runs a proxy scenario on its three origins, or N with `-origins <1-4>`, with Go profiles in the profile holds.
 - **`perf-verify.sh` on a proxy run:** checks the Go profiles and each hold's shares on several origins, and prints the proxy's and origins' CPU, the bound that stopped the ramp and the top proxy symbols.
 - **[scripts/perf-profile-go.sh](../scripts/perf-profile-go.sh):** the Go profiles of one hold: CPU, allocations, mutex, block, trace, heap, goroutines and GC counts.
+- **`bin/srs-perf run -publish-addr <host:port>`:** a player scenario's RTMP publisher publishes at that address, such as the origin behind the proxy's edge mode (`PROXY_EDGE=on`), instead of through the measured server, so the edge pulls the stream for its players.
 - **`perf-ab.sh -target proxy`:** the A/B of two proxies, with `-revert <commit>` that commit's proxy change taken out; each side on its own cores.
 - **Report:** `<YYYY-MM-DD>-v<proxy version>-proxy-docker.md` and its JSON, from the same template, with the proxy rows of its Setup, the origin CPU beside the proxy's and the Go symbols in its Bottlenecks; the after-report is `-proxy-after-docker.md`, and a baseline on several origins `-proxy-origins-docker.md`, with the one-origin capacity beside each scenario's capacity on N origins, the bound and each origin's CPU.
 - **[scripts/perf-proxy-up-test.sh](../scripts/perf-proxy-up-test.sh):** tests the proxy containers.

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"srs-integ/internal/check"
-	"srs-integ/internal/flv"
 	"srs-integ/internal/media"
 	"srs-integ/internal/rtmp"
 	"srs-integ/internal/server"
@@ -26,20 +25,20 @@ import (
 // know each other's HTTP API as coworkers: a player of an origin that doesn't
 // publish its stream gets an RTMP 302 redirect to the coworker that does,
 // which /api/v1/clusters names. A asks itself first, then B; B asks a
-// coworker that is down first, then A, then itself. An edge whose origin is
-// B follows B's redirect too.
+// coworker that is down first, then A, then itself.
 func TestCluster_Origins(t *testing.T) {
 	t.Parallel()
 	apiA, apiB := server.ReservePort(t), server.ReservePort(t)
 	addrA, addrB := "127.0.0.1:"+strconv.Itoa(apiA), "127.0.0.1:"+strconv.Itoa(apiB)
 	origin := func(api int, coworkers ...string) *server.Server {
-		cfg := server.WithOriginCluster(edgeServerConfig(), server.OriginCluster{Coworkers: coworkers})
+		cfg := server.PlayConfig(server.Play{})
+		cfg.Hooks = true
+		cfg = server.WithOriginCluster(cfg, server.OriginCluster{Coworkers: coworkers})
 		cfg.APIPort = api
 		return server.Group(t, cfg)
 	}
 	a := origin(apiA, addrA, addrB)
 	b := origin(apiB, server.DownAddr(t), addrA, addrB)
-	edge := edgeGroup(t, server.Edge{Origins: []string{b.Addr(server.RTMP)}})
 
 	// ClustersPublished asks A's /api/v1/clusters for a stream A publishes:
 	// the query as it was asked, and the origin: the coworker's host, A's
@@ -173,18 +172,6 @@ func TestCluster_Origins(t *testing.T) {
 		publishRTMP(c, b, stream, media.H264HighAAC)
 		_, st := redirectOf(c, rtmpURL(a, "live/"+stream))
 		c.CheckEqual(st, redirectStatus(b, stream), "redirect")
-	})
-
-	// EdgePlaysFromCluster plays from an edge whose origin is B a stream A
-	// publishes: the edge follows B's redirect and pulls from A.
-	check.Case(t, "EdgePlaysFromCluster", check.Normal, func(c *check.C) {
-		stream := streamName(c)
-		publishRTMP(c, a, stream, media.H264HighAAC)
-		player := playerOf(c, rtmpURL(edge, "live/"+stream))
-		var an flv.Analyzer
-		c.Must(readUntil(player, &an, playedUntil, 2*time.Second), "play")
-		checkPlayed(c, &an.Report, "h264", "aac")
-		waitHook(c, a, "on_play", stream)
 	})
 }
 

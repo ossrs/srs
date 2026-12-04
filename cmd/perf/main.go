@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"time"
 )
@@ -28,9 +29,13 @@ type command struct {
 	media         string
 	abRun         string
 	// target is the measured server, "" for SRS (the default) or "proxy".
-	target   string
-	workerID int
-	paths    []string
+	target string
+	// publishAddr is where a player step's RTMP publisher publishes, "" for
+	// the measured server; another server, such as the origin behind an
+	// edge, makes the measured server pull the stream for its players.
+	publishAddr string
+	workerID    int
+	paths       []string
 }
 
 func parseCommand(args []string) (command, error) {
@@ -57,6 +62,7 @@ func parseCommand(args []string) (command, error) {
 		media := flags.String("media", defaultMedia, "flat FLV source with its -flatness.json record")
 		abRun := flags.String("ab-run", "", "id shared by the two sides of an A/B run, so compare pairs their seconds")
 		target := flags.String("target", "srs", "measured server: srs, or proxy (the Go proxy as pid 1 with SRS origins beside it)")
+		publishAddr := flags.String("publish-addr", "", "host:port of a player scenario's RTMP publisher, such as the origin behind a measured edge; default the measured server")
 		if err := flags.Parse(args[1:]); err != nil {
 			return command{}, err
 		}
@@ -75,7 +81,7 @@ func parseCommand(args []string) (command, error) {
 		if *target == "srs" {
 			*target = ""
 		}
-		// The delay probes measure SRS's forward and edge, which the proxy does not have.
+		// The delay probes measure SRS's forward, which the proxy does not have.
 		if *target == "proxy" && scenarios[*name].Unit == "probes" {
 			return command{}, fmt.Errorf("scenario %s has no proxy target", *name)
 		}
@@ -84,6 +90,15 @@ func parseCommand(args []string) (command, error) {
 		}
 		if *media == "" {
 			return command{}, errors.New("media is required")
+		}
+		if *publishAddr != "" {
+			s := scenarios[*name]
+			if s.Publisher != "rtmp" || s.Unit != "clients" || *noPublisher {
+				return command{}, fmt.Errorf("scenario %s: -publish-addr needs a player scenario's RTMP publisher", *name)
+			}
+			if _, _, err := net.SplitHostPort(*publishAddr); err != nil {
+				return command{}, fmt.Errorf("invalid -publish-addr %q: %w", *publishAddr, err)
+			}
 		}
 		if *noPublisher && scenarios[*name].Unit != "clients" {
 			return command{}, fmt.Errorf("scenario %s has its publishers in the workers, so -no-publisher does not apply", *name)
@@ -109,7 +124,7 @@ func parseCommand(args []string) (command, error) {
 			}
 			*window = defaultWindow
 		}
-		parsed := command{kind: "run", scenario: *name, repeat: *repeat, clients: *clients, settle: *settle, window: *window, cap: *cap, cores: *cores, srsPID: *srsPID, output: *output, machine: *machine, dockerVersion: *dockerVersion, noPublisher: *noPublisher, media: *media, abRun: *abRun, target: *target}
+		parsed := command{kind: "run", scenario: *name, repeat: *repeat, clients: *clients, settle: *settle, window: *window, cap: *cap, cores: *cores, srsPID: *srsPID, output: *output, machine: *machine, dockerVersion: *dockerVersion, noPublisher: *noPublisher, media: *media, abRun: *abRun, target: *target, publishAddr: *publishAddr}
 		if *mode != "ramp" {
 			parsed.mode = *mode
 		}
@@ -234,7 +249,7 @@ var scenarios = map[string]scenario{
 	"whip-pub":     {Name: "whip-pub", Publisher: "whip", Unit: "publishers", start: 10, cap: 2000},
 	"many-streams": {Name: "many-streams", Publisher: "rtmp", Player: "rtmp", Unit: "streams", start: 10, cap: defaultClientCap / 3},
 	// The delay probes (C7) measure delays, not capacity: an RTMP publisher
-	// and four RTMP players at the origin, the forward target and the edge.
+	// and three RTMP players, two at the origin and one at the forward target.
 	"delays": {Name: "delays", Publisher: "rtmp", Player: "rtmp", Unit: "probes"},
 }
 

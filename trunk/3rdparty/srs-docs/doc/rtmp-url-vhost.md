@@ -149,13 +149,15 @@ For example:
 RTMP URL: rtmp://demo.srs.com/live/livestream
 Edge servers: 50 servers
 Edge server ip: 192.168.1.100 to 192.168.1.150
-Edge SRS config:
+Edge config, the Go proxy with the edge on:
+    env PROXY_EDGE=on PROXY_RTMP_SERVER=1935 ./bin/srs-proxy
+Origin SRS config:
     listen              1935;
     vhost demo.srs.com {
-        mode remote;
-        origin: xxxxxxx;
     }
 ```
+
+> Note: Since SRS 8, the edge is the Go proxy, see [Edge](./edge.md). It pulls with the vhost of the client, so the vhost is configured on the origin.
 
 The ways to access the url on edge servers:
 

@@ -17,6 +17,7 @@ PROXY_DEFAULT_BACKEND_ENABLED=on
 PROXY_DEFAULT_BACKEND_IP=127.0.0.1
 PROXY_DEFAULT_BACKEND_RTMP=1935
 PROXY_DEFAULT_BACKEND_HTTP=8080       # Optional
+PROXY_DEFAULT_BACKEND_HTTPS=8088      # Optional, for the edge to pull HTTPS-FLV
 PROXY_DEFAULT_BACKEND_API=1985        # Optional
 PROXY_DEFAULT_BACKEND_RTC=8000        # Optional (UDP)
 PROXY_DEFAULT_BACKEND_SRT=10080       # Optional (UDP)
@@ -75,6 +76,7 @@ curl -X POST http://127.0.0.1:12025/api/v1/srs/register \
           "pid": "42583",
           "rtmp": ["19352"],
           "http": ["8082"],
+          "https": ["8092"],
           "api": ["19853"],
           "srt": ["10082"],
           "rtc": ["udp://0.0.0.0:8001"]
@@ -95,6 +97,7 @@ than the heartbeat interval. The default is `300s`.
 * `pid`: Mandatory, the process id of backend server. Used to identify whether process restarted.
 * `rtmp`: Mandatory, the RTMP listen endpoints of backend server. Proxy server will connect backend server via this port for RTMP protocol.
 * `http`: Optional, the HTTP listen endpoints of backend server. Proxy server will connect backend server via this port for HTTP-FLV or HTTP-TS protocol.
+* `https`: Optional, the HTTPS listen endpoints of backend server, which SRS reports when `http_server.https` is on. The edge (`PROXY_EDGE_PROTOCOL=flvs`) pulls HTTPS-FLV from this port.
 * `api`: Optional, the HTTP API listen endpoints of backend server. Proxy server will connect backend server via this port for HTTP-API, such as WHIP and WHEP.
 * `srt`: Optional, the SRT listen endpoints of backend server. Proxy server will connect backend server via this port for SRT protocol.
 * `rtc`: Optional, the WebRTC listen endpoints of backend server. Proxy server will connect backend server via this port for WebRTC protocol.

@@ -21,7 +21,7 @@ A round measures one target, never two: a C++ round and a Go server round each h
 
 | Target | Use when | Load |
 |---|---|---|
-| C++ media server | The round measures the origin or edge server in `trunk/`, on any protocol, with Linux `perf` profiles | [references/cpp-server.md](references/cpp-server.md) |
+| C++ media server | The round measures the origin server in `trunk/`, on any protocol, with Linux `perf` profiles | [references/cpp-server.md](references/cpp-server.md) |
 | Go server | The round measures the Go server in `cmd/` and `internal/`, today the proxy in front of C++ origins, with Go profiles | [references/go-server.md](references/go-server.md) |
 
 When it is unclear which server the user means, ask. A new target gets its own reference and a row here; its text never goes into this file.

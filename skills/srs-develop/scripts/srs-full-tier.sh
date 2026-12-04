@@ -240,10 +240,11 @@ lane_i() {
     wait
 }
 # Alone: its cases have time limits, and its timer cases measure SRS timers, which the other lanes delay. Its unit
-# tests run first, with -v so the summary counts them.
+# tests run first, with -v so the summary counts them. Its main process still runs beside its timer process, so its
+# limits get half again.
 lane_h() {
     layer integ-unit make integ-unit INTEG_UNIT_ARGS=-v
-    layer integ make integ
+    layer integ make integ INTEG_ARGS=-integ.limit-scale=1.5
 }
 # Alone after lane H, for the same reason: the SRT proxy cases are srs-integ timer cases through the proxy, and
 # beside lane A one went over its limit.

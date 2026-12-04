@@ -109,7 +109,7 @@ check before 'end obs-lane-test.sh [' 'start make [integ-unit'
 check before 'end obs-linux-test.sh []' 'start make [integ-unit'
 # Step 1 builds the libsrt client the SRT cases use; lane J runs the SRT proxy script alone, after lane H.
 check before 'start srt-libsrt-build.sh [' 'start proxy-utest.sh ['
-check before 'end make [integ]' 'start proxy-e2e-srt-impair-test.sh ['
+check before 'end make [integ INTEG_ARGS=-integ.limit-scale=1.5]' 'start proxy-e2e-srt-impair-test.sh ['
 check says 'step 4: lane J'
 check row '^proxy-e2e-srt-impair +0 '
 check not_called 'obs-windows-test.sh'

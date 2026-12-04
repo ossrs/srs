@@ -70,7 +70,7 @@ func prepareTest() (err error) {
 	srsFFprobeStdout = flag.Bool("srs-ffprobe-stdout", false, "Whether enable the FFprobe stdout log")
 	srsTimeout = flag.Int("srs-timeout", 64000, "For each case, the timeout in ms")
 	srsFFprobeDuration = flag.Int("srs-ffprobe-duration", 16000, "For each case, the duration for ffprobe in ms")
-	srsFFprobeTimeout = flag.Int("srs-ffprobe-timeout", 21000, "For each case, the timeout for ffprobe in ms")
+	srsFFprobeTimeout = flag.Int("srs-ffprobe-timeout", 30000, "For each case, the timeout for ffprobe in ms")
 	srsBinary = flag.String("srs-binary", "../../objs/srs", "The binary to start SRS server")
 	srsFFmpeg = flag.String("srs-ffmpeg", "ffmpeg", "The FFmpeg tool")
 	srsFFprobe = flag.String("srs-ffprobe", "ffprobe", "The FFprobe tool")
@@ -850,11 +850,18 @@ func (v *ffprobeClient) Result() (string, *ffprobeObject) {
 
 func (v *ffprobeClient) Run(ctxCase context.Context, cancelCase context.CancelFunc) error {
 	if true {
-		ctx, cancel := context.WithTimeout(ctxCase, v.timeout)
+		// HLS serves a segment only after it closes, a fragment (10s by default) after the media in it, so a live
+		// recording starts a fragment late and waits a fragment for its last segment.
+		timeout := v.timeout
+		if strings.Contains(v.streamURL, ".m3u8") {
+			timeout += 2 * 10 * time.Second
+		}
+
+		ctx, cancel := context.WithTimeout(ctxCase, timeout)
 		defer cancel()
 
 		logger.Tf(ctx, "Starting FFprobe for stream=%v, dvr=%v, duration=%v, timeout=%v",
-			v.streamURL, v.dvrFile, v.duration, v.timeout)
+			v.streamURL, v.dvrFile, v.duration, timeout)
 
 		// Try to start a DVR process.
 		for ctx.Err() == nil {

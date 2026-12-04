@@ -25,8 +25,8 @@ const defaultClientCap = 40000
 //   - hold: a measuring hold, 30s to settle, then a 60s window (180s for a verdict).
 //   - profile: a hold for perf after the measuring holds, 30s to settle, then
 //     75s for the 60s record and the 10s syscall count.
-//   - probe: the delay probes, 10s for the forward and the edge to start, then
-//     a 60s window.
+//   - probe: the delay probes, 10s for the forward to start, then a 60s
+//     window.
 func stepTiming(mode string) (settle, window int) {
 	switch mode {
 	case "hold":
@@ -369,7 +369,7 @@ func runPerformance(output *os.File, cmd command) error {
 			return err
 		}
 		for {
-			s, err := measureStep(cmd.scenario, mode, clients, settle, window, cores, cmd.srsPID, origins, tags, cmd.media, cmd.noPublisher)
+			s, err := measureStep(cmd.scenario, mode, clients, settle, window, cores, cmd.srsPID, origins, tags, cmd.media, cmd.publishAddr, cmd.noPublisher)
 			if err != nil {
 				return err
 			}
@@ -424,7 +424,7 @@ func subjectPID(pid int) int {
 	return pid
 }
 
-func measureStep(scenario, mode string, clients, settle, window, cores, srsPID int, origins []int, tags []rtmpMessage, media string, noPublisher bool) (step, error) {
+func measureStep(scenario, mode string, clients, settle, window, cores, srsPID int, origins []int, tags []rtmpMessage, media, publishAddr string, noPublisher bool) (step, error) {
 	seconds := settle + window
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -438,7 +438,7 @@ func measureStep(scenario, mode string, clients, settle, window, cores, srsPID i
 	var published []placedStream
 	if !noPublisher && !inWorkers {
 		var err error
-		if published, err = startStepStreams(scenarios[scenario].Publisher, stream, media, tags, apis); err != nil {
+		if published, err = startStepStreams(scenarios[scenario].Publisher, publishAddr, stream, media, tags, apis); err != nil {
 			return step{}, err
 		}
 		defer stopStreams(published)

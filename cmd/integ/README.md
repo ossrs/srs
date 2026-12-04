@@ -157,6 +157,27 @@ containers at its start, which slowed the main process's SRT cases over their
 limit (cases of 540ms to 1.1s); run `make integ-main`, then `make integ-timer`,
 as CI does, not `make integ`: about 17s in all.
 
+### Proxy edge
+
+The proxy edge cases (`cases/proxy_edge_test.go`) run the Go proxy,
+`bin/srs-proxy`, with `PROXY_EDGE=on` in front of SRS origins they register by
+the proxy's API, as an origin's heartbeat does. They run in `make integ`, and
+fail with "build it with make bin/srs-proxy" when the binary is missing; on
+Windows, whose runner builds no proxy, they skip.
+
+```bash
+make bin/srs-proxy
+go -C cmd/integ/cases test -count=1 -run '^TestProxyEdge_' -parallel 24
+go -C cmd/integ/cases test -count=1 -run '^TestTimer_ProxyEdge_' -parallel 256 -args -integ.timer
+```
+
+| Layer | macOS arm64 |
+|---|---|
+| Proxy edge cases, main process | 25 cases, 2.3–2.4s |
+| Proxy edge cases, timer process | 6 cases, 4.3–4.4s, as long as the 3s linger of a pull |
+
+Measured on 2026-11-29, 3 runs.
+
 Each `go test` process ends with its summary: the cases passed, failed and
 skipped with their reasons, the known bugs, and the 10 slowest cases. Then the
 SRS processes it started and the most that ran at once, the ports it took, and
@@ -400,7 +421,7 @@ checks are in the test files under `cases/`.
 | Hls | Common, Options, Fmp4, Fmp4Default, TsFloor, Keys, Fmp4Keys, Sessions, CtxOff, Dispose, Fmp4Dispose, Cleanup | HLS TS and fMP4, its options and file names, encryption, `hls_ctx` sessions, dispose and cleanup |
 | Dash | Common, Options, StreamDir, Dispose, Cleanup | DASH play, the MPD, its options, dispose and cleanup |
 | Rtc | Common, Transport, PreferRtx, NackTwccOff, TwccLoss, StartFails | WHIP and WHEP: signaling, media, transport, a client that moves to another port, NACK, RTX, TWCC and how right its feedback is, packets the client loses, a failed start |
-| Srt | Common, Latencies, LatencyOnly, Options, PeerIdle, Transport, TsbpdOff, TlpktdropOff, VhostOff, Edge, Impair, Failure, Concurrency, MaxConnections, Robust, Interop, Stats, Proxy | SRT publish and play, latencies, stream IDs, encryption, idle peers, listen ports and IPv6, the transport settings, SRT off on the vhost or an edge, a bad network and a client's failed link, many clients, hand-written packets, the interop of the libraries, stats under loss, the Go proxy (see [SRT](#srt)) |
+| Srt | Common, Latencies, LatencyOnly, Options, PeerIdle, Transport, TsbpdOff, TlpktdropOff, VhostOff, Impair, Failure, Concurrency, MaxConnections, Robust, Interop, Stats, Proxy | SRT publish and play, latencies, stream IDs, encryption, idle peers, listen ports and IPv6, the transport settings, SRT off on the vhost, a bad network and a client's failed link, many clients, hand-written packets, the interop of the libraries, stats under loss, the Go proxy (see [SRT](#srt)) |
 | Rtsp | Common, Options, VhostOff | RTSP play from RTMP, its options |
 | Gb | Common, Reconnect, MediaTimeout, RtmpOutput | GB28181 publish over TCP, reconnects, media timeouts, its RTMP output |
 | Caster | UdpTs, UdpTsRepush, UdpTsOutput | The MPEG-TS over UDP caster |
@@ -408,8 +429,8 @@ checks are in the test files under `cases/`.
 | Hooks | Common, TsMount, Mp3Mount, AacMount, Down, Several, HlsSession | Every HTTP hook's payload, the client's type in the publish and play hooks, refusals, a hook that is down, several hook URLs, HLS sessions |
 | Security | DenyPublish, DenyPlay, AllowOthers, NoRules, Common | Allow and deny rules for each protocol, a second publisher over another protocol |
 | Forward | Destination, OneDestination, Off, Backend, Retry | Forward to destinations, by a backend, and its retry |
-| Edge | Rtmp, Flv, Failover | Edge pull over RTMP and HTTP-FLV, edge publish, origin failover |
-| Cluster | Origins | The origin cluster and its edge |
+| Cluster | Origins | The origin cluster |
+| ProxyEdge | Rtmp, Flv, Cluster, Linger, Failover | The Go proxy's edge (`PROXY_EDGE=on`, see [Proxy edge](#proxy-edge)): one pull per stream over RTMP and HTTP-FLV for RTMP and HTTP-FLV viewers, the GOP cache, play before publish, publish through the edge, two origins, the linger of a pull, origin failover |
 | ProxyHooks | (main), HlsSession | The Go proxy's own HTTP hooks (`PROXY_HOOKS_ON_*`, see [Proxy hooks](#proxy-hooks)) for every protocol: the start hook and its fields, a refused client of each protocol, the end hook, the end of an HLS session |
 | Proxy | LoadBalanced | Two proxies that share Redis, each request to either: an HLS viewer, a stream published on one and played on the other, WHIP and WHEP media and a WHIP DELETE on the other, a WHIP publisher on the other for longer than `PROXY_RTC_SESSION_TTL` (see [Proxy hooks](#proxy-hooks)) |
 | Dvr | Session, SessionMp4, Segment, SegmentNoWait, Apply | DVR to FLV and MP4, session and segment plans, `dvr_apply`, `on_dvr` |

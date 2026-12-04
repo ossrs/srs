@@ -9,6 +9,7 @@ using namespace std;
 
 #include <srs_app_rtc_conn.hpp>
 #include <srs_app_rtc_server.hpp>
+#include <srs_app_st.hpp>
 #include <srs_app_statistic.hpp>
 #include <srs_app_stream_token.hpp>
 #include <srs_kernel_error.hpp>
@@ -1597,6 +1598,76 @@ ISrsCoroutine *MockAppFactoryForStartFails::create_coroutine(const std::string &
     return trd;
 }
 
+MockRtcSourceForSlowPublish::MockRtcSourceForSlowPublish(srs_utime_t elapsed)
+{
+    publish_elapsed_ = elapsed;
+    published_ = false;
+    on_publish_count_ = 0;
+}
+
+MockRtcSourceForSlowPublish::~MockRtcSourceForSlowPublish()
+{
+}
+
+srs_error_t MockRtcSourceForSlowPublish::on_publish()
+{
+    on_publish_count_++;
+    srs_usleep(publish_elapsed_);
+    published_ = true;
+    return srs_success;
+}
+
+MockRtcSessionDisposer::MockRtcSessionDisposer(SrsRtcConnection *session, MockRtcSourceForSlowPublish *source, srs_utime_t delay)
+{
+    session_ = session;
+    source_ = source;
+    delay_ = delay;
+
+    published_at_free_ = false;
+    done_ = false;
+}
+
+MockRtcSessionDisposer::~MockRtcSessionDisposer()
+{
+}
+
+srs_error_t MockRtcSessionDisposer::cycle()
+{
+    srs_usleep(delay_);
+
+    session_->on_before_dispose(session_);
+    session_->on_disposing(session_);
+
+    published_at_free_ = source_->published_;
+    srs_freep(session_);
+    done_ = true;
+
+    return srs_success;
+}
+
+MockRtcPeerDtlsDone::MockRtcPeerDtlsDone(ISrsRtcNetwork *network, srs_utime_t delay)
+{
+    network_ = network;
+    delay_ = delay;
+
+    done_ = false;
+}
+
+MockRtcPeerDtlsDone::~MockRtcPeerDtlsDone()
+{
+}
+
+srs_error_t MockRtcPeerDtlsDone::cycle()
+{
+    srs_usleep(delay_);
+
+    srs_error_t err = network_->on_dtls_handshake_done();
+    srs_freep(err);
+    done_ = true;
+
+    return srs_success;
+}
+
 // A publisher whose source can't publish, such as its bridge to RTMP failing at the DVR, must end
 // the session once DTLS is done: the client would otherwise keep a connected peer that never
 // publishes, holding the stream until the session times out.
@@ -1667,6 +1738,71 @@ VOID TEST(SrsRtcConnectionTest, StreamsStartKeepsSession)
 
     HELPER_EXPECT_SUCCESS(conn->on_dtls_handshake_done());
     EXPECT_EQ(0, conn_manager->remove_count_);
+}
+
+// A WHIP publisher's session ends, by a DELETE or a timeout, while DTLS is done and its stream starts, and the publish
+// of the stream waits, such as on the forward.backend of the origin hub. The UDP listener runs the start, not a
+// coroutine of the session, so the session must be freed only after its stream started.
+VOID TEST(SrsRtcConnectionTest, SessionEndsWhilePublisherStarts)
+{
+    srs_error_t err;
+
+    MockRtcAsyncTaskExecutor mock_exec;
+    SrsUniquePtr<MockConnectionManagerForExpire> conn_manager(new MockConnectionManagerForExpire());
+    SrsContextId cid;
+    cid.set_value("test-rtc-connection-ends-while-publisher-starts");
+    SrsRtcConnection *conn = new SrsRtcConnection(&mock_exec, cid);
+    conn->conn_manager_ = conn_manager.get();
+
+    MockRtcSourceForSlowPublish *source = new MockRtcSourceForSlowPublish(20 * SRS_UTIME_MILLISECONDS);
+    SrsSharedPtr<SrsRtcSource> source_ptr(source);
+    SrsRtcPublishStream *publisher = new SrsRtcPublishStream(&mock_exec, conn, conn, cid);
+    publisher->source_ = source_ptr;
+    conn->publishers_["/live/livestream"] = publisher;
+
+    MockRtcSessionDisposer disposer(conn, source, 5 * SRS_UTIME_MILLISECONDS);
+    SrsUniquePtr<SrsSTCoroutine> trd(new SrsSTCoroutine("disposer", &disposer));
+    HELPER_ASSERT_SUCCESS(trd->start());
+
+    HELPER_EXPECT_SUCCESS(conn->on_dtls_handshake_done());
+
+    for (int i = 0; i < 300 && !disposer.done_; i++) {
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    }
+    EXPECT_TRUE(disposer.done_);
+    EXPECT_TRUE(disposer.published_at_free_) << "the session was freed while its publisher started";
+}
+
+// A session has a UDP and a TCP network, each with its own DTLS, and a peer may finish DTLS on both. The second may
+// come while the streams start after the first, such as a publish waiting on the forward.backend of the origin hub.
+VOID TEST(SrsRtcConnectionTest, StreamsStartOnceForBothNetworks)
+{
+    srs_error_t err;
+
+    MockRtcAsyncTaskExecutor mock_exec;
+    SrsUniquePtr<MockConnectionManagerForExpire> conn_manager(new MockConnectionManagerForExpire());
+    SrsContextId cid;
+    cid.set_value("test-rtc-connection-streams-start-once");
+    SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&mock_exec, cid));
+    conn->conn_manager_ = conn_manager.get();
+
+    MockRtcSourceForSlowPublish *source = new MockRtcSourceForSlowPublish(20 * SRS_UTIME_MILLISECONDS);
+    SrsSharedPtr<SrsRtcSource> source_ptr(source);
+    SrsRtcPublishStream *publisher = new SrsRtcPublishStream(&mock_exec, conn.get(), conn.get(), cid);
+    publisher->source_ = source_ptr;
+    conn->publishers_["/live/livestream"] = publisher;
+
+    MockRtcPeerDtlsDone tcp(conn->networks_->tcp(), 5 * SRS_UTIME_MILLISECONDS);
+    SrsUniquePtr<SrsSTCoroutine> trd(new SrsSTCoroutine("tcp-dtls", &tcp));
+    HELPER_ASSERT_SUCCESS(trd->start());
+
+    HELPER_EXPECT_SUCCESS(conn->networks_->udp()->on_dtls_handshake_done());
+
+    for (int i = 0; i < 300 && !tcp.done_; i++) {
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    }
+    EXPECT_TRUE(tcp.done_);
+    EXPECT_EQ(1, source->on_publish_count_) << "the streams started again for the other network";
 }
 
 VOID TEST(SrsRtcConnectionTest, OnBeforeDisposeTypicalScenario)
