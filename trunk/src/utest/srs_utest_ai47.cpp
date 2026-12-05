@@ -7,7 +7,6 @@
 #include <srs_utest_ai47.hpp>
 
 #include <srs_app_dash.hpp>
-#include <srs_app_edge.hpp>
 #include <srs_app_gb28181.hpp>
 #include <srs_app_http_conn.hpp>
 #include <srs_app_http_hooks.hpp>
@@ -898,8 +897,8 @@ VOID TEST(MemoryAuditTest, SrsStunPacket_LongUsernameResponseAborts)
     EXPECT_EXIT(memory_audit_stun_binding_long_username(1424), ::testing::ExitedWithCode(0), "");
 }
 
-// An RTMP edge follows an origin's redirect, and an HTTP-FLV edge an origin's 302 Location, to the host and
-// port in that URL. The URL parser takes any run of digits as the port, so a port of eight digits reaches
+// A client connects to the host and port of a URL, such as an origin's redirect. The URL parser takes any
+// run of digits as the port, so a port of eight digits reaches
 // srs_tcp_connect, which prints it into an 8-byte buffer and asserts the text fits, and the server aborts.
 // The connect should return an error instead.
 VOID TEST(MemoryAuditTest, SrsTcpConnect_LongRedirectPortAborts)
@@ -1205,7 +1204,7 @@ static void memory_audit_encode_raw_aac(int channels, int n, vector<string> &fra
 }
 
 // Feed an RTMP audio tag, the FLV audio header 0xaf (AAC, 44.1kHz, 16 bits, stereo) and the AAC packet type, to the
-// RTMP to WebRTC bridge, as the live source does for each message of a publisher.
+// RTMP to WebRTC bridge, as the RTMP source does for each message of a publisher.
 static srs_error_t memory_audit_rtmp_aac(SrsRtcRtpBuilder *builder, char aac_packet_type, const string &data, int64_t timestamp)
 {
     int size = 2 + (int)data.size();
@@ -1304,11 +1303,10 @@ VOID TEST(MemoryAuditTest, SrsMp4M2tsSegmentEncoder_ReapAfterFailedRenameUsesFre
 }
 #endif
 
-// An edge that pulls HTTP-FLV from its origin turns each FLV tag into a message, an audio tag of size 0 too, and
-// SrsLiveSource::on_audio, unlike on_video and SrsProtocol, does not drop the empty one. SrsFormat::on_audio returns
-// success on it before initialize, so the parsed audio packet keeps the previous frame's samples, which point into
-// that frame's payload, freed once its last copy is sent. The source, its hub (HLS, DASH, DVR) and the RTMP to RTC
-// bridge then read those samples as the current frame: aac_raw_append_adts_header copies them, a heap-use-after-free.
+// An FLV audio tag of size 0 becomes an empty audio message. SrsFormat::on_audio returns success on it before
+// initialize, so the parsed audio packet keeps the previous frame's samples, which point into that frame's payload,
+// freed once its last copy is sent. The source, its hub (HLS, DASH, DVR) and the RTMP to RTC bridge then read those
+// samples as the current frame: aac_raw_append_adts_header copies them, a heap-use-after-free.
 VOID TEST(MemoryAuditTest, SrsParsedPacket_EmptyAudioKeepsFreedSamples)
 {
     srs_error_t err;
@@ -1337,7 +1335,7 @@ VOID TEST(MemoryAuditTest, SrsParsedPacket_EmptyAudioKeepsFreedSamples)
     // The frame is sent and its last copy freed, which frees the payload the sample points into.
     srs_freep(raw_pkt);
 
-    // The empty audio tag, made as SrsEdgeFlvUpstream::recv_message makes it.
+    // The empty audio tag.
     SrsRtmpCommonMessage *empty_raw = NULL;
     HELPER_ASSERT_SUCCESS(srs_rtmp_create_msg(SrsFrameTypeAudio, 46, new char[0], 0, 1, &empty_raw));
     SrsUniquePtr<SrsRtmpCommonMessage> empty(empty_raw);
@@ -1359,7 +1357,7 @@ VOID TEST(MemoryAuditTest, SrsParsedPacket_EmptyAudioKeepsFreedSamples)
 }
 
 // Feeds one RTMP audio tag to the format, in a payload freed when the message is, at the end of this call, as the
-// live source frees a frame once its last copy is sent.
+// RTMP source frees a frame once its last copy is sent.
 static srs_error_t memory_audit_format_audio(SrsRtmpFormat *format, const string &tag)
 {
     char *payload = new char[tag.size()];
@@ -1382,7 +1380,7 @@ static string memory_audit_mp3_tag()
     return string(1, (char)0x2f) + frame;
 }
 
-// An RTMP publisher sends MP3 audio, then an audio tag of only its 1-byte FLV header (0x2f). The live source does not
+// An RTMP publisher sends MP3 audio, then an audio tag of only its 1-byte FLV header (0x2f). The RTMP source does not
 // drop it, since its size is 1, and the MP3 demuxer adds no sample for 0 data bytes. At each frame of the stream the
 // parsed audio packet holds only the current frame's samples, never a pointer into a frame already freed.
 VOID TEST(MemoryAuditTest, SrsParsedPacket_Mp3HeaderOnlyTagKeepsFreedSamples)
@@ -1874,46 +1872,6 @@ VOID TEST(MemoryAuditTest, SrsProtocol_PingDuringManualFlushUsesFreedQueue)
     EXPECT_EQ(0, (int)proto.manual_response_queue_.size());
 }
 
-// SrsCallPacket::decode() leaves arguments_ NULL when a call ends after its command object, such as an origin's
-// onBWDone(0, null), and SrsProtocol decodes every AMF0 command it does not know as such a call. An edge pulling RTMP
-// passes every command of its origin to SrsEdgeIngester::process_publish_message(), which looks for an RTMP 302 in the
-// call's arguments and calls call->arguments_->is_object() with no NULL check: an origin's call without arguments
-// crashes the edge on a NULL dereference. The edge should skip a call whose arguments_ is NULL.
-VOID TEST(MemoryAuditTest, SrsCallPacket_CallWithoutArgumentsCrashesEdge)
-{
-    srs_error_t err = srs_success;
-
-    // The origin's onBWDone(0, null): a command name, a transaction id and a null command object, no arguments.
-    uint8_t bytes[] = {0x02, 0x00, 0x08, 'o', 'n', 'B', 'W', 'D', 'o', 'n', 'e', 0x00, 0x00, 0x00,
-                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05};
-    SrsUniquePtr<SrsRtmpCommonMessage> msg(new SrsRtmpCommonMessage());
-    msg->header_.message_type_ = RTMP_MSG_AMF0CommandMessage;
-    msg->header_.payload_length_ = sizeof(bytes);
-    msg->create_payload(sizeof(bytes));
-    memcpy(msg->payload(), bytes, sizeof(bytes));
-
-    // The edge's RTMP client decodes it as a call without arguments.
-    MockBufferIO io;
-    SrsProtocol proto(&io);
-    SrsRtmpCommand *pkt_raw = NULL;
-    HELPER_ASSERT_SUCCESS(proto.decode_message(msg.get(), &pkt_raw));
-    SrsCallPacket *call = dynamic_cast<SrsCallPacket *>(pkt_raw);
-    ASSERT_TRUE(call != NULL);
-    EXPECT_TRUE(call->arguments_ == NULL);
-
-    MockEdgeIngesterFixture f(100);
-    MockEdgeUpstreamForIngesterCycle *upstream = new MockEdgeUpstreamForIngesterCycle();
-    upstream->factory_ = &f.factory_;
-    srs_freep(f.ingester_->upstream_);
-    f.ingester_->upstream_ = upstream;
-    upstream->packets_.push_back(call);
-
-    // The edge should ignore a call that is no redirect.
-    std::string redirect;
-    HELPER_EXPECT_SUCCESS(f.ingester_->process_publish_message(msg.get(), redirect));
-    EXPECT_TRUE(redirect.empty());
-}
-
 // An RTMP publisher's AVC sequence header has a 25-byte SPS and a 1455-byte PPS. SrsFormat::avc_demux_sps_pps
 // keeps a PPS of any size up to 64 KB, and SrsRtpVideoBuilder::package_stap_a puts the SPS and PPS of every IDR in
 // one STAP-A packet with no size check and no fragmentation, so the packet is 12 + 1 + 2 + 25 + 2 + 1455 = 1497
@@ -2025,50 +1983,6 @@ VOID TEST(MemoryAuditTest, SrsSSRCGroup_OneSsrcFecGroupReadsPastVector)
 
     // The group names no FEC SSRC, so the track has none.
     EXPECT_EQ(0, (int)stream_desc->video_track_descs_[0]->fec_ssrc_);
-}
-
-// An HTTP-FLV edge follows an origin's 302 Location by parsing it into a local schema, host and port, and then
-// connects to them. The port is a local int with no initial value, and the URL parser returns early on a URL it
-// refuses, such as a Location without "://", leaving every output as it was. So the edge connects to an empty
-// host and schema at whatever port the stack held, three times, instead of failing the redirect. A port of
-// eight or more digits there aborts the server in srs_tcp_connect, like an origin's long redirect port.
-VOID TEST(MemoryAuditTest, SrsNetUrlParseTcurl_EdgeRedirectUninitializedPort)
-{
-    // The parser leaves the outputs as they were when it refuses the URL.
-    std::string schema, host, vhost, app, stream = "stream2.flv", param;
-    int port = 12345678;
-    srs_net_url_parse_tcurl("10.0.0.2:8081/live2", schema, host, vhost, app, stream, port, param);
-    EXPECT_EQ(12345678, port);
-    EXPECT_TRUE(host.empty());
-
-    MockAppConfigForEdgeIngester config;
-    config.origin_ = new SrsConfDirective();
-    config.origin_->name_ = "origin";
-    config.origin_->args_.push_back("127.0.0.1:8080");
-    MockAppFactoryForEdgeIngester factory;
-    factory.location_ = "10.0.0.2:8081/live2/stream2.flv";
-
-    SrsUniquePtr<SrsEdgeFlvUpstream> upstream(new SrsEdgeFlvUpstream("http"));
-    upstream->config_ = &config;
-    upstream->app_factory_ = &factory;
-
-    MockSrsRequest req("test.vhost", "live", "livestream");
-    SrsLbRoundRobin lb;
-    srs_error_t err = upstream->connect(&req, &lb);
-    srs_freep(err);
-
-    // The edge should refuse the redirect after the first request, not connect to the unparsed Location.
-    ASSERT_LE(1, (int)factory.http_hosts_.size());
-    EXPECT_EQ("127.0.0.1", factory.http_hosts_.at(0));
-    EXPECT_EQ(8080, factory.http_ports_.at(0));
-    EXPECT_EQ(1, (int)factory.http_hosts_.size());
-    for (int i = 1; i < (int)factory.http_hosts_.size(); i++) {
-        EXPECT_FALSE(factory.http_hosts_.at(i).empty()) << i << " port=" << factory.http_ports_.at(i);
-        EXPECT_FALSE(factory.http_schemas_.at(i).empty()) << i;
-    }
-
-    upstream->config_ = NULL;
-    upstream->app_factory_ = NULL;
 }
 
 // The config check warns when a chunk size is outside 128 to 65536, so a start, a "-t" test or a reload of a
@@ -3571,7 +3485,7 @@ VOID TEST(MemoryAuditTest, SrsCplxError_CoworkerDiscoverErrorLeaks)
     req->stream_ = "livestream";
 
     // The first coworker fails, the second one has the stream.
-    SrsSharedPtr<SrsLiveSource> source(new MockLiveSource());
+    SrsSharedPtr<SrsRtmpSource> source(new MockRtmpSource());
     err = conn->redirect_to_origin_cluster(source);
     EXPECT_EQ(ERROR_CONTROL_REDIRECT, srs_error_code(err));
     srs_freep(err);
@@ -3579,36 +3493,6 @@ VOID TEST(MemoryAuditTest, SrsCplxError_CoworkerDiscoverErrorLeaks)
 
     conn->hooks_ = NULL;
     conn->config_ = NULL;
-}
-
-// An edge pulls HTTP-FLV from an origin that stops right after a tag's data, before its 4-byte previous tag size, as
-// when the origin crashes or a proxy cuts the connection. The upstream allocates the tag data and reads it, then fails
-// at the previous tag size and returns without freeing the data, so every such cut leaks one tag, up to 16 MB. Under
-// LeakSanitizer, it is a direct leak from SrsEdgeFlvUpstream::recv_message.
-VOID TEST(MemoryAuditTest, SrsFlvDecoder_EdgeTagCutBeforePreviousTagSizeLeaks)
-{
-    srs_error_t err;
-
-    // A video tag header of 1024 bytes of data, then the data, and no previous tag size.
-    string flv;
-    flv.append("\x09\x00\x04\x00", 4);
-    flv.append("\x00\x00\x28\x00", 4);
-    flv.append("\x00\x00\x00", 3);
-    flv.append(1024, '\x17');
-    MockSrsFileReader reader(flv.data(), (int)flv.size());
-
-    SrsUniquePtr<SrsEdgeFlvUpstream> upstream(new SrsEdgeFlvUpstream("http"));
-    SrsFlvDecoder *decoder = new SrsFlvDecoder();
-    HELPER_ASSERT_SUCCESS(decoder->initialize(&reader));
-    upstream->decoder_ = decoder;
-
-    SrsRtmpCommonMessage *msg = NULL;
-    err = upstream->recv_message(&msg);
-    EXPECT_TRUE(msg == NULL);
-    EXPECT_EQ(ERROR_SYSTEM_FILE_EOF, srs_error_code(err));
-    EXPECT_NE(string::npos, srs_error_desc(err).find("read pts"));
-    srs_freep(err);
-    srs_freep(msg);
 }
 
 // The static file server answers a directory without its slash, such as GET /players, with this handler's redirect,
@@ -3663,38 +3547,6 @@ VOID TEST(MemoryAuditTest, SrsJsonAny_RtcApiNonObjectBodyLeaks)
         string response = string(w.io.out_buffer.bytes(), w.io.out_buffer.length());
         EXPECT_TRUE(response.find("\"code\":400") != string::npos) << response;
     }
-}
-
-// SrsEdgeFlvUpstream::decode_message() hands an onMetaData or @setDataFrame packet to the caller through *ppacket before
-// it decodes it, and returns the decode error with the packet still there. SrsEdgeIngester::process_publish_message()
-// takes ownership only on success, as SrsProtocol::decode_message() works, which frees the packet on an error. So an
-// origin's FLV script tag that names @setDataFrame or onMetaData and is cut or malformed after the name leaks the packet
-// and its metadata object, once per pull; the edge then pulls again. The upstream should free the packet on an error
-// and set *ppacket only on success.
-VOID TEST(MemoryAuditTest, SrsEdgeFlvUpstream_BadMetadataLeaksPacket)
-{
-    srs_error_t err = srs_success;
-
-    // The origin's script tag: @setDataFrame with no name or metadata after it.
-    uint8_t bytes[] = {0x02, 0x00, 0x0d, '@', 's', 'e', 't', 'D', 'a', 't', 'a', 'F', 'r', 'a', 'm', 'e'};
-    char *data = new char[sizeof(bytes)];
-    memcpy(data, bytes, sizeof(bytes));
-
-    // The message as SrsEdgeFlvUpstream::recv_message() makes it from an FLV script tag.
-    SrsRtmpCommonMessage *msg_raw = NULL;
-    HELPER_ASSERT_SUCCESS(srs_rtmp_create_msg(SrsFrameTypeScript, 0, data, sizeof(bytes), 1, &msg_raw));
-    SrsUniquePtr<SrsRtmpCommonMessage> msg(msg_raw);
-    EXPECT_TRUE(msg->header_.is_amf0_data());
-
-    MockEdgeIngesterFixture f(100);
-    srs_freep(f.ingester_->upstream_);
-    f.ingester_->upstream_ = new SrsEdgeFlvUpstream("http");
-
-    // The edge refuses the tag, and decode_message() frees the SrsOnMetaDataPacket it made.
-    std::string redirect;
-    err = f.ingester_->process_publish_message(msg.get(), redirect);
-    EXPECT_TRUE(err != srs_success);
-    srs_freep(err);
 }
 
 // With hls_ctx and hls_ts_ctx on (the default), a viewer that refreshes the m3u8 of its session gets a playlist that
@@ -3869,8 +3721,8 @@ VOID TEST(MemoryAuditTest, SrsRtmpConn_SocketBufferErrorLeaks)
     req->app_ = "live";
     req->stream_ = "livestream";
 
-    SrsSharedPtr<SrsLiveSource> source(new MockLiveSourceForQueue());
-    SrsUniquePtr<MockLiveConsumerForPlayControl> consumer(new MockLiveConsumerForPlayControl(source.get()));
+    SrsSharedPtr<SrsRtmpSource> source(new MockRtmpSourceForQueue());
+    SrsUniquePtr<MockRtmpConsumerForPlayControl> consumer(new MockRtmpConsumerForPlayControl(source.get()));
 
     // The receive thread is not reached before the thread check.
     err = conn->do_playing(source, consumer.get(), NULL);

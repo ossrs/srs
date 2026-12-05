@@ -46,7 +46,7 @@ if [[ "$scenario" == delays ]]; then
         probe=$(jq -c "[.results[] | select(.scenario.parameters.mode == \"probe\")][$i]" "$run")
         if [[ $(jq -r '.health.healthy' <<< "$probe") == true ]]; then pass "probe $n healthy"; else sick "probe $n healthy"; fi
         if [[ $(jq -r '.validity.valid' <<< "$probe") == true ]]; then pass "probe $n valid"; else sick "probe $n valid"; fi
-        for k in pause_millis unpause_millis origin_lag_millis forward_lag_millis edge_play_lag_millis edge_publish_lag_millis; do
+        for k in pause_millis unpause_millis origin_lag_millis forward_lag_millis; do
             if [[ $(jq -r ".delays.$k.samples // 0" <<< "$probe") -gt 0 ]]; then
                 pass "probe $n $k samples"
             else
@@ -57,10 +57,9 @@ if [[ "$scenario" == delays ]]; then
         # f prints a value in milliseconds with one decimal.
         jq -r 'def f: . * 10 | round / 10 | tostring | if test("\\.") then . else . + ".0" end;
             .delays | ([["pause", .pause_millis], ["unpause", .unpause_millis],
-                ["origin lag", .origin_lag_millis], ["forward lag", .forward_lag_millis],
-                ["edge play lag", .edge_play_lag_millis], ["edge publish lag", .edge_publish_lag_millis]][]
+                ["origin lag", .origin_lag_millis], ["forward lag", .forward_lag_millis]][]
                 | "  \(.[0]) \(.[1].mean // 0 | f) ms (max \(.[1].max // 0 | f), \(.[1].samples // 0) samples)"),
-            "  added: forward \(.forward_added_millis // 0 | f) ms, edge play \(.edge_play_added_millis // 0 | f) ms, edge publish \(.edge_publish_added_millis // 0 | f) ms"' <<< "$probe"
+            "  added: forward \(.forward_added_millis // 0 | f) ms"' <<< "$probe"
     done
     echo "| \`$scenario\` | probe, no capacity | $healthy | no profile |"
     if [[ "$failed" == 0 ]]; then echo "Verified $scenario"; else echo "Not verified $scenario"; fi

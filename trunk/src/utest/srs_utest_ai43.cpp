@@ -16,9 +16,9 @@
 #include <srs_app_http_api.hpp>
 #include <srs_app_http_conn.hpp>
 #include <srs_app_http_hooks.hpp>
+#include <srs_app_http_source.hpp>
 #include <srs_app_http_static.hpp>
 #include <srs_app_http_stream.hpp>
-#include <srs_app_edge.hpp>
 #include <srs_app_rtmp_conn.hpp>
 #include <srs_app_rtmp_source.hpp>
 #include <srs_app_security.hpp>
@@ -45,6 +45,7 @@
 #include <srs_utest_ai19.hpp>
 #include <srs_utest_ai23.hpp>
 #include <srs_utest_ai34.hpp>
+#include <srs_utest_ai54.hpp>
 #include <srs_utest_ai36.hpp>
 #include <srs_utest_ai40.hpp>
 #include <srs_utest_ai42.hpp>
@@ -81,7 +82,7 @@ VOID TEST(AppForwardTest, PublishFailsWhenNoCoroutineCanBeCreatedForForwarder)
 
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     std::vector<std::string> destinations;
@@ -3497,7 +3498,7 @@ VOID TEST(AppHttpHooksTest, HlsNotifyUrlWithoutSchema_NotifyFails)
     EXPECT_TRUE(cdn.request_.empty()) << cdn.request_;
 }
 
-// An edge's player asks an origin of a cluster for a stream it does not have, so the origin asks its coworkers,
+// A player asks an origin of a cluster for a stream it does not have, so the origin asks its coworkers,
 // through the server's own HTTP hooks, which origin has it, and redirects the player there.
 class HooksUtestClusterOrigin
 {
@@ -3532,7 +3533,7 @@ public:
 public:
     srs_error_t redirect()
     {
-        SrsSharedPtr<SrsLiveSource> source(new MockLiveSource());
+        SrsSharedPtr<SrsRtmpSource> source(new MockRtmpSource());
         return conn_->redirect_to_origin_cluster(source);
     }
 };
@@ -4094,21 +4095,25 @@ public:
 };
 
 // The HTTP server of an SRS that remuxes its RTMP streams to HTTP, made as SrsServer makes it, with the config loaded
-// from the test's text, and its own live sources and stream API registry for the scope of a test. An encoder publishes
-// and unpublishes through its live source, which asks the server to mount and unmount its HTTP stream, as SrsServer
-// does, and its messages go into the live source.
-class HttpStreamUtestServer : public ISrsLiveSourceHandler
+// from the test's text, and its own RTMP sources and stream API registry for the scope of a test. An encoder publishes
+// and unpublishes through its RTMP source, which asks the server to mount and unmount its HTTP stream, as SrsServer
+// does, and its messages go into the RTMP source.
+class HttpStreamUtestServer : public ISrsRtmpSourceHandler, public ISrsHttpSourceHandler
 {
 public:
     MockSrsConfig conf_;
     SrsStatistic stat_;
-    SrsLiveSourceManager sources_;
+    SrsOriginHubManager origin_hubs_;
+    SrsRtmpSourceManager sources_;
+    SrsHttpSourceManager http_sources_;
     SrsHttpServer *server_;
     HttpStreamUtestRequest req_;
 
 private:
     SrsConfig *saved_config_;
-    SrsLiveSourceManager *saved_sources_;
+    SrsRtmpSourceManager *saved_sources_;
+    SrsHttpSourceManager *saved_http_sources_;
+    SrsOriginHubManager *saved_origin_hubs_;
     SrsStatistic *saved_stat_;
 
 public:
@@ -4119,17 +4124,23 @@ public:
         stat_.server_id_ = "vid-utest-server";
 
         saved_config_ = _srs_config;
-        saved_sources_ = _srs_sources;
+        saved_sources_ = _srs_rtmp_sources;
+        saved_http_sources_ = _srs_http_sources;
+        saved_origin_hubs_ = _srs_origin_hubs;
         saved_stat_ = _srs_stat;
         _srs_config = &conf_;
-        _srs_sources = &sources_;
+        _srs_rtmp_sources = &sources_;
+        _srs_http_sources = &http_sources_;
+        _srs_origin_hubs = &origin_hubs_;
         _srs_stat = &stat_;
     }
     virtual ~HttpStreamUtestServer()
     {
         srs_freep(server_);
         _srs_config = saved_config_;
-        _srs_sources = saved_sources_;
+        _srs_rtmp_sources = saved_sources_;
+        _srs_http_sources = saved_http_sources_;
+        _srs_origin_hubs = saved_origin_hubs_;
         _srs_stat = saved_stat_;
     }
 
@@ -4166,40 +4177,54 @@ public:
     {
         return server_->http_mount(r);
     }
-    // The server unmounts an HTTP stream, as the source's on_unpublish asks it, or a stream that its player mounted, as
-    // on an edge, and the teardown starts.
+    // The server unmounts an HTTP stream, as the source's on_unpublish asks it, or a stream that its player mounted,
+    // and the teardown starts.
     void unmount(ISrsRequest *r)
     {
         server_->http_unmount(r);
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     }
-    SrsSharedPtr<SrsLiveSource> source(ISrsRequest *r = NULL)
+    SrsSharedPtr<SrsRtmpSource> source(ISrsRequest *r = NULL)
     {
-        SrsSharedPtr<SrsLiveSource> source;
+        SrsSharedPtr<SrsRtmpSource> source;
         srs_error_t err = sources_.fetch_or_create(r ? r : &req_, source);
         EXPECT_TRUE(err == srs_success) << srs_error_desc(err);
         srs_freep(err);
         source->handler_ = this;
+
+        SrsSharedPtr<SrsHttpSource> http_source;
+        err = http_sources_.fetch_or_create(r ? r : &req_, http_source);
+        EXPECT_TRUE(err == srs_success) << srs_error_desc(err);
+        srs_freep(err);
+        http_source->handler_ = this;
         return source;
     }
-    // Interface ISrsLiveSourceHandler, as SrsServer.
+    // Interface ISrsRtmpSourceHandler, as SrsServer, which has no coworkers here.
     virtual srs_error_t on_publish(ISrsRequest *r)
+    {
+        return srs_success;
+    }
+    virtual void on_unpublish(ISrsRequest *r)
+    {
+    }
+    // Interface ISrsHttpSourceHandler, as SrsServer.
+    virtual srs_error_t http_mount(ISrsRequest *r)
     {
         return server_->http_mount(r);
     }
-    virtual void on_unpublish(ISrsRequest *r)
+    virtual void http_unmount(ISrsRequest *r)
     {
         // A source still publishing when the test ends unpublishes as it is freed, after the server.
         if (server_) {
             server_->http_unmount(r);
         }
     }
-    // The encoder's messages, in order, as the RTMP connection passes them to the live source.
+    // The encoder's messages, in order, as the RTMP connection passes them to the RTMP source.
     srs_error_t send(const HttpStreamUtestBatch &batch)
     {
         srs_error_t err = srs_success;
 
-        SrsSharedPtr<SrsLiveSource> s = source();
+        SrsSharedPtr<SrsRtmpSource> s = source();
         for (int i = 0; i < (int)batch.size(); i++) {
             const HttpStreamUtestFrame &f = batch.at(i);
 
@@ -4622,7 +4647,7 @@ VOID TEST(AppHttpStreamTest, FlvPlayerBeforeEncoder_HeaderGuessedFromFirstMedia)
     server.unpublish();
 }
 
-// The first HTTP player of a stream that is not mounted yet, as on an edge, is matched by the vhost's mount template,
+// The first HTTP player of a stream that is not mounted yet is matched by the vhost's mount template,
 // which mounts the stream. A request the template does not match is left to the static files: no extension, a vhost
 // that is disabled or has no http_remux, another extension than the mount's, a path shorter than the mount, or a longer
 // one when the mount has no [app]. A mounted stream is then matched by its own mount.
@@ -4820,7 +4845,7 @@ VOID TEST(AppHttpStreamTest, EncoderRepublishesDuringTeardown_RefusedThenPublish
 
 // The operator mounts http_remux with an extension SRS cannot remux to, such as .mp4. The config is accepted and the
 // stream is mounted when it is published, but its player is refused: the connection is closed with no reply, and the
-// stream API drops it. On an edge, a player of a stream that is not mounted yet is not matched by such a mount.
+// stream API drops it. A player of a stream that is not mounted yet is not matched by such a mount.
 VOID TEST(AppHttpStreamTest, MountWithUnsupportedExtension_PlayerRefused)
 {
     srs_error_t err;
@@ -4844,35 +4869,6 @@ VOID TEST(AppHttpStreamTest, MountWithUnsupportedExtension_PlayerRefused)
     EXPECT_TRUE(h->is_not_found());
 
     server.unpublish();
-}
-
-// The last player of an edge stream left, and the edge is stopping its pull from the origin, when a new HTTP-FLV player
-// arrives. The edge refuses the new player while it stops: its connection is closed with no reply, and the stream API
-// drops it.
-VOID TEST(AppHttpStreamTest, EdgePlayerWhileEdgeStopsPull_Refused)
-{
-    srs_error_t err;
-
-    HttpStreamUtestServer server;
-    HELPER_ASSERT_SUCCESS(server.start("vhost __defaultVhost__ { cluster { mode remote; origin 127.0.0.1:19350; } "
-                                       "http_remux { enabled on; mount [vhost]/[app]/[stream].flv; } } "));
-
-    SrsSharedPtr<SrsLiveSource> source = server.source();
-    source->play_edge_->state_ = SrsEdgeStateIngestStopping;
-
-    if (true) {
-        HttpStreamUtestPlayer player(&server, "/live/livestream.flv");
-        string reply = player.play();
-        EXPECT_TRUE(reply.empty()) << reply;
-        EXPECT_TRUE(player.manager_.remove_called_);
-    }
-    EXPECT_TRUE(server.stat_.clients_.empty());
-    EXPECT_TRUE(source->consumers_.empty());
-
-    // The player's request mounted the stream, as an edge mounts on demand.
-    EXPECT_TRUE(server.mounted(server.req_.get_stream_url()) != NULL);
-    source->play_edge_->state_ = SrsEdgeStateInit;
-    server.unmount(&server.req_);
 }
 
 // The process is out of memory, so no coroutine can be created. The mount of a publish on a vhost with fast_cache

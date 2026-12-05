@@ -91,10 +91,10 @@ SRS_PERF_SCENARIO="$scenario" SRS_PERF_OUT="$out" make perf-up
 docker cp cmd/perf/out/srs-perf-linux srs-perf-load:/usr/local/bin/srs-perf
 docker exec srs-perf-load srs-perf smoke -scenario "$scenario" -target "$target" > "$out/result.json"
 # The delay probes settle 5s and count 10s: pauses answered, and a lag on each
-# path: the origin, the forward target, and the edge's play and publish.
+# path: the origin and the forward target.
 if [[ "$scenario" == delays ]]; then
-    jq -e '.scenario.name == "delays" and .health.healthy == true and .setup.source_flatness.flat == true and .steps[0].clients == 5 and .delays.pause_millis.samples >= 3 and .delays.unpause_millis.samples >= 3 and .cpu_per_client == 0' "$out/result.json" >/dev/null
-    jq -e 'all(.delays | (.origin_lag_millis, .forward_lag_millis, .edge_play_lag_millis, .edge_publish_lag_millis); .samples > 0)' "$out/result.json" >/dev/null
+    jq -e '.scenario.name == "delays" and .health.healthy == true and .setup.source_flatness.flat == true and .steps[0].clients == 3 and .delays.pause_millis.samples >= 3 and .delays.unpause_millis.samples >= 3 and .cpu_per_client == 0' "$out/result.json" >/dev/null
+    jq -e 'all(.delays | (.origin_lag_millis, .forward_lag_millis); .samples > 0)' "$out/result.json" >/dev/null
     jq -e '(.steps[0].samples | length) == 15 and all(.steps[0].samples[]; .srs_cpu_usage_usec > 0 and .srs_rss_bytes > 0) and all(.steps[0].samples[5:][]; .frames > 0)' "$out/result.json" >/dev/null
     jq -c '.delays | with_entries(if (.value | type) == "object" then .value |= {samples, mean: (.mean | round), max: (.max | round)} else .value |= round end)' "$out/result.json"
     echo "Smoke $scenario passed: $out/result.json"

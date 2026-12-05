@@ -240,7 +240,7 @@ SrsMpegtsSrtConn::SrsMpegtsSrtConn(ISrsResourceManager *resource_manager, srs_sr
     config_ = _srs_config;
     stream_publish_tokens_ = _srs_stream_publish_tokens;
     srt_sources_ = _srs_srt_sources;
-    live_sources_ = _srs_sources;
+    rtmp_sources_ = _srs_rtmp_sources;
     rtc_sources_ = _srs_rtc_sources;
     hooks_ = _srs_hooks;
 }
@@ -273,7 +273,7 @@ SrsMpegtsSrtConn::~SrsMpegtsSrtConn()
     config_ = NULL;
     stream_publish_tokens_ = NULL;
     srt_sources_ = NULL;
-    live_sources_ = NULL;
+    rtmp_sources_ = NULL;
     rtc_sources_ = NULL;
     hooks_ = NULL;
 }
@@ -380,13 +380,6 @@ srs_error_t SrsMpegtsSrtConn::do_cycle()
     }
 
     bool srt_enabled = config_->get_srt_enabled(req_->vhost_);
-    bool edge = config_->get_vhost_is_edge(req_->vhost_);
-
-    if (srt_enabled && edge) {
-        srt_enabled = false;
-        srs_warn("disable SRT for edge vhost=%s", req_->vhost_.c_str());
-    }
-
     if (!srt_enabled) {
         return srs_error_new(ERROR_SRT_CONN, "srt disabled, vhost=%s", req_->vhost_.c_str());
     }
@@ -479,7 +472,6 @@ srs_error_t SrsMpegtsSrtConn::playing()
     return err;
 }
 
-// TODO: FIXME: It's not atomic and has risk between multiple source checking.
 srs_error_t SrsMpegtsSrtConn::acquire_publish()
 {
     srs_error_t err = srs_success;
@@ -488,63 +480,29 @@ srs_error_t SrsMpegtsSrtConn::acquire_publish()
         return srs_error_new(ERROR_SRT_SOURCE_BUSY, "srt stream %s busy", req_->get_stream_url().c_str());
     }
 
-    SrsSharedPtr<SrsLiveSource> live_source = live_sources_->fetch(req_);
-    if (live_source.get() && !live_source->can_publish(false)) {
-        return srs_error_new(ERROR_SYSTEM_STREAM_BUSY, "live_source stream %s busy", req_->get_stream_url().c_str());
-    }
-
-    if ((err = live_sources_->fetch_or_create(req_, live_source)) != srs_success) {
-        return srs_error_wrap(err, "create source");
-    }
-
-    srs_assert(live_source.get() != NULL);
-
-    bool enabled_cache = config_->get_gop_cache(req_->vhost_);
-    int gcmf = config_->get_gop_cache_max_frames(req_->vhost_);
-    live_source->set_cache(enabled_cache);
-    live_source->set_gop_cache_max_frames(gcmf);
-
-    // TODO: FIXME: the code below is repeat in srs_app_rtmp_conn.cpp, refactor it later, use function instead.
-    SrsSharedPtr<SrsRtcSource> rtc;
-    bool rtc_server_enabled = config_->get_rtc_server_enabled();
-    bool rtc_enabled = config_->get_rtc_enabled(req_->vhost_);
-    bool edge = config_->get_vhost_is_edge(req_->vhost_);
-
-    if (rtc_enabled && edge) {
-        rtc_enabled = false;
-        srs_warn("disable WebRTC for edge vhost=%s", req_->vhost_.c_str());
-    }
-
-    if (rtc_server_enabled && rtc_enabled) {
-        if ((err = rtc_sources_->fetch_or_create(req_, rtc)) != srs_success) {
-            return srs_error_wrap(err, "create source");
-        }
-
-        if (!rtc->can_publish()) {
-            return srs_error_new(ERROR_SYSTEM_STREAM_BUSY, "rtc stream %s busy", req_->get_stream_url().c_str());
-        }
-    }
+    SrsBridgeSwitches switches;
+    switches.initialize(config_, SrsStreamProtocolSrt, req_->vhost_);
 
     SrsSrtBridge *bridge = new SrsSrtBridge(app_factory_);
     bridge->assemble();
 
-    bool srt_to_rtmp = config_->get_srt_to_rtmp(req_->vhost_);
-    if (srt_to_rtmp && edge) {
-        srt_to_rtmp = false;
-        srs_warn("disable SRT to RTMP for edge vhost=%s", req_->vhost_.c_str());
+    if (switches.srt_to_rtmp_) {
+        SrsSharedPtr<SrsRtmpSource> rtmp;
+        if ((err = rtmp_sources_->fetch_or_create(req_, rtmp)) != srs_success) {
+            srs_freep(bridge);
+            return srs_error_wrap(err, "create rtmp source");
+        }
+        rtmp->set_cache(config_->get_gop_cache(req_->vhost_));
+        rtmp->set_gop_cache_max_frames(config_->get_gop_cache_max_frames(req_->vhost_));
+        bridge->enable_srt2rtmp(rtmp);
     }
 
-    if (srt_to_rtmp) {
-        bridge->enable_srt2rtmp(live_source);
-    }
-
-    bool rtmp_to_rtc = config_->get_rtc_from_rtmp(req_->vhost_);
-    if (rtmp_to_rtc && edge) {
-        rtmp_to_rtc = false;
-        srs_warn("disable RTMP to WebRTC for edge vhost=%s", req_->vhost_.c_str());
-    }
-
-    if (rtc.get() && rtmp_to_rtc) {
+    if (switches.srt_to_rtc_) {
+        SrsSharedPtr<SrsRtcSource> rtc;
+        if ((err = rtc_sources_->fetch_or_create(req_, rtc)) != srs_success) {
+            srs_freep(bridge);
+            return srs_error_wrap(err, "create rtc source");
+        }
         bridge->enable_srt2rtc(rtc);
     }
 

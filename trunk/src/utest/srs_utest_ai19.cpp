@@ -10,7 +10,6 @@ using namespace std;
 
 #include <srs_app_circuit_breaker.hpp>
 #include <srs_app_dvr.hpp>
-#include <srs_app_edge.hpp>
 #include <srs_app_encoder.hpp>
 #include <srs_app_ffmpeg.hpp>
 #include <srs_app_heartbeat.hpp>
@@ -1800,7 +1799,7 @@ VOID TEST(BufferCacheTest, ConstructorCapturesFactoryWithoutCoroutine)
 
     EXPECT_TRUE(cache.app_factory_ == _srs_app_factory);
     EXPECT_TRUE(cache.config_ == _srs_config);
-    EXPECT_TRUE(cache.live_sources_ == _srs_sources);
+    EXPECT_TRUE(cache.http_sources_ == _srs_http_sources);
     EXPECT_TRUE(cache.queue_ != NULL);
     EXPECT_TRUE(cache.trd_ == NULL);
 }
@@ -1859,50 +1858,6 @@ VOID TEST(BufferCacheTest, HttpMountAssemblesBufferCache)
     }
 }
 
-// Mock ISrsHttpResponseReader implementation for SrsHttpFileReader
-MockHttpResponseReaderForHttpFileReader::MockHttpResponseReaderForHttpFileReader()
-{
-    content_ = "";
-    read_pos_ = 0;
-    eof_ = false;
-}
-
-MockHttpResponseReaderForHttpFileReader::~MockHttpResponseReaderForHttpFileReader()
-{
-}
-
-bool MockHttpResponseReaderForHttpFileReader::eof()
-{
-    return eof_;
-}
-
-srs_error_t MockHttpResponseReaderForHttpFileReader::read(void *buf, size_t size, ssize_t *nread)
-{
-    if (eof_) {
-        *nread = 0;
-        return srs_success;
-    }
-
-    size_t remaining = content_.size() - read_pos_;
-    size_t to_read = srs_min(size, remaining);
-    memcpy(buf, content_.data() + read_pos_, to_read);
-    read_pos_ += to_read;
-    *nread = to_read;
-
-    if (read_pos_ >= content_.size()) {
-        eof_ = true;
-    }
-
-    return srs_success;
-}
-
-void MockHttpResponseReaderForHttpFileReader::reset()
-{
-    content_ = "";
-    read_pos_ = 0;
-    eof_ = false;
-}
-
 // Mock ISrsPithyPrint implementation for SrsIngester
 MockPithyPrintForIngester::MockPithyPrintForIngester()
 {
@@ -1938,47 +1893,6 @@ void MockPithyPrintForIngester::reset()
     can_print_called_ = false;
     can_print_result_ = false;
     age_value_ = 0;
-}
-
-// Test SrsHttpFileReader::read - covers the major use scenario:
-// 1. Create SrsHttpFileReader with mock ISrsHttpResponseReader
-// 2. Mock http_ to return data in multiple chunks (simulating network reads)
-// 3. Call read() to read data from HTTP response
-// 4. Verify it reads all data correctly by calling http_->read() multiple times
-// 5. Verify total bytes read is returned correctly
-VOID TEST(HttpFileReaderTest, ReadDataFromHttpResponse)
-{
-    srs_error_t err;
-
-    // Create mock HTTP response reader
-    SrsUniquePtr<MockHttpResponseReaderForHttpFileReader> mock_http(new MockHttpResponseReaderForHttpFileReader());
-
-    // Set up test data - simulate HTTP response with 100 bytes
-    std::string test_data;
-    for (int i = 0; i < 100; i++) {
-        test_data.push_back((char)i);
-    }
-    mock_http->content_ = test_data;
-    mock_http->eof_ = false;
-
-    // Create SrsHttpFileReader
-    SrsUniquePtr<SrsHttpFileReader> reader(new SrsHttpFileReader(mock_http.get()));
-
-    // Test read() - read 100 bytes
-    char buf[100];
-    ssize_t nread = 0;
-    HELPER_EXPECT_SUCCESS(reader->read(buf, 100, &nread));
-
-    // Verify all 100 bytes were read
-    EXPECT_EQ(100, (int)nread);
-
-    // Verify data is correct
-    for (int i = 0; i < 100; i++) {
-        EXPECT_EQ((char)i, buf[i]);
-    }
-
-    // Verify mock_http is now at EOF
-    EXPECT_TRUE(mock_http->eof_);
 }
 
 // Mock ISrsResourceManager implementation for testing SrsHttpxConn
@@ -2541,7 +2455,7 @@ VOID TEST(PublishRecvThreadTest, BasicOperations)
     // Create mock dependencies
     SrsUniquePtr<MockRtmpServer> mock_rtmp(new MockRtmpServer());
     SrsUniquePtr<MockSrsRequest> mock_req(new MockSrsRequest("__defaultVhost__", "live", "test_stream"));
-    SrsSharedPtr<SrsLiveSource> mock_source; // NULL is fine for this test
+    SrsSharedPtr<SrsRtmpSource> mock_source; // NULL is fine for this test
 
     // Create SrsPublishRecvThread (without starting the actual recv thread)
     SrsUniquePtr<SrsPublishRecvThread> publish_thread(new SrsPublishRecvThread(

@@ -637,6 +637,10 @@ func (v *protocol) onPacketWriten(m *message, pkt Packet) (err error) {
 		v.input.transactions[tid] = name
 	}
 
+	if pkt, ok := pkt.(*SetChunkSize); ok {
+		v.output.opt.chunkSize = pkt.ChunkSize
+	}
+
 	return
 }
 
@@ -767,6 +771,7 @@ type Message interface {
 	MessageType() MessageType
 	Timestamp() uint64
 	Payload() []byte
+	StreamID() int
 	asMessage() *message
 }
 
@@ -791,6 +796,24 @@ func NewStreamMessage(streamID int) Message {
 	return v
 }
 
+func NewMediaMessage(streamID int, messageType MessageType, timestamp uint64, payload []byte) Message {
+	v := newMessage()
+	v.streamID = uint32(streamID)
+	v.messageHeader.MessageType = messageType
+	v.messageHeader.Timestamp = timestamp
+	v.payload = payload
+
+	switch messageType {
+	case MessageTypeAudio:
+		v.betterCid = chunkIDAudio
+	case MessageTypeVideo:
+		v.betterCid = chunkIDVideo
+	default:
+		v.betterCid = chunkIDOverStream
+	}
+	return v
+}
+
 func (v *message) MessageType() MessageType {
 	return v.messageHeader.MessageType
 }
@@ -801,6 +824,10 @@ func (v *message) Timestamp() uint64 {
 
 func (v *message) Payload() []byte {
 	return v.payload
+}
+
+func (v *message) StreamID() int {
+	return int(v.streamID)
 }
 
 func (v *message) asMessage() *message {

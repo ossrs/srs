@@ -265,13 +265,7 @@ func paceSource(tags []rtmpMessage, clock *mediaClock, stop <-chan struct{}, sen
 // per scenario publisher protocol, until stop. media is the source's path,
 // for a publisher that sends a track made beside it, such as WHIP's Opus.
 var publishers = map[string]func(stream, media string, tags []rtmpMessage, clock *mediaClock, stop <-chan struct{}) error{
-	"rtmp": func(stream, media string, tags []rtmpMessage, clock *mediaClock, stop <-chan struct{}) error {
-		c, err := dialRTMP("127.0.0.1:1935", "live")
-		if err != nil {
-			return err
-		}
-		return publishRTMP(c, stream, tags, clock, stop)
-	},
+	"rtmp": rtmpPublisherAt("127.0.0.1:1935"),
 	"srt": func(stream, media string, tags []rtmpMessage, clock *mediaClock, stop <-chan struct{}) error {
 		return publishSRT("127.0.0.1:"+srtPort, "live", stream, tags, clock, stop)
 	},
@@ -280,12 +274,30 @@ var publishers = map[string]func(stream, media string, tags []rtmpMessage, clock
 	},
 }
 
+// rtmpPublisherAt publishes the source over RTMP at addr.
+func rtmpPublisherAt(addr string) func(stream, media string, tags []rtmpMessage, clock *mediaClock, stop <-chan struct{}) error {
+	return func(stream, media string, tags []rtmpMessage, clock *mediaClock, stop <-chan struct{}) error {
+		c, err := dialRTMP(addr, "live")
+		if err != nil {
+			return err
+		}
+		return publishRTMP(c, stream, tags, clock, stop)
+	}
+}
+
 // startPublisher publishes the source with the scenario's publisher and waits
-// for its first tag. The returned channel gives the publisher's end.
-func startPublisher(kind, stream, media string, tags []rtmpMessage, clock *mediaClock, stop <-chan struct{}) (<-chan error, error) {
+// for its first tag. The returned channel gives the publisher's end. A
+// non-empty addr is where an RTMP publisher publishes instead of SRS.
+func startPublisher(kind, addr, stream, media string, tags []rtmpMessage, clock *mediaClock, stop <-chan struct{}) (<-chan error, error) {
 	publish, ok := publishers[kind]
 	if !ok {
 		return nil, fmt.Errorf("no publisher for protocol %q", kind)
+	}
+	if addr != "" {
+		if kind != "rtmp" {
+			return nil, fmt.Errorf("a %s publisher has no publish address", kind)
+		}
+		publish = rtmpPublisherAt(addr)
 	}
 	done := make(chan error, 1)
 	go func() { done <- publish(stream, media, tags, clock, stop) }()

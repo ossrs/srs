@@ -198,3 +198,294 @@ func TestMemLB_Pick_OnlyDeadServers_Fallback(t *testing.T) {
 		t.Fatalf("expected dead-server fallback to return %v, got %v", s, got)
 	}
 }
+
+// newMemWithTTL returns a memory load balancer whose origins live for ttl after their last
+// heartbeat.
+func newMemWithTTL(ttl time.Duration) *memoryLoadBalancer {
+	lb := newMem()
+	lb.originServerTTL = ttl
+	return lb
+}
+
+// A stream keeps its origin while the origin heartbeats, and moves to another when the origin
+// stops: the pick of an origin past its TTL is dropped.
+func TestMemLB_Pick_RepicksWhenPickedOriginPastTTL(t *testing.T) {
+	lb := newMemWithTTL(time.Minute)
+	ctx := context.Background()
+	a := &OriginServer{ServerID: "a", PID: "1", UpdatedAt: time.Now()}
+	_ = lb.Update(ctx, a)
+	if got, err := lb.Pick(ctx, "url1"); err != nil || got != a {
+		t.Fatalf("Pick returned %v, %v, want %v", got, err, a)
+	}
+
+	// Origin a stops its heartbeat, and origin b registers.
+	_ = lb.Update(ctx, &OriginServer{ServerID: "a", PID: "1", UpdatedAt: time.Now().Add(-2 * time.Minute)})
+	b := &OriginServer{ServerID: "b", PID: "1", UpdatedAt: time.Now()}
+	_ = lb.Update(ctx, b)
+
+	for i := 0; i < 10; i++ {
+		if got, err := lb.Pick(ctx, "url1"); err != nil || got != b {
+			t.Fatalf("Pick %v returned %v, %v, want the live origin %v", i, got, err, b)
+		}
+	}
+}
+
+// A heartbeat stores a new object for the origin, and the pick follows it, not the object that
+// was current when the stream was picked.
+func TestMemLB_Pick_FollowsHeartbeatOfPickedOrigin(t *testing.T) {
+	lb := newMemWithTTL(time.Minute)
+	ctx := context.Background()
+	_ = lb.Update(ctx, &OriginServer{ServerID: "a", PID: "1", UpdatedAt: time.Now()})
+	if _, err := lb.Pick(ctx, "url1"); err != nil {
+		t.Fatalf("Pick: %v", err)
+	}
+
+	a2 := &OriginServer{ServerID: "a", PID: "1", UpdatedAt: time.Now(), RTMP: []string{"1936"}}
+	_ = lb.Update(ctx, a2)
+	_ = lb.Update(ctx, &OriginServer{ServerID: "b", PID: "1", UpdatedAt: time.Now()})
+
+	for i := 0; i < 10; i++ {
+		if got, err := lb.Pick(ctx, "url1"); err != nil || got != a2 {
+			t.Fatalf("Pick %v returned %+v, %v, want the last heartbeat %+v", i, got, err, a2)
+		}
+	}
+}
+
+// With every origin past its TTL, the pick still sticks, so a publisher and its players stay on
+// one origin.
+func TestMemLB_Pick_OnlyDeadServers_Sticky(t *testing.T) {
+	lb := newMemWithTTL(time.Minute)
+	ctx := context.Background()
+	for _, id := range []string{"a", "b", "c"} {
+		_ = lb.Update(ctx, &OriginServer{ServerID: id, PID: "1", UpdatedAt: time.Now().Add(-2 * time.Minute)})
+	}
+
+	first, err := lb.Pick(ctx, "url1")
+	if err != nil {
+		t.Fatalf("Pick: %v", err)
+	}
+	for i := 0; i < 10; i++ {
+		if got, err := lb.Pick(ctx, "url1"); err != nil || got != first {
+			t.Fatalf("Pick %v returned %v, %v, want %v", i, got, err, first)
+		}
+	}
+}
+
+func TestMemLB_Repick_ExcludesFailedOrigin(t *testing.T) {
+	lb := newMemWithTTL(time.Minute)
+	ctx := context.Background()
+	a := &OriginServer{ServerID: "a", PID: "1", UpdatedAt: time.Now()}
+	b := &OriginServer{ServerID: "b", PID: "1", UpdatedAt: time.Now()}
+	_ = lb.Update(ctx, a)
+	_ = lb.Update(ctx, b)
+
+	failed, err := lb.Pick(ctx, "url1")
+	if err != nil {
+		t.Fatalf("Pick: %v", err)
+	}
+	want := a
+	if failed == a {
+		want = b
+	}
+
+	got, err := lb.Repick(ctx, "url1", []*OriginServer{failed})
+	if err != nil || got != want {
+		t.Fatalf("Repick returned %v, %v, want %v", got, err, want)
+	}
+	// The new pick sticks for every later client of the stream.
+	for i := 0; i < 10; i++ {
+		if got, err := lb.Pick(ctx, "url1"); err != nil || got != want {
+			t.Fatalf("Pick %v after Repick returned %v, %v, want %v", i, got, err, want)
+		}
+	}
+}
+
+// Two origins down within their TTL: a Repick without both never gives one back,
+// even when the stream's pick is one of them.
+func TestMemLB_Repick_ExcludesEveryFailedOrigin(t *testing.T) {
+	ctx := context.Background()
+	a := &OriginServer{ServerID: "a", PID: "1", UpdatedAt: time.Now()}
+	b := &OriginServer{ServerID: "b", PID: "1", UpdatedAt: time.Now()}
+	c := &OriginServer{ServerID: "c", PID: "1", UpdatedAt: time.Now()}
+	for i := 0; i < 20; i++ {
+		lb := newMemWithTTL(time.Minute)
+		for _, server := range []*OriginServer{a, b, c} {
+			_ = lb.Update(ctx, server)
+		}
+		lb.picked.Store("url1", a.ID())
+		if i%2 == 1 {
+			lb.picked.Store("url1", b.ID())
+		}
+
+		if got, err := lb.Repick(ctx, "url1", []*OriginServer{a, b}); err != nil || got != c {
+			t.Fatalf("Repick %v returned %v, %v, want %v", i, got, err, c)
+		}
+	}
+
+	lb := newMemWithTTL(time.Minute)
+	_ = lb.Update(ctx, a)
+	_ = lb.Update(ctx, b)
+	if got, err := lb.Repick(ctx, "url1", []*OriginServer{a, b}); err == nil || !strings.Contains(err.Error(), "no server available") {
+		t.Fatalf("Repick without every origin returned %v, %v, want no server available", got, err)
+	}
+}
+
+// Two callers that saw the same origin fail move to one origin, not one each.
+func TestMemLB_Repick_KeepsNewerPick(t *testing.T) {
+	lb := newMemWithTTL(time.Minute)
+	ctx := context.Background()
+	for _, id := range []string{"a", "b", "c", "d"} {
+		_ = lb.Update(ctx, &OriginServer{ServerID: id, PID: "1", UpdatedAt: time.Now()})
+	}
+	failed, err := lb.Pick(ctx, "url1")
+	if err != nil {
+		t.Fatalf("Pick: %v", err)
+	}
+
+	moved, err := lb.Repick(ctx, "url1", []*OriginServer{failed})
+	if err != nil || moved == nil || moved.ID() == failed.ID() {
+		t.Fatalf("Repick returned %v, %v, want an origin other than %v", moved, err, failed)
+	}
+	for i := 0; i < 10; i++ {
+		if got, err := lb.Repick(ctx, "url1", []*OriginServer{failed}); err != nil || got != moved {
+			t.Fatalf("Repick %v returned %v, %v, want the newer pick %v", i, got, err, moved)
+		}
+	}
+}
+
+func TestMemLB_Repick_SkipsOriginPastTTL(t *testing.T) {
+	lb := newMemWithTTL(time.Minute)
+	ctx := context.Background()
+	a := &OriginServer{ServerID: "a", PID: "1", UpdatedAt: time.Now()}
+	stale := &OriginServer{ServerID: "stale", PID: "1", UpdatedAt: time.Now().Add(-2 * time.Minute)}
+	c := &OriginServer{ServerID: "c", PID: "1", UpdatedAt: time.Now()}
+	_ = lb.Update(ctx, a)
+	if _, err := lb.Pick(ctx, "url1"); err != nil {
+		t.Fatalf("Pick: %v", err)
+	}
+	_ = lb.Update(ctx, stale)
+	_ = lb.Update(ctx, c)
+
+	for i := 0; i < 10; i++ {
+		lb.picked.Store("url1", a.ID())
+		if got, err := lb.Repick(ctx, "url1", []*OriginServer{a}); err != nil || got != c {
+			t.Fatalf("Repick %v returned %v, %v, want the live origin %v", i, got, err, c)
+		}
+	}
+}
+
+// A stream on its only origin has nowhere to move; the caller keeps the error and may retry.
+func TestMemLB_Repick_OnlyFailedOriginRefused(t *testing.T) {
+	lb := newMemWithTTL(time.Minute)
+	ctx := context.Background()
+	a := &OriginServer{ServerID: "a", PID: "1", UpdatedAt: time.Now()}
+	_ = lb.Update(ctx, a)
+	if _, err := lb.Pick(ctx, "url1"); err != nil {
+		t.Fatalf("Pick: %v", err)
+	}
+
+	got, err := lb.Repick(ctx, "url1", []*OriginServer{a})
+	if err == nil || !strings.Contains(err.Error(), "no server available") {
+		t.Fatalf("Repick returned %v, %v, want no server available", got, err)
+	}
+	if got, err := lb.Pick(ctx, "url1"); err != nil || got != a {
+		t.Fatalf("Pick after a refused Repick returned %v, %v, want %v", got, err, a)
+	}
+}
+
+// Picks of origins past their TTL, or gone, are deleted, so the pick table does not keep every
+// stream of a dead origin.
+func TestMemLB_ExpirePicks_DropsPicksOfDeadOrigins(t *testing.T) {
+	lb := newMemWithTTL(time.Minute)
+	ctx := context.Background()
+	alive := &OriginServer{ServerID: "alive", PID: "1", UpdatedAt: time.Now()}
+	dead := &OriginServer{ServerID: "dead", PID: "1", UpdatedAt: time.Now()}
+	_ = lb.Update(ctx, alive)
+	_ = lb.Update(ctx, dead)
+	lb.picked.Store("url-alive", alive.ID())
+	lb.picked.Store("url-dead", dead.ID())
+	lb.picked.Store("url-gone", "gone-0-1")
+	_ = lb.Update(ctx, &OriginServer{ServerID: "dead", PID: "1", UpdatedAt: time.Now().Add(-2 * time.Minute)})
+
+	lb.expirePicks()
+
+	if _, ok := lb.picked.Load("url-alive"); !ok {
+		t.Fatal("pick of a live origin was deleted")
+	}
+	if _, ok := lb.picked.Load("url-dead"); ok {
+		t.Fatal("pick of an origin past its TTL is left")
+	}
+	if _, ok := lb.picked.Load("url-gone"); ok {
+		t.Fatal("pick of an unknown origin is left")
+	}
+}
+
+// Initialize starts the sweep of dead picks, and it stops with the context.
+func TestMemLB_Initialize_SweepsDeadPicks(t *testing.T) {
+	env := &envfakes.FakeProxyEnvironment{}
+	env.DefaultBackendEnabledReturns("off")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	lb := NewMemoryLoadBalancer(env).(*memoryLoadBalancer)
+	lb.pickSweepInterval = 10 * time.Millisecond
+	if err := lb.Initialize(ctx); err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+	lb.picked.Store("url-gone", "gone-0-1")
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, ok := lb.picked.Load("url-gone"); !ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sweep did not delete the pick of an unknown origin")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The default backend sends no heartbeat, so its keepalive keeps it within the
+// origin TTL. A stream published to it keeps its pick there after the TTL,
+// also with another origin registered, so a later player of any protocol
+// reaches the publisher.
+func TestMemLB_DefaultBackend_KeepsStreamPickAfterTTL(t *testing.T) {
+	env := &envfakes.FakeProxyEnvironment{}
+	env.DefaultBackendEnabledReturns("on")
+	env.DefaultBackendIPReturns("127.0.0.1")
+	env.DefaultBackendRTMPReturns("1935")
+	env.OriginServerTTLReturns("200ms")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	lb := NewMemoryLoadBalancer(env).(*memoryLoadBalancer)
+	lb.keepaliveInterval = 20 * time.Millisecond
+	if err := lb.Initialize(ctx); err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	streamURL := "__defaultVhost__/live/livestream"
+	publisherOrigin, err := lb.Pick(ctx, streamURL)
+	if err != nil {
+		t.Fatalf("publisher pick: %v", err)
+	}
+	if !strings.HasPrefix(publisherOrigin.ServerID, "default-") {
+		t.Fatalf("publisher picked %v, want the default backend", publisherOrigin.ID())
+	}
+
+	// Another origin registers and keeps sending heartbeats, past the TTL.
+	for i := 0; i < 20; i++ {
+		_ = lb.Update(ctx, &OriginServer{ServerID: "b", ServiceID: "s", PID: "1", IP: "10.0.0.2", RTMP: []string{"1935"}, UpdatedAt: time.Now()})
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	playerOrigin, err := lb.Pick(ctx, streamURL)
+	if err != nil {
+		t.Fatalf("player pick: %v", err)
+	}
+	if playerOrigin.ID() != publisherOrigin.ID() {
+		t.Fatalf("player picked %v, want the default backend %v of the publisher", playerOrigin.ID(), publisherOrigin.ID())
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strconv"
 	"time"
 
@@ -153,41 +154,65 @@ func (v *redisLoadBalancer) Update(ctx context.Context, server *OriginServer) er
 }
 
 func (v *redisLoadBalancer) Pick(ctx context.Context, streamURL string) (*OriginServer, error) {
+	return v.pick(ctx, streamURL, nil)
+}
+
+func (v *redisLoadBalancer) Repick(ctx context.Context, streamURL string, failed []*OriginServer) (*OriginServer, error) {
+	var excludeKeys []string
+	for _, id := range originIDs(failed) {
+		excludeKeys = append(excludeKeys, v.redisKeyServer(id))
+	}
+	return v.pick(ctx, streamURL, excludeKeys)
+}
+
+// Keeps the stream's pick while its origin key lives and is not an excluded one, else picks a
+// live origin of the server list at random. Redis expires the key of an origin past its TTL, so
+// its picks are replaced here.
+func (v *redisLoadBalancer) pick(ctx context.Context, streamURL string, excludeKeys []string) (*OriginServer, error) {
 	key := v.redisKeyURL(streamURL)
 
-	if serverKey, err := v.rdb.Get(ctx, key).Result(); err == nil {
+	if serverKey, err := v.rdb.Get(ctx, key).Result(); err == nil && !slices.Contains(excludeKeys, serverKey) {
 		if b, err := v.rdb.Get(ctx, serverKey).Bytes(); err == nil && len(b) > 0 {
 			var server OriginServer
 			if err := json.Unmarshal(b, &server); err != nil {
 				return nil, errors.Wrapf(err, "unmarshal key=%v server %v", key, string(b))
 			}
 
-			// TODO: If server fail, we should migrate the streams to another server.
 			return &server, nil
 		}
 	}
 
-	var serverKeys []string
+	var listedKeys []string
 	if b, err := v.rdb.Get(ctx, v.redisKeyServers()).Bytes(); err == nil {
-		if err := json.Unmarshal(b, &serverKeys); err != nil {
+		if err := json.Unmarshal(b, &listedKeys); err != nil {
 			return nil, errors.Wrapf(err, "unmarshal key=%v servers %v", v.redisKeyServers(), string(b))
 		}
 	}
 
+	var serverKeys []string
+	for _, serverKey := range listedKeys {
+		if !slices.Contains(excludeKeys, serverKey) {
+			serverKeys = append(serverKeys, serverKey)
+		}
+	}
+
 	if len(serverKeys) == 0 {
+		if len(excludeKeys) > 0 {
+			return nil, fmt.Errorf("no server available for %v except %v", streamURL, excludeKeys)
+		}
 		return nil, fmt.Errorf("no server available for %v", streamURL)
 	}
 
 	// Redis expires the key of a dead server, but the server list keeps it until
-	// the next Update.
+	// the next Update, so try every listed server in a random order.
 	var serverKey string
 	var server OriginServer
-	for i := 0; i < 3; i++ {
-		tryServerKey := serverKeys[rand.Intn(len(serverKeys))]
+	for _, i := range rand.Perm(len(serverKeys)) {
+		tryServerKey := serverKeys[i]
 		b, err := v.rdb.Get(ctx, tryServerKey).Bytes()
 		if err == nil && len(b) > 0 {
 			if err := json.Unmarshal(b, &server); err != nil {
-				return nil, errors.Wrapf(err, "unmarshal key=%v server %v", serverKey, string(b))
+				return nil, errors.Wrapf(err, "unmarshal key=%v server %v", tryServerKey, string(b))
 			}
 
 			serverKey = tryServerKey

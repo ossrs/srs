@@ -32,12 +32,6 @@ const (
 	srtProxyPrefixEnv = "SRT_PROXY_REDIS_PREFIX"
 )
 
-// srtProxyTTL is the origin TTL of the proxy of TestTimer_Srt_Proxy/TwoOrigins:
-// an origin registered longer ago is picked for a new stream only when no
-// other is fresh, so a case picks the origin of each stream by when it
-// registers it.
-const srtProxyTTL = 400 * time.Millisecond
-
 // srtProxyIdle is the peer_idle_timeout of the origins, longer than FFmpeg
 // takes to connect, 1s of media after it starts: SRS closes a player of a
 // stream nobody publishes after that long.
@@ -52,7 +46,8 @@ const srtProxyIdle = 2 * time.Second
 //   - a publisher's network dies: the origin closes it after
 //     peer_idle_timeout, and a new publish through the proxy plays;
 //   - two origins: each stream goes to the origin the proxy picked for it,
-//     and its player follows it there, even once that origin is stale;
+//     and a later player follows it there while that origin is alive, though
+//     the other origin is alive too;
 //   - two proxies sharing Redis: a player through one and a publisher
 //     through the other reach the same origin;
 //   - a caller sends its conclusion again: the proxy answers it, and another
@@ -119,7 +114,7 @@ func TestTimer_Srt_Proxy(t *testing.T) {
 		})
 	}
 
-	two := startProxy(t, bin, "two", map[string]string{"PROXY_ORIGIN_SERVER_TTL": srtProxyTTL.String()})
+	two := startProxy(t, bin, "two", nil)
 	check.Case(t, "TwoOrigins", check.Timer, func(c *check.C) {
 		name := streamName(c)
 		first, second := name+"-1", name+"-2"
@@ -132,14 +127,14 @@ func TestTimer_Srt_Proxy(t *testing.T) {
 		publishSRTInterop(c, srt.GoSRT, two.srtAddr(), srt.Options{StreamID: srtID("live/"+first, "publish")})
 		waitHook(c, origin1, "on_publish", first)
 
-		// origin1 is stale once origin2 registers: the second stream goes to
-		// origin2, and the first stays on origin1.
-		time.Sleep(srtProxyTTL)
+		// Both origins are alive within the TTL: the second stream goes to
+		// either, and a late player of the first stays on origin1, where its
+		// publisher is.
 		two.register(c, origin2, "origin2")
 		play2 := dialSRTAt(c, srt.GoSRT, two.srtAddr(), srt.Options{StreamID: srtID("live/"+second, "request")})
-		waitHook(c, origin2, "on_play", second)
+		origin, other := proxyOriginOf(c, "on_play", second, origin1, origin2)
 		publishSRTInterop(c, srt.GoSRT, two.srtAddr(), srt.Options{StreamID: srtID("live/"+second, "publish")})
-		waitHook(c, origin2, "on_publish", second)
+		waitHook(c, origin, "on_publish", second)
 		late := dialSRTAt(c, srt.GoSRT, two.srtAddr(), srt.Options{StreamID: srtID("live/"+first, "request")})
 		waitHookCount(c, origin1, mock.Match{Action: "on_play", Stream: first}, 2)
 
@@ -150,7 +145,7 @@ func TestTimer_Srt_Proxy(t *testing.T) {
 		got := collectSRT(late).waitFor(check.Scaled(time.Second), func(got []byte) bool { return len(got) > 0 })
 		c.Check(len(got) > 0, "the late player of the first stream got nothing")
 		c.CheckEqual(len(origin2.Hooks.Requests(mock.Match{Stream: first})), 0, "hooks of the first stream on origin2")
-		c.CheckEqual(len(origin1.Hooks.Requests(mock.Match{Stream: second})), 0, "hooks of the second stream on origin1")
+		c.CheckEqual(len(other.Hooks.Requests(mock.Match{Stream: second})), 0, "hooks of the second stream on the other origin")
 	})
 
 	redisA, redisB := startSRTProxyRedis(t, bin, origin1, origin2)

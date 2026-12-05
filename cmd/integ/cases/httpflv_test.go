@@ -568,7 +568,7 @@ func streamURL(srs *server.Server, path string, opts *httpplay.Options) string {
 // close waits, out of the case time, until SRS has dropped the stream's
 // players, before the cleanups registered earlier, such as the publisher's,
 // run: SRS tears down the HTTP mount of an unpublished stream on one worker
-// for every stream, which polls every 100ms while the stream has a player,
+// for every stream, which polls every 30ms while the stream has a player,
 // and refuses to publish a stream while its old mount is torn down, so a
 // player left at the unpublish would make the republish of other cases fail.
 func httpFlvPlayer(c *check.C, srs *server.Server, path string, opts *flv.HTTPOptions) *flv.HTTPPlayer {

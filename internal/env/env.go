@@ -66,11 +66,22 @@ type ProxyEnvironment interface {
 	DefaultBackendIP() string
 	DefaultBackendRTMP() string
 	DefaultBackendHttp() string
+	DefaultBackendHttps() string
 	DefaultBackendAPI() string
 	// UDP port.
 	DefaultBackendRTC() string
 	// UDP port.
 	DefaultBackendSRT() string
+	// Edge mode, on or off: RTMP and HTTP-FLV viewers of a stream share one pull.
+	Edge() string
+	// The edge upstream protocol: rtmp, flv or flvs.
+	EdgeProtocol() string
+	// Edge upstream follows the protocol of the viewer that starts it, on or off.
+	EdgeFollowClient() string
+	// The vhost of the edge upstream; empty keeps the client's vhost.
+	EdgeVhost() string
+	// Edge GOP cache, on or off.
+	EdgeGopCache() string
 }
 
 type proxyEnvironment struct{}
@@ -207,6 +218,10 @@ func (e *proxyEnvironment) DefaultBackendHttp() string {
 	return getEnv("PROXY_DEFAULT_BACKEND_HTTP")
 }
 
+func (e *proxyEnvironment) DefaultBackendHttps() string {
+	return getEnv("PROXY_DEFAULT_BACKEND_HTTPS")
+}
+
 func (e *proxyEnvironment) DefaultBackendAPI() string {
 	return getEnv("PROXY_DEFAULT_BACKEND_API")
 }
@@ -217,6 +232,26 @@ func (e *proxyEnvironment) DefaultBackendRTC() string {
 
 func (e *proxyEnvironment) DefaultBackendSRT() string {
 	return getEnv("PROXY_DEFAULT_BACKEND_SRT")
+}
+
+func (e *proxyEnvironment) Edge() string {
+	return getEnv("PROXY_EDGE")
+}
+
+func (e *proxyEnvironment) EdgeProtocol() string {
+	return getEnv("PROXY_EDGE_PROTOCOL")
+}
+
+func (e *proxyEnvironment) EdgeFollowClient() string {
+	return getEnv("PROXY_EDGE_FOLLOW_CLIENT")
+}
+
+func (e *proxyEnvironment) EdgeVhost() string {
+	return getEnv("PROXY_EDGE_VHOST")
+}
+
+func (e *proxyEnvironment) EdgeGopCache() string {
+	return getEnv("PROXY_EDGE_GOP_CACHE")
 }
 
 func loadEnvFile(ctx context.Context) error {
@@ -337,30 +372,40 @@ func buildDefaultEnvironmentVariables(ctx context.Context) {
 	setEnvDefault("PROXY_HOOKS_ON_PLAY", "")
 	setEnvDefault("PROXY_HOOKS_ON_STOP", "")
 
+	setEnvDefault("PROXY_EDGE", "off")
+	setEnvDefault("PROXY_EDGE_PROTOCOL", "rtmp")
+	setEnvDefault("PROXY_EDGE_FOLLOW_CLIENT", "off")
+	setEnvDefault("PROXY_EDGE_VHOST", "")
+	setEnvDefault("PROXY_EDGE_GOP_CACHE", "on")
+
 	logger.Debug(ctx, "load .env as GO_PPROF=%v, "+
 		"PROXY_FORCE_QUIT_TIMEOUT=%v, PROXY_GRACE_QUIT_TIMEOUT=%v, "+
 		"PROXY_HTTP_API=%v, PROXY_HTTP_SERVER=%v, PROXY_RTMP_SERVER=%v, "+
 		"PROXY_WEBRTC_SERVER=%v, PROXY_SRT_SERVER=%v, "+
 		"PROXY_SYSTEM_API=%v, PROXY_STATIC_FILES=%v, PROXY_DEFAULT_BACKEND_ENABLED=%v, "+
 		"PROXY_DEFAULT_BACKEND_IP=%v, PROXY_DEFAULT_BACKEND_RTMP=%v, "+
-		"PROXY_DEFAULT_BACKEND_HTTP=%v, PROXY_DEFAULT_BACKEND_API=%v, "+
+		"PROXY_DEFAULT_BACKEND_HTTP=%v, PROXY_DEFAULT_BACKEND_HTTPS=%v, PROXY_DEFAULT_BACKEND_API=%v, "+
 		"PROXY_DEFAULT_BACKEND_RTC=%v, PROXY_DEFAULT_BACKEND_SRT=%v, "+
 		"PROXY_LOAD_BALANCER_TYPE=%v, PROXY_REDIS_HOST=%v, PROXY_REDIS_PORT=%v, "+
 		"PROXY_REDIS_PASSWORD=%v, PROXY_REDIS_DB=%v, PROXY_REDIS_KEY_PREFIX=%v, "+
 		"PROXY_ORIGIN_SERVER_TTL=%v, PROXY_HLS_SESSION_TTL=%v, PROXY_HOOKS_ON_PUBLISH=%v, "+
-		"PROXY_HOOKS_ON_UNPUBLISH=%v, PROXY_HOOKS_ON_PLAY=%v, PROXY_HOOKS_ON_STOP=%v",
+		"PROXY_HOOKS_ON_UNPUBLISH=%v, PROXY_HOOKS_ON_PLAY=%v, PROXY_HOOKS_ON_STOP=%v, "+
+		"PROXY_EDGE=%v, PROXY_EDGE_PROTOCOL=%v, "+
+		"PROXY_EDGE_FOLLOW_CLIENT=%v, PROXY_EDGE_VHOST=%v, PROXY_EDGE_GOP_CACHE=%v",
 		getEnv("GO_PPROF"),
 		getEnv("PROXY_FORCE_QUIT_TIMEOUT"), getEnv("PROXY_GRACE_QUIT_TIMEOUT"),
 		getEnv("PROXY_HTTP_API"), getEnv("PROXY_HTTP_SERVER"), getEnv("PROXY_RTMP_SERVER"),
 		getEnv("PROXY_WEBRTC_SERVER"), getEnv("PROXY_SRT_SERVER"),
 		getEnv("PROXY_SYSTEM_API"), getEnv("PROXY_STATIC_FILES"), getEnv("PROXY_DEFAULT_BACKEND_ENABLED"),
 		getEnv("PROXY_DEFAULT_BACKEND_IP"), getEnv("PROXY_DEFAULT_BACKEND_RTMP"),
-		getEnv("PROXY_DEFAULT_BACKEND_HTTP"), getEnv("PROXY_DEFAULT_BACKEND_API"),
+		getEnv("PROXY_DEFAULT_BACKEND_HTTP"), getEnv("PROXY_DEFAULT_BACKEND_HTTPS"), getEnv("PROXY_DEFAULT_BACKEND_API"),
 		getEnv("PROXY_DEFAULT_BACKEND_RTC"), getEnv("PROXY_DEFAULT_BACKEND_SRT"),
 		getEnv("PROXY_LOAD_BALANCER_TYPE"), getEnv("PROXY_REDIS_HOST"), getEnv("PROXY_REDIS_PORT"),
 		getEnv("PROXY_REDIS_PASSWORD"), getEnv("PROXY_REDIS_DB"), getEnv("PROXY_REDIS_KEY_PREFIX"),
 		getEnv("PROXY_ORIGIN_SERVER_TTL"), getEnv("PROXY_HLS_SESSION_TTL"), getEnv("PROXY_HOOKS_ON_PUBLISH"),
 		getEnv("PROXY_HOOKS_ON_UNPUBLISH"), getEnv("PROXY_HOOKS_ON_PLAY"), getEnv("PROXY_HOOKS_ON_STOP"),
+		getEnv("PROXY_EDGE"), getEnv("PROXY_EDGE_PROTOCOL"),
+		getEnv("PROXY_EDGE_FOLLOW_CLIENT"), getEnv("PROXY_EDGE_VHOST"), getEnv("PROXY_EDGE_GOP_CACHE"),
 	)
 }
 
@@ -368,7 +413,12 @@ func (e *proxyEnvironment) validate() error {
 	if err := e.validateHooks(); err != nil {
 		return err
 	}
-	return e.validateHTTPAPIAuth()
+
+	if err := e.validateHTTPAPIAuth(); err != nil {
+		return err
+	}
+
+	return e.validateEdge()
 }
 
 func (e *proxyEnvironment) validateHooks() error {
@@ -395,6 +445,28 @@ func (e *proxyEnvironment) validateHTTPAPIAuth() error {
 	}
 	if e.HttpAPIAuthToken() == "" {
 		return errors.Errorf("PROXY_HTTP_API_AUTH_TOKEN is required for bearer authentication")
+	}
+
+	return nil
+}
+
+func (e *proxyEnvironment) validateEdge() error {
+	for _, key := range []string{"PROXY_EDGE", "PROXY_EDGE_FOLLOW_CLIENT", "PROXY_EDGE_GOP_CACHE"} {
+		if value := getEnv(key); value != "on" && value != "off" {
+			return errors.Errorf("invalid %v=%v, must be on or off", key, value)
+		}
+	}
+
+	switch protocol := e.EdgeProtocol(); protocol {
+	case "rtmp", "flv", "flvs":
+	default:
+		return errors.Errorf("invalid PROXY_EDGE_PROTOCOL=%v, must be rtmp, flv or flvs", protocol)
+	}
+
+	// The vhost goes into the upstream tcUrl and the Host header, so it is a
+	// bare host name: no port, path, query or space.
+	if vhost := e.EdgeVhost(); strings.ContainsAny(vhost, ":/?#&= \t") {
+		return errors.Errorf("invalid PROXY_EDGE_VHOST=%v, must be a host name without port or path", vhost)
 	}
 
 	return nil

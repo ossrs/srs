@@ -116,22 +116,20 @@ public:
     }
 };
 
-// Mock live source for testing how SrsRtmpConn::process_publish_message() feeds the source.
-class MockLiveSourceForPublishMessage : public MockLiveSource
+// Mock RTMP source for testing how SrsRtmpConn::process_publish_message() feeds the source.
+class MockRtmpSourceForPublishMessage : public MockRtmpSource
 {
 public:
     int on_aggregate_count_;
     int on_meta_data_count_;
-    int on_edge_proxy_publish_count_;
 
 public:
-    MockLiveSourceForPublishMessage();
-    virtual ~MockLiveSourceForPublishMessage();
+    MockRtmpSourceForPublishMessage();
+    virtual ~MockRtmpSourceForPublishMessage();
 
 public:
     virtual srs_error_t on_aggregate(SrsRtmpCommonMessage *msg);
     virtual srs_error_t on_meta_data(SrsRtmpCommonMessage *msg, SrsOnMetaDataPacket *metadata);
-    virtual srs_error_t on_edge_proxy_publish(SrsRtmpCommonMessage *msg);
 };
 
 // Mock config for testing the origin cluster redirect and the socket options of SrsRtmpConn.

@@ -85,19 +85,20 @@ func fakeEnvWithDefaults() *envfakes.FakeProxyEnvironment {
 
 // bootstrapFakes bundles the fakes installed by withAllFakes for assertions.
 type bootstrapFakes struct {
-	env          *envfakes.FakeProxyEnvironment
-	signal       *fakeSignalHandler
-	lbMemory     *lbfakes.FakeOriginLoadBalancer
-	lbRedis      *lbfakes.FakeOriginLoadBalancer
-	rtmp         *proxyfakes.FakeRTMPProxyServer
-	webrtc       *proxyfakes.FakeWebRTCProxyServer
-	httpAPI      *proxyfakes.FakeHTTPAPIProxyServer
-	srt          *fakeProxyServer
-	systemAPI    *fakeProxyServer
-	httpStream   *proxyfakes.FakeHTTPStreamProxyServer
-	memoryCalls  atomic.Int32
-	redisCalls   atomic.Int32
-	rtcInHTTPAPI atomic.Value // proxy.WebRTCProxyServer instance passed to newHTTPAPIProxyServer
+	env              *envfakes.FakeProxyEnvironment
+	signal           *fakeSignalHandler
+	lbMemory         *lbfakes.FakeOriginLoadBalancer
+	lbRedis          *lbfakes.FakeOriginLoadBalancer
+	rtmp             *proxyfakes.FakeRTMPProxyServer
+	webrtc           *proxyfakes.FakeWebRTCProxyServer
+	httpAPI          *proxyfakes.FakeHTTPAPIProxyServer
+	srt              *fakeProxyServer
+	systemAPI        *fakeProxyServer
+	httpStream       *proxyfakes.FakeHTTPStreamProxyServer
+	memoryCalls      atomic.Int32
+	redisCalls       atomic.Int32
+	rtcInHTTPAPI     atomic.Value // proxy.WebRTCProxyServer instance passed to newHTTPAPIProxyServer
+	rtmpInHTTPStream atomic.Value // proxy.RTMPProxyServer instance passed to newHTTPStreamProxyServer
 }
 
 // withAllFakes returns a functional option that swaps every seam for a fake.
@@ -134,7 +135,8 @@ func withAllFakes(e *envfakes.FakeProxyEnvironment) (func(*proxyBootstrap), *boo
 		}
 		b.newSRSSRTProxyServer = func(env.ProxyEnvironment, lb.OriginLoadBalancer) proxyServer { return f.srt }
 		b.newSystemAPI = func(env.ProxyEnvironment, lb.OriginLoadBalancer, time.Duration) proxyServer { return f.systemAPI }
-		b.newHTTPStreamProxyServer = func(env.ProxyEnvironment, lb.OriginLoadBalancer, time.Duration) proxy.HTTPStreamProxyServer {
+		b.newHTTPStreamProxyServer = func(_ env.ProxyEnvironment, _ lb.OriginLoadBalancer, _ time.Duration, rtmp proxy.RTMPProxyServer) proxy.HTTPStreamProxyServer {
+			f.rtmpInHTTPStream.Store(rtmp)
 			return f.httpStream
 		}
 	}
@@ -222,7 +224,7 @@ func TestNewProxyBootstrap_DefaultsConstructRealInstances(t *testing.T) {
 	if got := b.newSystemAPI(e, loadBalancer, time.Second); got == nil {
 		t.Error("newSystemAPI default returned nil")
 	}
-	if got := b.newHTTPStreamProxyServer(e, loadBalancer, time.Second); got == nil {
+	if got := b.newHTTPStreamProxyServer(e, loadBalancer, time.Second, proxy.NewRTMPProxyServer(e, loadBalancer)); got == nil {
 		t.Error("newHTTPStreamProxyServer default returned nil")
 	}
 }
@@ -639,5 +641,23 @@ func TestStart_AbsorbsErrorWhenContextCancelled(t *testing.T) {
 	err := b.Start(context.Background())
 	if err != nil {
 		t.Errorf("Start should swallow error after ctx cancel, got: %v", err)
+	}
+}
+
+// The RTMP server owns the edge hubs, which the HTTP stream server shares.
+func TestStartServers_HTTPStreamReceivesRTMPInstance(t *testing.T) {
+	opt, f := withAllFakes(fakeEnvWithDefaults())
+	b := NewProxyBootstrap(opt).(*proxyBootstrap)
+
+	if err := runStartServersUntilCancel(t, b, f.env, f.lbMemory); err != nil {
+		t.Fatalf("startServers: %v", err)
+	}
+
+	rtmp := f.rtmpInHTTPStream.Load()
+	if rtmp == nil {
+		t.Fatal("newHTTPStreamProxyServer was not invoked with an RTMP instance")
+	}
+	if rtmp.(proxy.RTMPProxyServer) != f.rtmp {
+		t.Error("HTTP stream received a different RTMP instance than newRTMPProxyServer returned")
 	}
 }

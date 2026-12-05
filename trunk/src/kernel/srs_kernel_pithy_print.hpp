@@ -143,7 +143,6 @@ public:
     static SrsPithyPrint *create_encoder();
     static SrsPithyPrint *create_exec();
     static SrsPithyPrint *create_ingester();
-    static SrsPithyPrint *create_edge();
     static SrsPithyPrint *create_caster();
     static SrsPithyPrint *create_http_stream();
     static SrsPithyPrint *create_http_stream_cache();

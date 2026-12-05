@@ -63,6 +63,7 @@ type OriginServer struct {
 	RTMP      []string `json:"rtmp,omitempty"`
 	// The HTTP stream endpoints, not the HTTP API.
 	HTTP      []string  `json:"http,omitempty"`
+	HTTPS     []string  `json:"https,omitempty"`
 	API       []string  `json:"api,omitempty"`
 	SRT       []string  `json:"srt,omitempty"`
 	RTC       []string  `json:"rtc,omitempty"`
@@ -71,6 +72,14 @@ type OriginServer struct {
 
 func (v *OriginServer) ID() string {
 	return fmt.Sprintf("%v-%v-%v", v.ServerID, v.ServiceID, v.PID)
+}
+
+func originIDs(servers []*OriginServer) []string {
+	var ids []string
+	for _, server := range servers {
+		ids = append(ids, server.ID())
+	}
+	return ids
 }
 
 func (v *OriginServer) String() string {
@@ -91,6 +100,9 @@ func (v *OriginServer) Format(f fmt.State, c rune) {
 			}
 			if len(v.HTTP) > 0 {
 				sb.WriteString(fmt.Sprintf(", http=[%v]", strings.Join(v.HTTP, ",")))
+			}
+			if len(v.HTTPS) > 0 {
+				sb.WriteString(fmt.Sprintf(", https=[%v]", strings.Join(v.HTTPS, ",")))
 			}
 			if len(v.API) > 0 {
 				sb.WriteString(fmt.Sprintf(", api=[%v]", strings.Join(v.API, ",")))
@@ -172,8 +184,18 @@ type HLSService interface {
 type OriginService interface {
 	// Called for each registration or heartbeat of an origin server.
 	Update(ctx context.Context, server *OriginServer) error
+	// Returns the origin picked for the stream, or picks one when there is none or the picked
+	// origin is past its TTL.
 	Pick(ctx context.Context, streamURL string) (*OriginServer, error)
+	// Picks another origin for the stream after the failed ones could not be reached. If the stream
+	// is already picked to another live origin, returns that one, so every caller moves to the
+	// same origin.
+	Repick(ctx context.Context, streamURL string, failed []*OriginServer) (*OriginServer, error)
 }
+
+// The dial of an origin failed, so the origin got nothing. Only such an origin
+// is re-picked: one that answers may still hold the stream's publisher.
+var ErrOriginUnreachable = errors.New("origin unreachable")
 
 type RTCService interface {
 	// Stores a new session, and fails when its ufrag is taken.

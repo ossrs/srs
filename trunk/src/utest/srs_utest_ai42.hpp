@@ -36,8 +36,8 @@ static const uint8_t flv_utest_avc_inter[] = {0x27, 0x01, 0x00, 0x00, 0x00, 0x00
 static const uint8_t flv_utest_aac_sh[] = {0xaf, 0x00, 0x12, 0x10};
 static const uint8_t flv_utest_aac_frame[] = {0xaf, 0x01, 0x21, 0x11, 0x45, 0x00};
 
-// The pithy print stages, with one stage set to print at each call, so its line, such as the kbps line of an edge pull
-// or push, is logged at once, not after the configured 10s. Objects of the stage must be made inside the scope.
+// The pithy print stages, with one stage set to print at each call, so its line, such as the kbps line of a forwarder,
+// is logged at once, not after the configured 10s. Objects of the stage must be made inside the scope.
 class PithyPrintAtOnceScope
 {
 public:
@@ -121,9 +121,8 @@ public:
     }
 };
 
-// An HTTP server on a random local port for one request, such as an HTTP-FLV origin for an edge or a heartbeat
-// collector: it keeps the request, answers with reply_, the response header and as much of the body as the test
-// wants, then closes.
+// An HTTP server on a random local port for one request, such as a heartbeat collector: it keeps the request,
+// answers with reply_, the response header and as much of the body as the test wants, then closes.
 class HttpUtestOneReplyServer : public SrsHttpTestServer
 {
 public:

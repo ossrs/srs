@@ -46,15 +46,12 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPublisher)
     // Mock all interface dependencies
     SrsUniquePtr<MockAppConfig> mock_config(new MockAppConfig());
     SrsUniquePtr<MockConnectionManager> mock_manager(new MockConnectionManager());
-    SrsUniquePtr<MockLiveSourceManager> mock_sources(new MockLiveSourceManager());
+    SrsUniquePtr<MockRtmpSourceManager> mock_sources(new MockRtmpSourceManager());
     SrsUniquePtr<MockStreamPublishTokenManager> mock_tokens(new MockStreamPublishTokenManager());
     SrsUniquePtr<MockAppStatistic> mock_stat(new MockAppStatistic());
     SrsUniquePtr<MockHttpHooks> mock_hooks(new MockHttpHooks());
     SrsUniquePtr<MockRtcSourceManager> mock_rtc_sources(new MockRtcSourceManager());
     SrsUniquePtr<MockSrtSourceManager> mock_srt_sources(new MockSrtSourceManager());
-#ifdef SRS_RTSP
-    SrsUniquePtr<MockRtspSourceManager> mock_rtsp_sources(new MockRtspSourceManager());
-#endif
     MockRtmpServer *mock_rtmp_server = new MockRtmpServer();
     MockSecurity *mock_security = new MockSecurity();
 
@@ -73,15 +70,12 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPublisher)
 
     conn->config_ = mock_config.get();
     conn->manager_ = mock_manager.get();
-    conn->live_sources_ = mock_sources.get();
+    conn->rtmp_sources_ = mock_sources.get();
     conn->stream_publish_tokens_ = mock_tokens.get();
     conn->stat_ = mock_stat.get();
     conn->hooks_ = mock_hooks.get();
     conn->rtc_sources_ = mock_rtc_sources.get();
     conn->srt_sources_ = mock_srt_sources.get();
-#ifdef SRS_RTSP
-    conn->rtsp_sources_ = mock_rtsp_sources.get();
-#endif
     conn->assemble();
 
     srs_freep(conn->rtmp_);
@@ -110,11 +104,10 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPublisher)
         EXPECT_EQ(0, req->duration_);
         EXPECT_TRUE(NULL == req->args_);
         EXPECT_STREQ("rtmp", req->protocol_.c_str());
-        EXPECT_FALSE(conn->info_->edge_);
     }
 
     // Create an RTMP audio message to feed consumer.
-    MockLiveSource *mock_source = dynamic_cast<MockLiveSource *>(mock_sources->mock_source_.get());
+    MockRtmpSource *mock_source = dynamic_cast<MockRtmpSource *>(mock_sources->mock_source_.get());
     if (true) {
         // Create a real AAC audio message with proper format.
         // AAC audio format in RTMP/FLV:
@@ -211,15 +204,12 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPlayer)
     // Mock all interface dependencies
     SrsUniquePtr<MockAppConfig> mock_config(new MockAppConfig());
     SrsUniquePtr<MockConnectionManager> mock_manager(new MockConnectionManager());
-    SrsUniquePtr<MockLiveSourceManager> mock_sources(new MockLiveSourceManager());
+    SrsUniquePtr<MockRtmpSourceManager> mock_sources(new MockRtmpSourceManager());
     SrsUniquePtr<MockStreamPublishTokenManager> mock_tokens(new MockStreamPublishTokenManager());
     SrsUniquePtr<MockAppStatistic> mock_stat(new MockAppStatistic());
     SrsUniquePtr<MockHttpHooks> mock_hooks(new MockHttpHooks());
     SrsUniquePtr<MockRtcSourceManager> mock_rtc_sources(new MockRtcSourceManager());
     SrsUniquePtr<MockSrtSourceManager> mock_srt_sources(new MockSrtSourceManager());
-#ifdef SRS_RTSP
-    SrsUniquePtr<MockRtspSourceManager> mock_rtsp_sources(new MockRtspSourceManager());
-#endif
     MockRtmpServer *mock_rtmp_server = new MockRtmpServer();
     MockSecurity *mock_security = new MockSecurity();
 
@@ -246,15 +236,12 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPlayer)
 
     conn->config_ = mock_config.get();
     conn->manager_ = mock_manager.get();
-    conn->live_sources_ = mock_sources.get();
+    conn->rtmp_sources_ = mock_sources.get();
     conn->stream_publish_tokens_ = mock_tokens.get();
     conn->stat_ = mock_stat.get();
     conn->hooks_ = mock_hooks.get();
     conn->rtc_sources_ = mock_rtc_sources.get();
     conn->srt_sources_ = mock_srt_sources.get();
-#ifdef SRS_RTSP
-    conn->rtsp_sources_ = mock_rtsp_sources.get();
-#endif
     conn->assemble();
 
     srs_freep(conn->rtmp_);
@@ -283,7 +270,6 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPlayer)
         EXPECT_EQ(0, req->duration_);
         EXPECT_TRUE(NULL == req->args_);
         EXPECT_STREQ("rtmp", req->protocol_.c_str());
-        EXPECT_FALSE(conn->info_->edge_);
     }
 
     // Create an RTMP audio message to feed consumer.
@@ -312,7 +298,7 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPlayer)
         }
 
         // Feed audio to source.
-        SrsLiveSource *source = mock_sources->mock_source_.get();
+        SrsRtmpSource *source = mock_sources->mock_source_.get();
         HELPER_EXPECT_SUCCESS(source->on_audio(msg));
 
         // Wait for consumer to process the message.
@@ -353,7 +339,7 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPlayer)
         }
 
         // Feed video to source.
-        SrsLiveSource *source = mock_sources->mock_source_.get();
+        SrsRtmpSource *source = mock_sources->mock_source_.get();
         HELPER_EXPECT_SUCCESS(source->on_video(msg));
 
         // Wait for consumer to process the message.

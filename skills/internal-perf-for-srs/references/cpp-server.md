@@ -1,6 +1,6 @@
 # C++ Media Server Performance
 
-The C++ media server is the SRS origin and edge server in `trunk/`, one process on one thread of ST coroutines. It is the default target: every tool runs it without a `-target` flag, or with `-target srs`. This file adds to the shared rules, tools and workflows of [SKILL.md](../SKILL.md) what is the C++ server's own.
+The C++ media server is the SRS origin server in `trunk/`, one process on one thread of ST coroutines. It is the default target: every tool runs it without a `-target` flag, or with `-target srs`. This file adds to the shared rules, tools and workflows of [SKILL.md](../SKILL.md) what is the C++ server's own.
 
 ## Tools
 
@@ -20,7 +20,7 @@ The C++ media server is the SRS origin and edge server in `trunk/`, one process 
 
 - **SRS:** `srs-perf-srs`, `./objs/srs -e` from `srs-perf:local` with the scenario's `cmd/perf/env/<scenario>.env`, on vCPU 1, since SRS is one thread. It runs `--privileged` for `perf`, with `--ulimit nofile=1048576` and the local port range 10000 to 65535, so 40,000 players fit on `127.0.0.1`; the UDP buffers `net.core.rmem_max`, `wmem_max`, `rmem_default` and `wmem_default` are 16 MB.
 - **Load:** `srs-perf-load` on vCPUs 2–9, eight worker processes of `bin/srs-perf`. It shares the SRS container's pid and network namespaces, so it sees SRS as pid 1 and dials `127.0.0.1`, and runs with `--cgroupns host` to read SRS's cgroup.
-- **Extra servers:** a scenario with `<scenario>-forward.env` or `<scenario>-edge.env`, such as `delays`, starts a forward target or an edge SRS in the SRS container's network namespace, on the load cores, so the measured SRS keeps its own core.
+- **Extra servers:** a scenario with `<scenario>-forward.env`, such as `delays`, starts a forward target SRS in the SRS container's network namespace, on the load cores, so the measured SRS keeps its own core.
 - **Core calibration:** the Mac's 10 vCPUs mix performance and efficiency cores, and macOS may move SRS's vCPU to a slower core when the load is busy. `make perf-env-check` times a fixed CPU loop on vCPU 1 with the load cores idle and then busy ([scripts/perf-cpu-loop.sh](../scripts/perf-cpu-loop.sh), [scripts/perf-cpu-busy.sh](../scripts/perf-cpu-busy.sh)); a gap over 10% marks a run noisy. On the M4 Mac of the verified runs it reads 74% to 83% at every check, so every run there is noisy, and a change's verdict is an A/B.
 
 ## Scenarios
@@ -45,7 +45,7 @@ Each has its SRS env in `cmd/perf/env/<scenario>.env`. Unless noted, it is one R
 - `rtmp-pub`: N RTMP publishers, no player.
 - `whip-pub`: N WHIP publishers, no player. Each publisher holds about 2.5 MB of SRS RSS and as much in the load tool, so at its 2,000 cap the holds run the 8 GB Docker VM out of memory: run it as `perf-run.sh -scenario whip-pub -cap 1000`.
 - `many-streams`: N streams, each with one RTMP publisher and two RTMP players.
-- `delays`: the delay probes of C7, not capacity. It measures the RTMP pause and unpause time (until `NetStream.Pause.Notify`), and the lag added by a forward target (`delays-forward.env`) and an edge (`delays-edge.env`).
+- `delays`: the delay probes of C7, not capacity. It measures the RTMP pause and unpause time (until `NetStream.Pause.Notify`), and the lag added by a forward target (`delays-forward.env`).
 
 ## Measuring
 
@@ -114,7 +114,7 @@ A change can be real without raising the capacity, so compare the profiles at th
 ### Ranking
 
 1. Take the 90% profile hold of the latest run; use the 50% profile hold to confirm the cost grows with the load.
-2. Charge each libc and kernel symbol to its SRS caller from the caller tree, and group symbols into the SRS code path that owns them, such as packet copying in `SrsLiveConsumer::enqueue` or message sending in `SrsRtmpConn::do_playing`.
+2. Charge each libc and kernel symbol to its SRS caller from the caller tree, and group symbols into the SRS code path that owns them, such as packet copying in `SrsRtmpConsumer::enqueue` or message sending in `SrsRtmpConn::do_playing`.
 3. Rank the code paths by absolute cost: their total self share times the window mean of SRS CPU in the 90% measuring hold.
 4. Name the SRS files and functions of each code path, and the syscalls it makes.
 5. The top bottleneck is the #1 code path that SRS can reasonably change. The kernel, syscalls already batched, and crypto in RTC are not; libsrt's own cost in `srt-srt` belongs to libsrt, not SRS.
@@ -150,7 +150,7 @@ Every scenario was verified with SRS 8.0.62 in October 2026, on the CBR source, 
 | `rtmp-pub` | 1,280 | `_st_epoll_dispatch` 27.5% self; half the publishers' reads `EAGAIN`, each with two `epoll_ctl` |
 | `whip-pub` | 1,000 with `-cap 1000`, by memory | SRTP unprotect (SHA-1 7.3%), `cfree` 6.3%, `SrsRtcConnection::find_publisher` 5.5% self per packet, NACK checks about 4% |
 | `many-streams` | 640 streams | `_st_epoll_dispatch` 50.3% self with the same `EAGAIN` reads; SRS symbols each under 1.2% |
-| `delays` | probe, no capacity | Pause 0.3 ms; unpause 261 ms (the paused consumer's 500ms sleep); added lag: forward 221 ms, edge play 1 ms, edge publish 220 ms (the 500ms receive timeout) |
+| `delays` | probe, no capacity | Pause 0.3 ms; unpause 261 ms (the paused consumer's 500ms sleep); added lag: forward 221 ms (the 500ms receive timeout) |
 
 ## Start a Round
 

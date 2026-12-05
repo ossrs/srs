@@ -30,7 +30,7 @@ using namespace std;
 #include <srs_utest_manual_protocol.hpp>
 
 // Mock request implementation
-MockEdgeRequest::MockEdgeRequest(std::string vhost, std::string app, std::string stream)
+MockStreamRequest::MockStreamRequest(std::string vhost, std::string app, std::string stream)
 {
     vhost_ = vhost;
     app_ = app;
@@ -49,14 +49,14 @@ MockEdgeRequest::MockEdgeRequest(std::string vhost, std::string app, std::string
     ip_ = "127.0.0.1";
 }
 
-MockEdgeRequest::~MockEdgeRequest()
+MockStreamRequest::~MockStreamRequest()
 {
     srs_freep(args_);
 }
 
-ISrsRequest *MockEdgeRequest::copy()
+ISrsRequest *MockStreamRequest::copy()
 {
-    MockEdgeRequest *req = new MockEdgeRequest(vhost_, app_, stream_);
+    MockStreamRequest *req = new MockStreamRequest(vhost_, app_, stream_);
     req->tcUrl_ = tcUrl_;
     req->pageUrl_ = pageUrl_;
     req->swfUrl_ = swfUrl_;
@@ -71,7 +71,7 @@ ISrsRequest *MockEdgeRequest::copy()
     return req;
 }
 
-std::string MockEdgeRequest::get_stream_url()
+std::string MockStreamRequest::get_stream_url()
 {
     if (vhost_ == "__defaultVhost__" || vhost_.empty()) {
         return "/" + app_ + "/" + stream_;
@@ -80,1497 +80,67 @@ std::string MockEdgeRequest::get_stream_url()
     }
 }
 
-void MockEdgeRequest::update_auth(ISrsRequest *req)
+void MockStreamRequest::update_auth(ISrsRequest *req)
 {
 }
 
-void MockEdgeRequest::strip()
+void MockStreamRequest::strip()
 {
 }
 
-ISrsRequest *MockEdgeRequest::as_http()
+ISrsRequest *MockStreamRequest::as_http()
 {
     return this;
 }
 
-// MockEdgeConfig implementation
-MockEdgeConfig::MockEdgeConfig()
+// MockStreamConfig implementation
+MockStreamConfig::MockStreamConfig()
 {
-    edge_origin_directive_ = NULL;
-    edge_transform_vhost_ = "";
     chunk_size_ = 60000;
 }
 
-MockEdgeConfig::~MockEdgeConfig()
+MockStreamConfig::~MockStreamConfig()
 {
-    reset();
 }
 
-void MockEdgeConfig::reset()
-{
-    srs_freep(edge_origin_directive_);
-}
-
-SrsConfDirective *MockEdgeConfig::get_vhost_edge_origin(std::string vhost)
-{
-    return edge_origin_directive_;
-}
-
-std::string MockEdgeConfig::get_vhost_edge_transform_vhost(std::string vhost)
-{
-    return edge_transform_vhost_;
-}
-
-int MockEdgeConfig::get_chunk_size(std::string vhost)
+int MockStreamConfig::get_chunk_size(std::string vhost)
 {
     return chunk_size_;
 }
 
-srs_utime_t MockEdgeConfig::get_vhost_edge_origin_connect_timeout(std::string vhost)
-{
-    return 3 * SRS_UTIME_SECONDS;
-}
-
-srs_utime_t MockEdgeConfig::get_vhost_edge_origin_stream_timeout(std::string vhost)
-{
-    return 30 * SRS_UTIME_SECONDS;
-}
-
-std::string MockEdgeConfig::get_dvr_path(std::string vhost)
+std::string MockStreamConfig::get_dvr_path(std::string vhost)
 {
     return "./[vhost]/[app]/[stream]/[2006]/[01]/[02]/[15].[04].[05].[999].flv";
 }
 
-int MockEdgeConfig::get_dvr_time_jitter(std::string vhost)
+int MockStreamConfig::get_dvr_time_jitter(std::string vhost)
 {
     return 0; // SrsRtmpJitterAlgorithmOFF
 }
 
-bool MockEdgeConfig::get_dvr_wait_keyframe(std::string vhost)
+bool MockStreamConfig::get_dvr_wait_keyframe(std::string vhost)
 {
     return true;
 }
 
-bool MockEdgeConfig::get_dvr_enabled(std::string vhost)
+bool MockStreamConfig::get_dvr_enabled(std::string vhost)
 {
     return true;
 }
 
-srs_utime_t MockEdgeConfig::get_dvr_duration(std::string vhost)
+srs_utime_t MockStreamConfig::get_dvr_duration(std::string vhost)
 {
     return 30 * SRS_UTIME_SECONDS;
 }
 
-SrsConfDirective *MockEdgeConfig::get_dvr_apply(std::string vhost)
+SrsConfDirective *MockStreamConfig::get_dvr_apply(std::string vhost)
 {
     return NULL;
 }
 
-std::string MockEdgeConfig::get_dvr_plan(std::string vhost)
+std::string MockStreamConfig::get_dvr_plan(std::string vhost)
 {
     return "session";
-}
-
-// MockEdgeAppFactory implementation
-MockEdgeAppFactory::MockEdgeAppFactory()
-{
-    mock_client_ = NULL;
-}
-
-MockEdgeAppFactory::~MockEdgeAppFactory()
-{
-    // Don't delete mock_client_ here, it will be managed by the test
-}
-
-ISrsBasicRtmpClient *MockEdgeAppFactory::create_rtmp_client(std::string url, srs_utime_t cto, srs_utime_t sto)
-{
-    // Return the pre-configured mock client
-    return mock_client_;
-}
-
-MockEdgeForwarderFactory::MockEdgeForwarderFactory()
-{
-    coroutine_start_error_ = srs_success;
-}
-
-MockEdgeForwarderFactory::~MockEdgeForwarderFactory()
-{
-    srs_freep(coroutine_start_error_);
-}
-
-ISrsBasicRtmpClient *MockEdgeForwarderFactory::create_rtmp_client(std::string url, srs_utime_t cto, srs_utime_t sto)
-{
-    MockRtmpClientForForwarder *client = new MockRtmpClientForForwarder();
-    client->url_ = url;
-    urls_.push_back(url);
-
-    for (int i = 0; i < (int)down_.size(); i++) {
-        if (url.find("rtmp://" + down_.at(i) + "/") == 0) {
-            client->connect_error_ = srs_error_new(ERROR_SOCKET_CONNECT, "mock origin %s down", down_.at(i).c_str());
-        }
-    }
-    if (!refuse_.empty() && url.find("rtmp://" + refuse_ + "/") == 0) {
-        client->publish_error_ = srs_error_new(ERROR_SYSTEM_STREAM_BUSY, "mock origin %s refuses", refuse_.c_str());
-    }
-
-    return client;
-}
-
-ISrsCoroutine *MockEdgeForwarderFactory::create_coroutine(const std::string &name, ISrsCoroutineHandler *handler, SrsContextId cid)
-{
-    MockCoroutineForForwarder *trd = new MockCoroutineForForwarder(0);
-    trd->start_error_ = srs_error_copy(coroutine_start_error_);
-    return trd;
-}
-
-// Test SrsEdgeRtmpUpstream::connect() - major use scenario
-// This test covers the typical edge server connecting to origin server scenario:
-// 1. Edge server receives a play request
-// 2. Uses load balancer to select an origin server
-// 3. Connects to the origin server via RTMP
-// 4. Plays the stream from origin
-//
-// This test uses mocks to avoid needing a real RTMP server.
-VOID TEST(EdgeRtmpUpstreamTest, ConnectToOriginWithLoadBalancing)
-{
-    srs_error_t err;
-
-    // Create mock request for edge pull
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "livestream"));
-    req->host_ = "192.168.1.100";
-    req->param_ = "?token=abc123";
-
-    // Create mock config with origin servers
-    SrsUniquePtr<MockEdgeConfig> config(new MockEdgeConfig());
-    config->edge_origin_directive_ = new SrsConfDirective();
-    config->edge_origin_directive_->name_ = "origin";
-    config->edge_origin_directive_->args_.push_back("192.168.1.10:1935");
-    config->edge_origin_directive_->args_.push_back("192.168.1.11:1935");
-    config->edge_origin_directive_->args_.push_back("192.168.1.12:1935");
-    config->edge_transform_vhost_ = "origin.[vhost]";
-    config->chunk_size_ = 60000;
-
-    // Create mock RTMP client - use raw pointer since upstream will manage it
-    MockRtmpClient *mock_sdk = new MockRtmpClient();
-    mock_sdk->connect_error_ = srs_success;
-    mock_sdk->play_error_ = srs_success;
-
-    // Create mock app factory that returns our mock client
-    SrsUniquePtr<MockEdgeAppFactory> mock_factory(new MockEdgeAppFactory());
-    mock_factory->mock_client_ = mock_sdk;
-
-    // Create load balancer for round-robin selection
-    SrsUniquePtr<SrsLbRoundRobin> lb(new SrsLbRoundRobin());
-
-    // Create edge upstream (no redirect)
-    SrsUniquePtr<SrsEdgeRtmpUpstream> upstream(new SrsEdgeRtmpUpstream(""));
-
-    // Inject mock dependencies (private members are accessible in utests)
-    upstream->config_ = config.get();
-    upstream->app_factory_ = mock_factory.get();
-
-    // Test: Connect to origin with load balancing
-    err = upstream->connect(req.get(), lb.get());
-    HELPER_EXPECT_SUCCESS(err);
-
-    // Verify mock SDK was called
-    EXPECT_TRUE(mock_sdk->connect_called_);
-    EXPECT_TRUE(mock_sdk->play_called_);
-
-    // Verify load balancer selected first server
-    std::string selected_server;
-    int selected_port = 0;
-    upstream->selected(selected_server, selected_port);
-    EXPECT_STREQ("192.168.1.10", selected_server.c_str());
-    EXPECT_EQ(1935, selected_port);
-
-    // Verify the stream was played correctly
-    EXPECT_STREQ("livestream", mock_sdk->play_stream_.c_str());
-
-    // Note: mock_sdk will be deleted by upstream destructor via srs_freep(sdk_)
-}
-
-// MockEdgeHttpClient implementation
-MockEdgeHttpClient::MockEdgeHttpClient()
-{
-    initialize_called_ = false;
-    get_called_ = false;
-    set_recv_timeout_called_ = false;
-    kbps_sample_called_ = false;
-    initialize_error_ = srs_success;
-    get_error_ = srs_success;
-    mock_response_ = NULL;
-    schema_ = "";
-    host_ = "";
-    port_ = 0;
-    path_ = "";
-    kbps_label_ = "";
-    kbps_age_ = 0;
-}
-
-MockEdgeHttpClient::~MockEdgeHttpClient()
-{
-    // Don't free mock_response_ here, it will be managed by the caller
-}
-
-srs_error_t MockEdgeHttpClient::initialize(std::string schema, std::string h, int p, srs_utime_t tm)
-{
-    initialize_called_ = true;
-    schema_ = schema;
-    host_ = h;
-    port_ = p;
-    return srs_error_copy(initialize_error_);
-}
-
-srs_error_t MockEdgeHttpClient::get(std::string path, std::string req, ISrsHttpMessage **ppmsg)
-{
-    get_called_ = true;
-    path_ = path;
-    if (ppmsg && mock_response_) {
-        *ppmsg = mock_response_;
-    }
-    return srs_error_copy(get_error_);
-}
-
-srs_error_t MockEdgeHttpClient::post(std::string path, std::string req, ISrsHttpMessage **ppmsg)
-{
-    return srs_success;
-}
-
-void MockEdgeHttpClient::set_recv_timeout(srs_utime_t tm)
-{
-    set_recv_timeout_called_ = true;
-}
-
-void MockEdgeHttpClient::kbps_sample(const char *label, srs_utime_t age)
-{
-    kbps_sample_called_ = true;
-    kbps_label_ = label;
-    kbps_age_ = age;
-}
-
-// MockEdgeHttpMessage implementation
-MockEdgeHttpMessage::MockEdgeHttpMessage()
-{
-    status_code_ = 200;
-    header_ = new SrsHttpHeader();
-    body_reader_ = NULL;
-}
-
-MockEdgeHttpMessage::~MockEdgeHttpMessage()
-{
-    srs_freep(header_);
-    // Don't free body_reader_ here, it's managed externally
-}
-
-uint8_t MockEdgeHttpMessage::message_type()
-{
-    return 0;
-}
-
-uint8_t MockEdgeHttpMessage::method()
-{
-    return 0;
-}
-
-uint16_t MockEdgeHttpMessage::status_code()
-{
-    return status_code_;
-}
-
-std::string MockEdgeHttpMessage::method_str()
-{
-    return "GET";
-}
-
-bool MockEdgeHttpMessage::is_http_get()
-{
-    return true;
-}
-
-bool MockEdgeHttpMessage::is_http_put()
-{
-    return false;
-}
-
-bool MockEdgeHttpMessage::is_http_post()
-{
-    return false;
-}
-
-bool MockEdgeHttpMessage::is_http_delete()
-{
-    return false;
-}
-
-bool MockEdgeHttpMessage::is_http_options()
-{
-    return false;
-}
-
-std::string MockEdgeHttpMessage::uri()
-{
-    return "";
-}
-
-std::string MockEdgeHttpMessage::url()
-{
-    return "";
-}
-
-std::string MockEdgeHttpMessage::host()
-{
-    return "";
-}
-
-std::string MockEdgeHttpMessage::path()
-{
-    return "";
-}
-
-std::string MockEdgeHttpMessage::query()
-{
-    return "";
-}
-
-std::string MockEdgeHttpMessage::ext()
-{
-    return "";
-}
-
-srs_error_t MockEdgeHttpMessage::body_read_all(std::string &body)
-{
-    return srs_success;
-}
-
-ISrsHttpResponseReader *MockEdgeHttpMessage::body_reader()
-{
-    return body_reader_;
-}
-
-int64_t MockEdgeHttpMessage::content_length()
-{
-    return -1;
-}
-
-std::string MockEdgeHttpMessage::query_get(std::string key)
-{
-    return "";
-}
-
-SrsHttpHeader *MockEdgeHttpMessage::header()
-{
-    return header_;
-}
-
-bool MockEdgeHttpMessage::is_jsonp()
-{
-    return false;
-}
-
-bool MockEdgeHttpMessage::is_keep_alive()
-{
-    return false;
-}
-
-std::string MockEdgeHttpMessage::parse_rest_id(std::string pattern)
-{
-    return "";
-}
-
-// MockEdgeFileReader implementation
-MockEdgeFileReader::MockEdgeFileReader(const char *data, int size)
-{
-    data_ = new char[size];
-    memcpy(data_, data, size);
-    size_ = size;
-    pos_ = 0;
-}
-
-MockEdgeFileReader::~MockEdgeFileReader()
-{
-    srs_freepa(data_);
-}
-
-srs_error_t MockEdgeFileReader::open(std::string p)
-{
-    return srs_success;
-}
-
-void MockEdgeFileReader::close()
-{
-}
-
-bool MockEdgeFileReader::is_open()
-{
-    return true;
-}
-
-int64_t MockEdgeFileReader::tellg()
-{
-    return pos_;
-}
-
-void MockEdgeFileReader::skip(int64_t size)
-{
-    pos_ += size;
-}
-
-int64_t MockEdgeFileReader::seek2(int64_t offset)
-{
-    pos_ = offset;
-    return pos_;
-}
-
-int64_t MockEdgeFileReader::filesize()
-{
-    return size_;
-}
-
-srs_error_t MockEdgeFileReader::read(void *buf, size_t count, ssize_t *pnread)
-{
-    int available = size_ - pos_;
-    int to_read = (int)count;
-    if (to_read > available) {
-        to_read = available;
-    }
-
-    if (to_read > 0) {
-        memcpy(buf, data_ + pos_, to_read);
-        pos_ += to_read;
-    }
-
-    if (pnread) {
-        *pnread = to_read;
-    }
-
-    return srs_success;
-}
-
-srs_error_t MockEdgeFileReader::lseek(srs_off_t offset, int whence, srs_off_t *seeked)
-{
-    return srs_success;
-}
-
-// MockPublishEdge implementation
-MockPublishEdge::MockPublishEdge()
-{
-}
-
-MockPublishEdge::~MockPublishEdge()
-{
-}
-
-// MockEdgeFlvDecoder implementation
-MockEdgeFlvDecoder::MockEdgeFlvDecoder()
-{
-    initialize_called_ = false;
-    read_header_called_ = false;
-    read_previous_tag_size_called_ = false;
-}
-
-MockEdgeFlvDecoder::~MockEdgeFlvDecoder()
-{
-}
-
-srs_error_t MockEdgeFlvDecoder::initialize(ISrsReader *fr)
-{
-    initialize_called_ = true;
-    return srs_success;
-}
-
-srs_error_t MockEdgeFlvDecoder::read_header(char header[9])
-{
-    read_header_called_ = true;
-    // Write FLV header: 'FLV' + version(1) + flags(5) + header_size(4)
-    header[0] = 'F';
-    header[1] = 'L';
-    header[2] = 'V';
-    header[3] = 0x01; // version
-    header[4] = 0x05; // audio + video
-    header[5] = 0x00;
-    header[6] = 0x00;
-    header[7] = 0x00;
-    header[8] = 0x09; // header size
-    return srs_success;
-}
-
-srs_error_t MockEdgeFlvDecoder::read_tag_header(char *ptype, int32_t *pdata_size, uint32_t *ptime)
-{
-    return srs_success;
-}
-
-srs_error_t MockEdgeFlvDecoder::read_tag_data(char *data, int32_t size)
-{
-    return srs_success;
-}
-
-srs_error_t MockEdgeFlvDecoder::read_previous_tag_size(char previous_tag_size[4])
-{
-    read_previous_tag_size_called_ = true;
-    // Write previous tag size as 0
-    previous_tag_size[0] = 0x00;
-    previous_tag_size[1] = 0x00;
-    previous_tag_size[2] = 0x00;
-    previous_tag_size[3] = 0x00;
-    return srs_success;
-}
-
-// MockEdgeFlvAppFactory implementation
-MockEdgeFlvAppFactory::MockEdgeFlvAppFactory()
-{
-    mock_http_client_ = NULL;
-    mock_file_reader_ = NULL;
-    mock_flv_decoder_ = NULL;
-}
-
-MockEdgeFlvAppFactory::~MockEdgeFlvAppFactory()
-{
-    // Don't delete mock objects here, they will be managed by the test
-}
-
-ISrsHttpClient *MockEdgeFlvAppFactory::create_http_client()
-{
-    return mock_http_client_;
-}
-
-ISrsFileReader *MockEdgeFlvAppFactory::create_http_file_reader(ISrsHttpResponseReader *r)
-{
-    return mock_file_reader_;
-}
-
-ISrsFlvDecoder *MockEdgeFlvAppFactory::create_flv_decoder()
-{
-    return mock_flv_decoder_;
-}
-
-// Test SrsEdgeFlvUpstream::connect() - major use scenario
-// This test covers the typical edge server connecting to origin server via HTTP-FLV:
-// 1. Edge server receives a play request
-// 2. Uses load balancer to select an origin server
-// 3. Connects to the origin server via HTTP
-// 4. Gets the FLV stream from origin
-// 5. Initializes FLV decoder to read the stream
-//
-// This test uses mocks to avoid needing a real HTTP server.
-VOID TEST(EdgeFlvUpstreamTest, ConnectToOriginWithHttpFlv)
-{
-    srs_error_t err;
-
-    // Create mock request for edge pull
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "livestream"));
-    req->host_ = "192.168.1.100";
-    req->param_ = "?token=abc123";
-
-    // Create mock config with origin servers
-    SrsUniquePtr<MockEdgeConfig> config(new MockEdgeConfig());
-    config->edge_origin_directive_ = new SrsConfDirective();
-    config->edge_origin_directive_->name_ = "origin";
-    config->edge_origin_directive_->args_.push_back("192.168.1.10:8080");
-    config->edge_origin_directive_->args_.push_back("192.168.1.11:8080");
-
-    // Create mock HTTP response message
-    MockEdgeHttpMessage *mock_response = new MockEdgeHttpMessage();
-    mock_response->status_code_ = 200;
-
-    // Create mock HTTP client
-    MockEdgeHttpClient *mock_http_client = new MockEdgeHttpClient();
-    mock_http_client->initialize_error_ = srs_success;
-    mock_http_client->get_error_ = srs_success;
-    mock_http_client->mock_response_ = mock_response;
-
-    // Create mock file reader
-    MockEdgeFileReader *mock_file_reader = new MockEdgeFileReader("", 0);
-
-    // Create mock FLV decoder
-    MockEdgeFlvDecoder *mock_flv_decoder = new MockEdgeFlvDecoder();
-
-    // Create mock app factory that returns our mock objects
-    SrsUniquePtr<MockEdgeFlvAppFactory> mock_factory(new MockEdgeFlvAppFactory());
-    mock_factory->mock_http_client_ = mock_http_client;
-    mock_factory->mock_file_reader_ = mock_file_reader;
-    mock_factory->mock_flv_decoder_ = mock_flv_decoder;
-
-    // Create load balancer for round-robin selection
-    SrsUniquePtr<SrsLbRoundRobin> lb(new SrsLbRoundRobin());
-
-    // Create edge FLV upstream with http schema
-    SrsUniquePtr<SrsEdgeFlvUpstream> upstream(new SrsEdgeFlvUpstream("http"));
-
-    // Inject mock dependencies (private members are accessible in utests)
-    upstream->config_ = config.get();
-    upstream->app_factory_ = mock_factory.get();
-
-    // Test: Connect to origin with load balancing
-    err = upstream->connect(req.get(), lb.get());
-    HELPER_EXPECT_SUCCESS(err);
-
-    // Verify mock HTTP client was called
-    EXPECT_TRUE(mock_http_client->initialize_called_);
-    EXPECT_TRUE(mock_http_client->get_called_);
-    EXPECT_STREQ("http", mock_http_client->schema_.c_str());
-    EXPECT_STREQ("192.168.1.10", mock_http_client->host_.c_str());
-    EXPECT_EQ(8080, mock_http_client->port_);
-    EXPECT_STREQ("/live/livestream.flv?token=abc123", mock_http_client->path_.c_str());
-
-    // Verify FLV decoder was initialized and read header
-    EXPECT_TRUE(mock_flv_decoder->initialize_called_);
-    EXPECT_TRUE(mock_flv_decoder->read_header_called_);
-    EXPECT_TRUE(mock_flv_decoder->read_previous_tag_size_called_);
-
-    // Verify load balancer selected first server
-    std::string selected_server;
-    int selected_port = 0;
-    upstream->selected(selected_server, selected_port);
-    EXPECT_STREQ("192.168.1.10", selected_server.c_str());
-    EXPECT_EQ(8080, selected_port);
-
-    // Clean up - set to NULL to avoid double-free
-    upstream->sdk_ = NULL;
-    upstream->hr_ = NULL;
-    upstream->reader_ = NULL;
-    upstream->decoder_ = NULL;
-
-    srs_freep(mock_http_client);
-    srs_freep(mock_response);
-    srs_freep(mock_file_reader);
-    srs_freep(mock_flv_decoder);
-}
-
-// Mock FLV decoder that returns actual FLV tag data for testing recv_message
-class MockFlvDecoderWithData : public ISrsFlvDecoder
-{
-public:
-    char tag_type_;
-    int32_t tag_size_;
-    uint32_t tag_time_;
-    char *tag_data_;
-    bool should_fail_;
-
-public:
-    MockFlvDecoderWithData()
-    {
-        tag_type_ = SrsFrameTypeScript;
-        tag_size_ = 0;
-        tag_time_ = 0;
-        tag_data_ = NULL;
-        should_fail_ = false;
-    }
-
-    virtual ~MockFlvDecoderWithData()
-    {
-        // Don't free tag_data_ - it will be managed by the message
-    }
-
-    virtual srs_error_t initialize(ISrsReader *fr)
-    {
-        return srs_success;
-    }
-
-    virtual srs_error_t read_header(char header[9])
-    {
-        return srs_success;
-    }
-
-    virtual srs_error_t read_tag_header(char *ptype, int32_t *pdata_size, uint32_t *ptime)
-    {
-        if (should_fail_) {
-            return srs_error_new(ERROR_SYSTEM_IO_INVALID, "mock read tag header failed");
-        }
-        *ptype = tag_type_;
-        *pdata_size = tag_size_;
-        *ptime = tag_time_;
-        return srs_success;
-    }
-
-    virtual srs_error_t read_tag_data(char *data, int32_t size)
-    {
-        if (should_fail_) {
-            return srs_error_new(ERROR_SYSTEM_IO_INVALID, "mock read tag data failed");
-        }
-        if (tag_data_ && size > 0) {
-            memcpy(data, tag_data_, size);
-        }
-        return srs_success;
-    }
-
-    virtual srs_error_t read_previous_tag_size(char previous_tag_size[4])
-    {
-        if (should_fail_) {
-            return srs_error_new(ERROR_SYSTEM_IO_INVALID, "mock read pts failed");
-        }
-        previous_tag_size[0] = 0x00;
-        previous_tag_size[1] = 0x00;
-        previous_tag_size[2] = 0x00;
-        previous_tag_size[3] = 0x00;
-        return srs_success;
-    }
-};
-
-// Test SrsEdgeFlvUpstream::recv_message() and decode_message() - major use scenario
-// This test covers the typical edge server receiving FLV messages from origin:
-// 1. Edge server reads FLV tag header (type, size, timestamp)
-// 2. Reads FLV tag data
-// 3. Reads previous tag size
-// 4. Creates RTMP message from FLV tag
-// 5. Decodes metadata message if it's onMetaData
-VOID TEST(EdgeFlvUpstreamTest, RecvAndDecodeMetadataMessage)
-{
-    srs_error_t err;
-
-    // Create onMetaData packet data
-    // AMF0 string: "onMetaData"
-    // AMF0 object: {width: 1920, height: 1080}
-    SrsUniquePtr<SrsAmf0Any> name(SrsAmf0Any::str(SRS_CONSTS_RTMP_ON_METADATA));
-    SrsUniquePtr<SrsAmf0Object> metadata(SrsAmf0Any::object());
-    metadata->set("width", SrsAmf0Any::number(1920));
-    metadata->set("height", SrsAmf0Any::number(1080));
-
-    int metadata_size = name->total_size() + metadata->total_size();
-    char *metadata_data = new char[metadata_size];
-    SrsBuffer metadata_buf(metadata_data, metadata_size);
-    HELPER_EXPECT_SUCCESS(name->write(&metadata_buf));
-    HELPER_EXPECT_SUCCESS(metadata->write(&metadata_buf));
-
-    // Create mock FLV decoder with metadata tag
-    MockFlvDecoderWithData *mock_decoder = new MockFlvDecoderWithData();
-    mock_decoder->tag_type_ = SrsFrameTypeScript; // 18 = script data
-    mock_decoder->tag_size_ = metadata_size;
-    mock_decoder->tag_time_ = 1000; // 1 second (note: script messages always have timestamp 0)
-    mock_decoder->tag_data_ = metadata_data;
-
-    // Create edge FLV upstream
-    SrsUniquePtr<SrsEdgeFlvUpstream> upstream(new SrsEdgeFlvUpstream("http"));
-    upstream->decoder_ = mock_decoder;
-
-    // Test: Receive message from FLV stream
-    SrsRtmpCommonMessage *msg = NULL;
-    err = upstream->recv_message(&msg);
-    HELPER_EXPECT_SUCCESS(err);
-    ASSERT_TRUE(msg != NULL);
-
-    // Verify message properties
-    EXPECT_EQ(SrsFrameTypeScript, msg->header_.message_type_);
-    EXPECT_EQ(metadata_size, msg->size());
-    // Note: Script messages always have timestamp 0 by design in initialize_amf0_script()
-    EXPECT_EQ(0, (int)msg->header_.timestamp_);
-
-    // Test: Decode the metadata message
-    SrsRtmpCommand *packet = NULL;
-    err = upstream->decode_message(msg, &packet);
-    HELPER_EXPECT_SUCCESS(err);
-    ASSERT_TRUE(packet != NULL);
-
-    // Verify decoded metadata packet
-    SrsOnMetaDataPacket *meta_packet = dynamic_cast<SrsOnMetaDataPacket *>(packet);
-    ASSERT_TRUE(meta_packet != NULL);
-    EXPECT_STREQ(SRS_CONSTS_RTMP_ON_METADATA, meta_packet->name_.c_str());
-
-    // Verify metadata properties
-    SrsAmf0Any *width = meta_packet->metadata_->get_property("width");
-    ASSERT_TRUE(width != NULL);
-    EXPECT_TRUE(width->is_number());
-    EXPECT_EQ(1920, (int)width->to_number());
-
-    SrsAmf0Any *height = meta_packet->metadata_->get_property("height");
-    ASSERT_TRUE(height != NULL);
-    EXPECT_TRUE(height->is_number());
-    EXPECT_EQ(1080, (int)height->to_number());
-
-    // Clean up
-    srs_freep(msg);
-    srs_freep(packet);
-    upstream->decoder_ = NULL;
-    srs_freep(mock_decoder);
-}
-
-// Test SrsEdgeFlvUpstream utility methods - major use scenario
-// This test covers the typical edge server operations:
-// 1. Query selected origin server (selected())
-// 2. Set receive timeout for reading from origin (set_recv_timeout())
-// 3. Sample bandwidth statistics (kbps_sample())
-// 4. Clean up resources when connection closes (close())
-VOID TEST(EdgeFlvUpstreamTest, UtilityMethodsAndCleanup)
-{
-
-    // Create mock HTTP client
-    MockEdgeHttpClient *mock_http_client = new MockEdgeHttpClient();
-    mock_http_client->set_recv_timeout_called_ = false;
-    mock_http_client->kbps_sample_called_ = false;
-
-    // Create edge FLV upstream
-    SrsUniquePtr<SrsEdgeFlvUpstream> upstream(new SrsEdgeFlvUpstream("http"));
-
-    // Inject mock HTTP client
-    upstream->sdk_ = mock_http_client;
-
-    // Set selected server info (simulating successful connection)
-    upstream->selected_ip_ = "192.168.1.100";
-    upstream->selected_port_ = 8080;
-
-    // Test 1: Query selected origin server
-    std::string server;
-    int port = 0;
-    upstream->selected(server, port);
-    EXPECT_STREQ("192.168.1.100", server.c_str());
-    EXPECT_EQ(8080, port);
-
-    // Test 2: Set receive timeout (typical edge ingester timeout)
-    srs_utime_t timeout = 30 * SRS_UTIME_SECONDS;
-    upstream->set_recv_timeout(timeout);
-    EXPECT_TRUE(mock_http_client->set_recv_timeout_called_);
-
-    // Test 3: Sample bandwidth statistics
-    upstream->kbps_sample("edge-pull", 5 * SRS_UTIME_SECONDS);
-    EXPECT_TRUE(mock_http_client->kbps_sample_called_);
-    EXPECT_STREQ("edge-pull", mock_http_client->kbps_label_.c_str());
-    EXPECT_EQ(5 * SRS_UTIME_SECONDS, mock_http_client->kbps_age_);
-
-    // Create additional resources to test cleanup
-    MockEdgeHttpMessage *mock_response = new MockEdgeHttpMessage();
-    MockEdgeFileReader *mock_file_reader = new MockEdgeFileReader(NULL, 0);
-    MockEdgeFlvDecoder *mock_flv_decoder = new MockEdgeFlvDecoder();
-    MockEdgeRequest *mock_request = new MockEdgeRequest("test.vhost", "live", "stream1");
-
-    upstream->hr_ = mock_response;
-    upstream->reader_ = mock_file_reader;
-    upstream->decoder_ = mock_flv_decoder;
-    upstream->req_ = mock_request;
-
-    // Test 4: Close and cleanup all resources
-    upstream->close();
-
-    // Verify all resources are freed (pointers should be NULL after close)
-    EXPECT_TRUE(upstream->sdk_ == NULL);
-    EXPECT_TRUE(upstream->hr_ == NULL);
-    EXPECT_TRUE(upstream->reader_ == NULL);
-    EXPECT_TRUE(upstream->decoder_ == NULL);
-    EXPECT_TRUE(upstream->req_ == NULL);
-}
-
-// MockPlayEdge implementation
-MockPlayEdge::MockPlayEdge()
-{
-    on_ingest_play_count_ = 0;
-    on_ingest_play_error_ = srs_success;
-}
-
-MockPlayEdge::~MockPlayEdge()
-{
-    srs_freep(on_ingest_play_error_);
-}
-
-srs_error_t MockPlayEdge::on_ingest_play()
-{
-    on_ingest_play_count_++;
-    return srs_error_copy(on_ingest_play_error_);
-}
-
-void MockPlayEdge::reset()
-{
-    on_ingest_play_count_ = 0;
-    srs_freep(on_ingest_play_error_);
-}
-
-VOID TEST(EdgeIngesterTest, Initialize)
-{
-    srs_error_t err;
-
-    // Create mock dependencies
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
-    SrsUniquePtr<MockPlayEdge> mock_edge(new MockPlayEdge());
-
-    // Create mock source - use raw pointer for shared_ptr
-    MockLiveSource *raw_source = new MockLiveSource();
-    SrsSharedPtr<SrsLiveSource> source_ptr(raw_source);
-
-    // Create SrsEdgeIngester instance
-    SrsUniquePtr<SrsEdgeIngester> ingester(new SrsEdgeIngester());
-
-    // Test: Initialize the ingester with source, edge, and request
-    HELPER_EXPECT_SUCCESS(ingester->initialize(source_ptr, mock_edge.get(), mock_req.get()));
-
-    // Verify: All fields are properly initialized
-    EXPECT_TRUE(ingester->source_ == raw_source);
-    EXPECT_TRUE(ingester->edge_ == mock_edge.get());
-    EXPECT_TRUE(ingester->req_ == mock_req.get());
-
-    // Clean up: Set fields to NULL to avoid double-free
-    ingester->source_ = NULL;
-    ingester->edge_ = NULL;
-    ingester->req_ = NULL;
-}
-
-// MockEdgeUpstreamForIngester implementation
-MockEdgeUpstreamForIngester::MockEdgeUpstreamForIngester()
-{
-    decode_message_called_ = false;
-    decode_message_packet_ = NULL;
-    decode_message_error_ = srs_success;
-}
-
-MockEdgeUpstreamForIngester::~MockEdgeUpstreamForIngester()
-{
-    srs_freep(decode_message_packet_);
-    srs_freep(decode_message_error_);
-}
-
-srs_error_t MockEdgeUpstreamForIngester::connect(ISrsRequest *r, ISrsLbRoundRobin *lb)
-{
-    return srs_success;
-}
-
-srs_error_t MockEdgeUpstreamForIngester::recv_message(SrsRtmpCommonMessage **pmsg)
-{
-    return srs_success;
-}
-
-srs_error_t MockEdgeUpstreamForIngester::decode_message(SrsRtmpCommonMessage *msg, SrsRtmpCommand **ppacket)
-{
-    decode_message_called_ = true;
-    if (decode_message_packet_ != NULL) {
-        *ppacket = decode_message_packet_;
-        decode_message_packet_ = NULL;
-    }
-    return srs_error_copy(decode_message_error_);
-}
-
-void MockEdgeUpstreamForIngester::close()
-{
-}
-
-void MockEdgeUpstreamForIngester::selected(std::string &server, int &port)
-{
-}
-
-void MockEdgeUpstreamForIngester::set_recv_timeout(srs_utime_t tm)
-{
-}
-
-void MockEdgeUpstreamForIngester::kbps_sample(const char *label, srs_utime_t age)
-{
-}
-
-void MockEdgeUpstreamForIngester::reset()
-{
-    decode_message_called_ = false;
-    srs_freep(decode_message_packet_);
-    srs_freep(decode_message_error_);
-}
-
-VOID TEST(EdgeIngesterTest, ProcessPublishMessageAudioVideo)
-{
-    srs_error_t err;
-
-    // Create mock dependencies
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
-    SrsUniquePtr<MockPlayEdge> mock_edge(new MockPlayEdge());
-
-    // Create mock source using existing MockLiveSource
-    MockLiveSource *raw_source = new MockLiveSource();
-    SrsSharedPtr<SrsLiveSource> source_ptr(raw_source);
-
-    // Create mock upstream (use raw pointer since ingester will manage it)
-    MockEdgeUpstreamForIngester *mock_upstream = new MockEdgeUpstreamForIngester();
-
-    // Create SrsEdgeIngester instance
-    SrsUniquePtr<SrsEdgeIngester> ingester(new SrsEdgeIngester());
-
-    // Initialize the ingester (this sets source_ from the shared_ptr)
-    HELPER_EXPECT_SUCCESS(ingester->initialize(source_ptr, mock_edge.get(), mock_req.get()));
-
-    // Verify source_ was set correctly by initialize
-    EXPECT_TRUE(ingester->source_ == raw_source);
-
-    // Inject mock upstream (free the original one first, then set our mock)
-    srs_freep(ingester->upstream_);
-    ingester->upstream_ = mock_upstream;
-
-    // Test 1: Process audio message with valid AAC codec
-    {
-        SrsUniquePtr<SrsRtmpCommonMessage> audio_msg(new SrsRtmpCommonMessage());
-        audio_msg->header_.message_type_ = RTMP_MSG_AudioMessage;
-        audio_msg->header_.payload_length_ = 10;
-        audio_msg->header_.timestamp_ = 1000;
-        audio_msg->create_payload(10);
-
-        // Set valid AAC audio data (codec ID 10)
-        char *payload = audio_msg->payload();
-        payload[0] = 0xAF; // AAC codec (ID=10), 44kHz, 16-bit, stereo
-        payload[1] = 0x01; // AAC raw data (not sequence header)
-        for (int i = 2; i < 10; i++) {
-            payload[i] = 0x00; // Sample AAC data
-        }
-
-        std::string redirect;
-        HELPER_EXPECT_SUCCESS(ingester->process_publish_message(audio_msg.get(), redirect));
-    }
-
-    // Test 2: Process video message
-    {
-        SrsUniquePtr<SrsRtmpCommonMessage> video_msg(new SrsRtmpCommonMessage());
-        video_msg->header_.message_type_ = RTMP_MSG_VideoMessage;
-        video_msg->header_.payload_length_ = 20;
-        video_msg->header_.timestamp_ = 2000;
-        video_msg->create_payload(20);
-
-        std::string redirect;
-        HELPER_EXPECT_SUCCESS(ingester->process_publish_message(video_msg.get(), redirect));
-    }
-
-    // Test 3: Process aggregate message
-    {
-        SrsUniquePtr<SrsRtmpCommonMessage> aggregate_msg(new SrsRtmpCommonMessage());
-        aggregate_msg->header_.message_type_ = RTMP_MSG_AggregateMessage;
-        aggregate_msg->header_.payload_length_ = 30;
-        aggregate_msg->header_.timestamp_ = 3000;
-        aggregate_msg->create_payload(30);
-
-        std::string redirect;
-        HELPER_EXPECT_SUCCESS(ingester->process_publish_message(aggregate_msg.get(), redirect));
-    }
-
-    // Clean up: Set fields to NULL to avoid double-free
-    // Note: source_ is managed by source_ptr shared pointer, so we just set to NULL
-    // upstream_ will be freed by the ingester destructor (it calls srs_freep(upstream_))
-    ingester->source_ = NULL;
-    ingester->edge_ = NULL;
-    ingester->req_ = NULL;
-    // Don't set upstream_ to NULL - let the destructor free it
-}
-
-VOID TEST(EdgeForwarderTest, InitializeAndSetQueueSize)
-{
-    srs_error_t err;
-
-    // Create mock objects
-    SrsSharedPtr<SrsLiveSource> source_ptr(new MockLiveSource());
-    MockPublishEdge mock_edge;
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
-
-    // Create SrsEdgeForwarder
-    SrsUniquePtr<SrsEdgeForwarder> forwarder(new SrsEdgeForwarder());
-
-    // Test initialize method
-    HELPER_EXPECT_SUCCESS(forwarder->initialize(source_ptr, &mock_edge, mock_req.get()));
-
-    // Verify that fields are set correctly
-    EXPECT_EQ(forwarder->source_, source_ptr.get());
-    EXPECT_EQ(forwarder->edge_, &mock_edge);
-    EXPECT_EQ(forwarder->req_, mock_req.get());
-
-    // Test set_queue_size method
-    srs_utime_t queue_size = 10 * SRS_UTIME_SECONDS;
-    forwarder->set_queue_size(queue_size);
-
-    // Verify queue size is set (we can't directly check the queue, but the call should not crash)
-    // The actual verification would be done by checking if the queue behaves correctly with the new size
-
-    // Clean up: Set fields to NULL to avoid double-free
-    forwarder->source_ = NULL;
-    forwarder->edge_ = NULL;
-    forwarder->req_ = NULL;
-}
-
-VOID TEST(EdgeForwarderTest, ProxyVideoMessage)
-{
-    srs_error_t err;
-
-    // Create mock objects
-    SrsSharedPtr<SrsLiveSource> source_ptr(new MockLiveSource());
-    MockPublishEdge mock_edge;
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
-
-    // Create SrsEdgeForwarder
-    SrsUniquePtr<SrsEdgeForwarder> forwarder(new SrsEdgeForwarder());
-
-    // Initialize the forwarder
-    HELPER_EXPECT_SUCCESS(forwarder->initialize(source_ptr, &mock_edge, mock_req.get()));
-
-    // Create a simple RTMP client for testing (won't actually connect)
-    // We need this because proxy() calls sdk_->sid()
-    SrsSimpleRtmpClient *sdk = new SrsSimpleRtmpClient("rtmp://127.0.0.1:1935/live/test", 3 * SRS_UTIME_SECONDS, 9 * SRS_UTIME_SECONDS);
-    srs_freep(forwarder->sdk_);
-    forwarder->sdk_ = sdk;
-
-    // Create a video message to proxy
-    SrsUniquePtr<SrsRtmpCommonMessage> video_msg(new SrsRtmpCommonMessage());
-    video_msg->header_.message_type_ = RTMP_MSG_VideoMessage;
-    video_msg->header_.timestamp_ = 1000;
-    video_msg->header_.stream_id_ = 1;
-    video_msg->header_.payload_length_ = 100;
-
-    // Create payload for the message
-    char *payload = new char[100];
-    memset(payload, 0x17, 100); // Video keyframe marker
-    HELPER_EXPECT_SUCCESS(video_msg->create(&video_msg->header_, payload, 100));
-
-    // Test proxy method - should successfully enqueue the message
-    HELPER_EXPECT_SUCCESS(forwarder->proxy(video_msg.get()));
-
-    // Verify the message was enqueued (queue size should be 1)
-    EXPECT_EQ(1, forwarder->queue_->size());
-
-    // Clean up: Set fields to NULL to avoid double-free
-    forwarder->source_ = NULL;
-    forwarder->edge_ = NULL;
-    forwarder->req_ = NULL;
-}
-
-MockEdgeIngester::MockEdgeIngester()
-{
-    initialize_called_ = false;
-    start_called_ = false;
-    stop_called_ = false;
-    initialize_error_ = srs_success;
-    start_error_ = srs_success;
-}
-
-MockEdgeIngester::~MockEdgeIngester()
-{
-    srs_freep(initialize_error_);
-    srs_freep(start_error_);
-}
-
-srs_error_t MockEdgeIngester::initialize(SrsSharedPtr<SrsLiveSource> s, ISrsPlayEdge *e, ISrsRequest *r)
-{
-    initialize_called_ = true;
-    return srs_error_copy(initialize_error_);
-}
-
-srs_error_t MockEdgeIngester::start()
-{
-    start_called_ = true;
-    return srs_error_copy(start_error_);
-}
-
-void MockEdgeIngester::stop()
-{
-    stop_called_ = true;
-}
-
-void MockEdgeIngester::reset()
-{
-    initialize_called_ = false;
-    start_called_ = false;
-    stop_called_ = false;
-    srs_freep(initialize_error_);
-    srs_freep(start_error_);
-}
-
-MockEdgeForwarder::MockEdgeForwarder()
-{
-    initialize_called_ = false;
-    start_called_ = false;
-    stop_called_ = false;
-    set_queue_size_called_ = false;
-    proxy_called_ = false;
-    queue_size_ = 0;
-    initialize_error_ = srs_success;
-    start_error_ = srs_success;
-    proxy_error_ = srs_success;
-}
-
-MockEdgeForwarder::~MockEdgeForwarder()
-{
-    srs_freep(initialize_error_);
-    srs_freep(start_error_);
-    srs_freep(proxy_error_);
-}
-
-void MockEdgeForwarder::set_queue_size(srs_utime_t queue_size)
-{
-    set_queue_size_called_ = true;
-    queue_size_ = queue_size;
-}
-
-srs_error_t MockEdgeForwarder::initialize(SrsSharedPtr<SrsLiveSource> s, ISrsPublishEdge *e, ISrsRequest *r)
-{
-    initialize_called_ = true;
-    return srs_error_copy(initialize_error_);
-}
-
-srs_error_t MockEdgeForwarder::start()
-{
-    start_called_ = true;
-    return srs_error_copy(start_error_);
-}
-
-void MockEdgeForwarder::stop()
-{
-    stop_called_ = true;
-}
-
-srs_error_t MockEdgeForwarder::proxy(SrsRtmpCommonMessage *msg)
-{
-    proxy_called_ = true;
-    return srs_error_copy(proxy_error_);
-}
-
-void MockEdgeForwarder::reset()
-{
-    initialize_called_ = false;
-    start_called_ = false;
-    stop_called_ = false;
-    set_queue_size_called_ = false;
-    proxy_called_ = false;
-    queue_size_ = 0;
-    srs_freep(initialize_error_);
-    srs_freep(start_error_);
-    srs_freep(proxy_error_);
-}
-
-// A publish to an edge pushes to one origin, taken in turn for each publish of the stream. When
-// the origin is down, the push connects to the next origin at once, so the publisher is accepted
-// while any origin is up.
-VOID TEST(EdgeForwarderTest, StartFailsOverFromDownOrigin)
-{
-    srs_error_t err;
-
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "livestream"));
-    SrsUniquePtr<MockEdgeConfig> config(new MockEdgeConfig());
-    config->edge_origin_directive_ = new SrsConfDirective();
-    config->edge_origin_directive_->name_ = "origin";
-    config->edge_origin_directive_->args_.push_back("192.168.1.10:1935");
-    config->edge_origin_directive_->args_.push_back("192.168.1.11:1935");
-    config->edge_origin_directive_->args_.push_back("192.168.1.12:1935");
-    SrsUniquePtr<MockEdgeForwarderFactory> factory(new MockEdgeForwarderFactory());
-    factory->down_.push_back("192.168.1.10:1935");
-
-    SrsUniquePtr<SrsEdgeForwarder> forwarder(new SrsEdgeForwarder());
-    forwarder->config_ = config.get();
-    forwarder->app_factory_ = factory.get();
-    forwarder->req_ = req.get();
-
-    // The first origin is down: the push goes to the second.
-    HELPER_EXPECT_SUCCESS(forwarder->start());
-    ASSERT_EQ(2, (int)factory->urls_.size());
-    EXPECT_EQ(0, (int)factory->urls_.at(0).find("rtmp://192.168.1.10:1935/live"));
-    EXPECT_EQ(0, (int)factory->urls_.at(1).find("rtmp://192.168.1.11:1935/live"));
-    MockRtmpClientForForwarder *sdk = dynamic_cast<MockRtmpClientForForwarder *>(forwarder->sdk_);
-    ASSERT_TRUE(sdk != NULL);
-    EXPECT_EQ(factory->urls_.at(1), sdk->url_);
-    EXPECT_EQ(1, sdk->publish_count_);
-    forwarder->stop();
-
-    // The next publish takes the next origin, which is up.
-    HELPER_EXPECT_SUCCESS(forwarder->start());
-    ASSERT_EQ(3, (int)factory->urls_.size());
-    EXPECT_EQ(0, (int)factory->urls_.at(2).find("rtmp://192.168.1.12:1935/live"));
-    forwarder->stop();
-
-    // Then the first again, down, and the push goes to the second.
-    HELPER_EXPECT_SUCCESS(forwarder->start());
-    ASSERT_EQ(5, (int)factory->urls_.size());
-    EXPECT_EQ(0, (int)factory->urls_.at(3).find("rtmp://192.168.1.10:1935/live"));
-    EXPECT_EQ(0, (int)factory->urls_.at(4).find("rtmp://192.168.1.11:1935/live"));
-    forwarder->stop();
-
-    forwarder->req_ = NULL;
-}
-
-// When every origin is down, the publish is refused after one connect to each origin.
-VOID TEST(EdgeForwarderTest, StartRefusedWhenEveryOriginDown)
-{
-    srs_error_t err;
-
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "livestream"));
-    SrsUniquePtr<MockEdgeConfig> config(new MockEdgeConfig());
-    config->edge_origin_directive_ = new SrsConfDirective();
-    config->edge_origin_directive_->name_ = "origin";
-    config->edge_origin_directive_->args_.push_back("192.168.1.10:1935");
-    config->edge_origin_directive_->args_.push_back("192.168.1.11:1935");
-    SrsUniquePtr<MockEdgeForwarderFactory> factory(new MockEdgeForwarderFactory());
-    factory->down_.push_back("192.168.1.10:1935");
-    factory->down_.push_back("192.168.1.11:1935");
-
-    SrsUniquePtr<SrsEdgeForwarder> forwarder(new SrsEdgeForwarder());
-    forwarder->config_ = config.get();
-    forwarder->app_factory_ = factory.get();
-    forwarder->req_ = req.get();
-
-    err = forwarder->start();
-    EXPECT_EQ(ERROR_SOCKET_CONNECT, srs_error_code(err));
-    srs_freep(err);
-    ASSERT_EQ(2, (int)factory->urls_.size());
-    EXPECT_EQ(0, (int)factory->urls_.at(0).find("rtmp://192.168.1.10:1935/live"));
-    EXPECT_EQ(0, (int)factory->urls_.at(1).find("rtmp://192.168.1.11:1935/live"));
-
-    forwarder->req_ = NULL;
-}
-
-// An origin that is up but refuses the publish refuses the publisher: the push doesn't try the
-// next origin, which may serve the stream already.
-VOID TEST(EdgeForwarderTest, StartNoFailoverWhenOriginRefusesPublish)
-{
-    srs_error_t err;
-
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "livestream"));
-    SrsUniquePtr<MockEdgeConfig> config(new MockEdgeConfig());
-    config->edge_origin_directive_ = new SrsConfDirective();
-    config->edge_origin_directive_->name_ = "origin";
-    config->edge_origin_directive_->args_.push_back("192.168.1.10:1935");
-    config->edge_origin_directive_->args_.push_back("192.168.1.11:1935");
-    SrsUniquePtr<MockEdgeForwarderFactory> factory(new MockEdgeForwarderFactory());
-    factory->refuse_ = "192.168.1.10:1935";
-
-    SrsUniquePtr<SrsEdgeForwarder> forwarder(new SrsEdgeForwarder());
-    forwarder->config_ = config.get();
-    forwarder->app_factory_ = factory.get();
-    forwarder->req_ = req.get();
-
-    err = forwarder->start();
-    EXPECT_EQ(ERROR_SYSTEM_STREAM_BUSY, srs_error_code(err));
-    srs_freep(err);
-    EXPECT_EQ(1, (int)factory->urls_.size());
-
-    forwarder->req_ = NULL;
-}
-
-VOID TEST(PlayEdgeTest, ClientPlayLifecycle)
-{
-    srs_error_t err;
-
-    // Create mock dependencies
-    SrsSharedPtr<SrsLiveSource> source_ptr(new MockLiveSource());
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
-
-    // Create SrsPlayEdge
-    SrsUniquePtr<SrsPlayEdge> play_edge(new SrsPlayEdge());
-
-    // Replace the real ingester with mock ingester
-    MockEdgeIngester *mock_ingester = new MockEdgeIngester();
-    srs_freep(play_edge->ingester_);
-    play_edge->ingester_ = mock_ingester;
-
-    // Test initialize method
-    HELPER_EXPECT_SUCCESS(play_edge->initialize(source_ptr, mock_req.get()));
-    EXPECT_TRUE(mock_ingester->initialize_called_);
-
-    // Test on_client_play method - should start ingester when in init state
-    HELPER_EXPECT_SUCCESS(play_edge->on_client_play());
-    EXPECT_TRUE(mock_ingester->start_called_);
-    EXPECT_EQ(SrsEdgeStatePlay, play_edge->state_);
-
-    // Test on_all_client_stop method - should stop ingester and reset state
-    play_edge->on_all_client_stop();
-    EXPECT_TRUE(mock_ingester->stop_called_);
-    EXPECT_EQ(SrsEdgeStateInit, play_edge->state_);
-
-    // Clean up: ingester_ will be freed by play_edge destructor
-}
-
-VOID TEST(PlayEdgeTest, IngestPlayStateTransition)
-{
-    srs_error_t err;
-
-    // Create mock dependencies
-    SrsSharedPtr<SrsLiveSource> source_ptr(new MockLiveSource());
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
-
-    // Create SrsPlayEdge
-    SrsUniquePtr<SrsPlayEdge> play_edge(new SrsPlayEdge());
-
-    // Replace the real ingester with mock ingester
-    MockEdgeIngester *mock_ingester = new MockEdgeIngester();
-    srs_freep(play_edge->ingester_);
-    play_edge->ingester_ = mock_ingester;
-
-    // Initialize the play edge
-    HELPER_EXPECT_SUCCESS(play_edge->initialize(source_ptr, mock_req.get()));
-
-    // Client starts playing - state should transition to SrsEdgeStatePlay
-    HELPER_EXPECT_SUCCESS(play_edge->on_client_play());
-    EXPECT_EQ(SrsEdgeStatePlay, play_edge->state_);
-
-    // Ingester connects and starts playing - state should transition to SrsEdgeStateIngestConnected
-    HELPER_EXPECT_SUCCESS(play_edge->on_ingest_play());
-    EXPECT_EQ(SrsEdgeStateIngestConnected, play_edge->state_);
-
-    // Call on_ingest_play again when already connected - should return success and remain in same state
-    HELPER_EXPECT_SUCCESS(play_edge->on_ingest_play());
-    EXPECT_EQ(SrsEdgeStateIngestConnected, play_edge->state_);
-
-    // All clients stop - state should transition back to SrsEdgeStateInit
-    play_edge->on_all_client_stop();
-    EXPECT_EQ(SrsEdgeStateInit, play_edge->state_);
-
-    // Clean up: ingester_ will be freed by play_edge destructor
-}
-
-VOID TEST(PublishEdgeTest, InitializeSetQueueSizeAndCanPublish)
-{
-    srs_error_t err;
-
-    // Create mock dependencies
-    SrsSharedPtr<SrsLiveSource> source_ptr(new MockLiveSource());
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
-
-    // Create SrsPublishEdge
-    SrsUniquePtr<SrsPublishEdge> publish_edge(new SrsPublishEdge());
-
-    // Replace the real forwarder with mock forwarder
-    MockEdgeForwarder *mock_forwarder = new MockEdgeForwarder();
-    srs_freep(publish_edge->forwarder_);
-    publish_edge->forwarder_ = mock_forwarder;
-
-    // Test initial state - should be able to publish
-    EXPECT_TRUE(publish_edge->can_publish());
-    EXPECT_EQ(SrsEdgeStateInit, publish_edge->state_);
-
-    // Test set_queue_size method - should delegate to forwarder
-    srs_utime_t queue_size = 10 * SRS_UTIME_SECONDS;
-    publish_edge->set_queue_size(queue_size);
-    EXPECT_TRUE(mock_forwarder->set_queue_size_called_);
-    EXPECT_EQ(queue_size, mock_forwarder->queue_size_);
-
-    // Test initialize method - should initialize forwarder
-    HELPER_EXPECT_SUCCESS(publish_edge->initialize(source_ptr, mock_req.get()));
-    EXPECT_TRUE(mock_forwarder->initialize_called_);
-
-    // After initialization, should still be able to publish (state is still Init)
-    EXPECT_TRUE(publish_edge->can_publish());
-    EXPECT_EQ(SrsEdgeStateInit, publish_edge->state_);
-
-    // Clean up: forwarder_ will be freed by publish_edge destructor
-}
-
-VOID TEST(PublishEdgeTest, ClientPublishProxyAndUnpublish)
-{
-    srs_error_t err;
-
-    // Create mock dependencies
-    SrsSharedPtr<SrsLiveSource> source_ptr(new MockLiveSource());
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
-
-    // Create SrsPublishEdge
-    SrsUniquePtr<SrsPublishEdge> publish_edge(new SrsPublishEdge());
-
-    // Replace the real forwarder with mock forwarder
-    MockEdgeForwarder *mock_forwarder = new MockEdgeForwarder();
-    srs_freep(publish_edge->forwarder_);
-    publish_edge->forwarder_ = mock_forwarder;
-
-    // Initialize the publish edge
-    HELPER_EXPECT_SUCCESS(publish_edge->initialize(source_ptr, mock_req.get()));
-    EXPECT_EQ(SrsEdgeStateInit, publish_edge->state_);
-
-    // Test on_client_publish - should start forwarder and transition to Publish state
-    HELPER_EXPECT_SUCCESS(publish_edge->on_client_publish());
-    EXPECT_TRUE(mock_forwarder->start_called_);
-    EXPECT_EQ(SrsEdgeStatePublish, publish_edge->state_);
-
-    // Test on_proxy_publish - should proxy message to forwarder
-    SrsUniquePtr<SrsRtmpCommonMessage> msg(new SrsRtmpCommonMessage());
-    HELPER_EXPECT_SUCCESS(publish_edge->on_proxy_publish(msg.get()));
-    EXPECT_TRUE(mock_forwarder->proxy_called_);
-
-    // Test on_proxy_unpublish - should stop forwarder and transition back to Init state
-    publish_edge->on_proxy_unpublish();
-    EXPECT_TRUE(mock_forwarder->stop_called_);
-    EXPECT_EQ(SrsEdgeStateInit, publish_edge->state_);
-
-    // Clean up: forwarder_ will be freed by publish_edge destructor
 }
 
 // MockStatisticForRtspPlayStream implementation
@@ -2255,7 +825,7 @@ VOID TEST(RtspPlayStreamTest, InitializeWithAudioAndVideoTracks)
     MockStatisticForRtspPlayStream mock_stat;
     MockRtspSourceManager mock_rtsp_sources;
     MockAppFactoryForRtspPlayStream mock_app_factory;
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> mock_req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create SrsRtspPlayStream
     SrsContextId cid;
@@ -2329,7 +899,7 @@ VOID TEST(RtspPlayStreamTest, OnStreamChange)
     mock_rtsp_sources.mock_source_ = SrsSharedPtr<SrsRtspSource>(new SrsRtspSource());
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> mock_req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create SrsRtspPlayStream instance
     SrsContextId cid;
@@ -2450,7 +1020,7 @@ VOID TEST(RtspPlayStreamTest, OnStreamChangeKeepsSubscriberSsrc)
     MockAppFactoryForRtspPlayStream mock_app_factory;
     mock_rtsp_sources.mock_source_ = SrsSharedPtr<SrsRtspSource>(new SrsRtspSource());
 
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> mock_req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     SrsContextId cid;
     SrsUniquePtr<SrsRtspPlayStream> play_stream(new SrsRtspPlayStream(NULL, cid));
@@ -2521,7 +1091,7 @@ VOID TEST(RtspPlayStreamTest, OnStreamChangeResetsTrackCache)
     MockRtspSourceManager mock_rtsp_sources;
     MockAppFactoryForRtspPlayStream mock_app_factory;
     mock_rtsp_sources.mock_source_ = SrsSharedPtr<SrsRtspSource>(new SrsRtspSource());
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> mock_req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     SrsContextId cid;
     SrsUniquePtr<SrsRtspPlayStream> play_stream(new SrsRtspPlayStream(&mock_session, cid));
@@ -2614,7 +1184,7 @@ VOID TEST(RtspPlayStreamTest, RepublishTracksRekeyPlayer)
     MockRtspSourceManager mock_rtsp_sources;
     MockAppFactoryForRtspPlayStream mock_app_factory;
     mock_rtsp_sources.mock_source_ = SrsSharedPtr<SrsRtspSource>(new SrsRtspSource());
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> mock_req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     SrsSharedPtr<SrsRtspSource> source(new SrsRtspSource());
     HELPER_EXPECT_SUCCESS(source->initialize(mock_req.get()));
@@ -2687,7 +1257,7 @@ VOID TEST(RtspPlayStreamTest, TrackSetWithoutPlayerKept)
 {
     srs_error_t err = srs_success;
 
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
     SrsSharedPtr<SrsRtspSource> source(new SrsRtspSource());
     HELPER_EXPECT_SUCCESS(source->initialize(req.get()));
 
@@ -2722,7 +1292,7 @@ VOID TEST(RtspPlayStreamTest, SendPacketWithCacheAndTrackLookup)
     MockStatisticForRtspPlayStream mock_stat;
     MockRtspSourceManager mock_rtsp_sources;
     MockAppFactoryForRtspPlayStream mock_app_factory;
-    SrsUniquePtr<MockEdgeRequest> mock_req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> mock_req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create SrsRtspPlayStream
     SrsContextId cid;
@@ -3346,7 +1916,7 @@ VOID TEST(RtspConnectionTest, DoDescribeWithAudioAndVideo)
     srs_error_t err = srs_success;
 
     // Create mock objects
-    MockEdgeConfig mock_config;
+    MockStreamConfig mock_config;
     MockSecurity mock_security;
     MockHttpHooks mock_hooks;
     MockRtspSourceManager mock_rtsp_sources;
@@ -3457,7 +2027,7 @@ VOID TEST(RtspConnectionTest, DoPlayAndTeardown)
     SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
 
     // Create mock dependencies
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
     SrsUniquePtr<MockStatisticForRtspPlayStream> mock_stat(new MockStatisticForRtspPlayStream());
     SrsUniquePtr<MockRtspSourceManager> mock_rtsp_sources(new MockRtspSourceManager());
 
@@ -3671,7 +2241,7 @@ VOID TEST(RtspConnectionTest, PlayAfterSetupStartsPlayer)
     conn->rtsp_ = mock_rtsp;
     conn->session_id_ = "test_session_123";
 
-    MockEdgeConfig mock_config;
+    MockStreamConfig mock_config;
     MockStatisticForRtspPlayStream mock_stat;
     MockRtspSourceManager mock_rtsp_sources;
     conn->config_ = &mock_config;
@@ -3840,7 +2410,7 @@ VOID TEST(RtspConnectionTest, RepeatedDescribeReplacesTrackDescriptions)
 {
     srs_error_t err = srs_success;
 
-    MockEdgeConfig mock_config;
+    MockStreamConfig mock_config;
     MockSecurity mock_security;
     MockHttpHooks mock_hooks;
     MockRtspSourceManager mock_rtsp_sources;
@@ -3895,7 +2465,7 @@ VOID TEST(RtspConnectionTest, RepeatedDescribeAfterSsrcChangeDropsStaleTracks)
 {
     srs_error_t err = srs_success;
 
-    MockEdgeConfig mock_config;
+    MockStreamConfig mock_config;
     MockSecurity mock_security;
     MockHttpHooks mock_hooks;
     MockRtspSourceManager mock_rtsp_sources;
@@ -4094,7 +2664,7 @@ VOID TEST(SrsRtspConnectionTest, HttpHooksOnPlaySuccess)
     srs_error_t err = srs_success;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> mock_request(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> mock_request(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create RTSP connection (we don't need real transport for this test)
     SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 554));
@@ -4881,7 +3451,7 @@ VOID TEST(DvrSegmenterTest, OpenTypicalScenario)
     srs_error_t err;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock plan
     SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
@@ -4919,7 +3489,7 @@ VOID TEST(DvrSegmenterTest, WriteAudioTypicalScenario)
     srs_error_t err;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock plan
     SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
@@ -4971,7 +3541,7 @@ VOID TEST(DvrSegmenterTest, WriteVideoTypicalScenario)
     srs_error_t err;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock plan
     SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
@@ -5023,7 +3593,7 @@ VOID TEST(DvrSegmenterTest, CloseTypicalScenario)
     srs_error_t err;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock plan
     SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
@@ -5059,7 +3629,7 @@ VOID TEST(DvrSegmenterTest, GeneratePathTypicalScenario)
     srs_error_t err;
 
     // Create mock request with specific vhost, app, and stream values
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock plan
     SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
@@ -5104,7 +3674,7 @@ VOID TEST(DvrSegmenterTest, OnUpdateDurationTypicalScenario)
     srs_error_t err;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock plan
     SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
@@ -5153,7 +3723,7 @@ VOID TEST(DvrFlvSegmenterTest, RefreshMetadataTypicalScenario)
     srs_error_t err;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock plan
     SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
@@ -5253,7 +3823,7 @@ VOID TEST(DvrFlvSegmenterTest, EncodeMetadataTypicalScenario)
     srs_error_t err;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock plan
     SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
@@ -5352,7 +3922,7 @@ VOID TEST(DvrMp4SegmenterTest, EncodeAudioVideoTypicalScenario)
     srs_error_t err;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock plan
     SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
@@ -5490,7 +4060,7 @@ VOID TEST(DvrMp4SegmenterTest, EncodeVideoSkipsInfoFrame)
 {
     srs_error_t err;
 
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
     SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
     SrsUniquePtr<MockDvrAppFactory> mock_factory(new MockDvrAppFactory());
     SrsUniquePtr<SrsDvrMp4Segmenter> segmenter(new SrsDvrMp4Segmenter());
@@ -5720,7 +4290,7 @@ VOID TEST(DvrAsyncCallOnDvrTest, CallWithMultipleHooks)
     SrsUniquePtr<MockHttpHooksForDvrAsyncCall> mock_hooks(new MockHttpHooksForDvrAsyncCall());
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Parse a minimal config with DVR hooks enabled
     std::string conf_str =
@@ -5833,7 +4403,7 @@ VOID TEST(DvrPlanTest, WriteMediaPacketsTypicalScenario)
     srs_error_t err;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock segmenter
     MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
@@ -5945,7 +4515,7 @@ VOID TEST(DvrPlanTest, OnReapSegmentExecutesAsyncTask)
     mock_segmenter->fragment_ = fragment;
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create SrsDvrPlan instance
     SrsUniquePtr<SrsDvrPlan> plan(new SrsDvrPlan());
@@ -5981,7 +4551,7 @@ VOID TEST(DvrPlanTest, OnDvrKeepsStreamOfEndedPublish)
     SrsFragment *fragment = new SrsFragment();
     fragment->set_path("/tmp/dvr_segment.flv");
     mock_segmenter.fragment_ = fragment;
-    MockEdgeRequest req("test.vhost", "live", "stream1");
+    MockStreamRequest req("test.vhost", "live", "stream1");
     mock_stat.stream_->url_ = req.get_stream_url();
 
     SrsUniquePtr<SrsDvrPlan> plan(new SrsDvrPlan());
@@ -6040,10 +4610,10 @@ VOID TEST(DvrSessionPlanTest, PublishUnpublishTypicalScenario)
     srs_error_t err;
 
     // Create mock config that enables DVR
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock segmenter
     MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
@@ -6112,10 +4682,10 @@ VOID TEST(DvrSegmentPlanTest, PublishUnpublishTypicalScenario)
     srs_error_t err;
 
     // Create mock config that enables DVR
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock segmenter
     MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
@@ -6173,10 +4743,10 @@ VOID TEST(DvrSegmentPlanTest, OnVideoReapSegmentWhenDurationExceeds)
     srs_error_t err;
 
     // Create mock config that enables DVR with segment duration
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock segmenter with a fragment
     MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
@@ -6260,8 +4830,8 @@ VOID TEST(DvrSegmentPlanTest, KeyframeAtDurationCutsSegment)
 {
     srs_error_t err;
 
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
     MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
     mock_segmenter->assemble();
     SrsFragment *fragment = new SrsFragment();
@@ -6301,8 +4871,8 @@ VOID TEST(DvrSegmentPlanTest, KeyframeBeforeDurationKeepsSegment)
 {
     srs_error_t err;
 
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
     MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
     mock_segmenter->assemble();
     SrsFragment *fragment = new SrsFragment();
@@ -6373,8 +4943,8 @@ VOID TEST(DvrSegmentPlanTest, AudioOnlyStreamCutsAtDuration)
 {
     srs_error_t err;
 
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
     MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
     mock_segmenter->assemble();
     SrsFragment *fragment = new SrsFragment();
@@ -6412,8 +4982,8 @@ VOID TEST(DvrSegmentPlanTest, AudioOfVideoStreamWaitsForKeyframe)
 {
     srs_error_t err;
 
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
     MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
     mock_segmenter->assemble();
     SrsFragment *fragment = new SrsFragment();
@@ -6470,7 +5040,7 @@ VOID TEST(DvrTest, InitializeTypicalScenario)
     srs_error_t err;
 
     // Create mock config that enables DVR
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
 
     // Create mock app factory
     SrsUniquePtr<MockDvrAppFactory> mock_factory(new MockDvrAppFactory());
@@ -6479,7 +5049,7 @@ VOID TEST(DvrTest, InitializeTypicalScenario)
     SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create SrsDvr instance
     SrsUniquePtr<SrsDvr> dvr(new SrsDvr());
@@ -6523,7 +5093,7 @@ VOID TEST(DvrTest, OnPublishUnpublishTypicalScenario)
     srs_error_t err;
 
     // Create mock config
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
 
     // Create mock app factory
     SrsUniquePtr<MockDvrAppFactory> mock_factory(new MockDvrAppFactory());
@@ -6532,7 +5102,7 @@ VOID TEST(DvrTest, OnPublishUnpublishTypicalScenario)
     SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create SrsDvr instance
     SrsUniquePtr<SrsDvr> dvr(new SrsDvr());
@@ -6585,7 +5155,7 @@ VOID TEST(DvrTest, OnMediaPacketsTypicalScenario)
     srs_error_t err;
 
     // Create mock config
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
 
     // Create mock app factory
     SrsUniquePtr<MockDvrAppFactory> mock_factory(new MockDvrAppFactory());
@@ -6594,7 +5164,7 @@ VOID TEST(DvrTest, OnMediaPacketsTypicalScenario)
     SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create SrsDvr instance
     SrsUniquePtr<SrsDvr> dvr(new SrsDvr());
@@ -6654,10 +5224,10 @@ VOID TEST(DvrSegmentPlanTest, OnAudioTypicalScenario)
     srs_error_t err;
 
     // Create mock config that enables DVR
-    SrsUniquePtr<MockEdgeConfig> mock_config(new MockEdgeConfig());
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
 
     // Create mock request
-    SrsUniquePtr<MockEdgeRequest> req(new MockEdgeRequest("test.vhost", "live", "stream1"));
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create mock segmenter with a fragment
     MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
@@ -6785,7 +5355,7 @@ VOID TEST(StreamUrlRuleTest, RtspPlayerMultiLevelUrl)
 {
     srs_error_t err = srs_success;
 
-    MockEdgeConfig mock_config;
+    MockStreamConfig mock_config;
     MockSecurity mock_security;
     MockHttpHooks mock_hooks;
     MockRtspSourceManager mock_rtsp_sources;

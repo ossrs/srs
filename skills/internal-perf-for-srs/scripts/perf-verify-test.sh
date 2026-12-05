@@ -160,22 +160,20 @@ make_delays() {
     local d
     d=$(jq -n --argjson p "$(dstat 13 0.3 0.4)" --argjson u "$(dstat 13 239.3 460)" \
         --argjson o "$(dstat 504 179.4 363)" --argjson f "$(dstat 496 397 861)" \
-        --argjson ep "$(dstat 504 179.7 363)" --argjson eu "$(dstat 507 388.4 849)" \
         '{pause_millis:$p, unpause_millis:$u, origin_lag_millis:$o, forward_lag_millis:$f,
-          edge_play_lag_millis:$ep, edge_publish_lag_millis:$eu,
-          forward_added_millis:217.6, edge_play_added_millis:0.4, edge_publish_added_millis:209.0}')
+          forward_added_millis:217.6}')
     jq -n --argjson d "$d" '{scenario:"delays", run:"fixture", repeat:1, results:[
-        {scenario:{name:"delays", parameters:{mode:"probe"}}, steps:[{clients:5}],
+        {scenario:{name:"delays", parameters:{mode:"probe"}}, steps:[{clients:3}],
          health:{healthy:true}, validity:{valid:true}, capacity:0, delays:$d}]}' > "$dir/run.json"
 }
 make_delays delays
 expect delays 0 "| \`delays\` | probe, no capacity | yes | no profile |"
 expect delays 0 "unpause 239.3 ms (max 460.0, 13 samples)"
-expect delays 0 "added: forward 217.6 ms, edge play 0.4 ms, edge publish 209.0 ms"
+expect delays 0 "added: forward 217.6 ms"
 expect delays 0 "Verified delays"
 
 make_delays delays-unhealthy
-jq '.results[0].health = {healthy:false, reason:"no edge sample"}' "$base/delays-unhealthy/run.json" > "$base/delays-unhealthy/r" && mv "$base/delays-unhealthy/r" "$base/delays-unhealthy/run.json"
+jq '.results[0].health = {healthy:false, reason:"no forward sample"}' "$base/delays-unhealthy/run.json" > "$base/delays-unhealthy/r" && mv "$base/delays-unhealthy/r" "$base/delays-unhealthy/run.json"
 expect delays-unhealthy 1 "FAIL probe 1 healthy"
 
 make_delays delays-invalid
