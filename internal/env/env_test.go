@@ -308,9 +308,10 @@ func TestNewProxyEnvironment_AppliesDefaultsAndAccessors(t *testing.T) {
 	// No .env file present.
 	withFakeOpen(t, "", os.ErrNotExist)
 
-	// PROXY_DEFAULT_BACKEND_HTTP has no default in buildDefaultEnvironmentVariables;
-	// pre-set it so the accessor has a value to return.
+	// PROXY_DEFAULT_BACKEND_HTTP and PROXY_DEFAULT_BACKEND_HTTPS have no default in
+	// buildDefaultEnvironmentVariables; pre-set them so the accessors have a value to return.
 	setEnv("PROXY_DEFAULT_BACKEND_HTTP", "8080")
+	setEnv("PROXY_DEFAULT_BACKEND_HTTPS", "8088")
 
 	env, err := NewProxyEnvironment(context.Background())
 	if err != nil {
@@ -346,9 +347,15 @@ func TestNewProxyEnvironment_AppliesDefaultsAndAccessors(t *testing.T) {
 		{"DefaultBackendIP", env.DefaultBackendIP(), "127.0.0.1"},
 		{"DefaultBackendRTMP", env.DefaultBackendRTMP(), "1935"},
 		{"DefaultBackendHttp", env.DefaultBackendHttp(), "8080"},
+		{"DefaultBackendHttps", env.DefaultBackendHttps(), "8088"},
 		{"DefaultBackendAPI", env.DefaultBackendAPI(), "1985"},
 		{"DefaultBackendRTC", env.DefaultBackendRTC(), "8000"},
 		{"DefaultBackendSRT", env.DefaultBackendSRT(), "10080"},
+		{"Edge", env.Edge(), "off"},
+		{"EdgeProtocol", env.EdgeProtocol(), "rtmp"},
+		{"EdgeFollowClient", env.EdgeFollowClient(), "off"},
+		{"EdgeVhost", env.EdgeVhost(), ""},
+		{"EdgeGopCache", env.EdgeGopCache(), "on"},
 	}
 	for _, c := range cases {
 		if c.got != c.want {
@@ -357,7 +364,7 @@ func TestNewProxyEnvironment_AppliesDefaultsAndAccessors(t *testing.T) {
 	}
 }
 
-func TestProxyEnvironment_Validate(t *testing.T) {
+func TestProxyEnvironment_ValidateHTTPAPIAuth(t *testing.T) {
 	tests := []struct {
 		name      string
 		enabled   string
@@ -402,7 +409,7 @@ func TestProxyEnvironment_Validate(t *testing.T) {
 			setEnv("PROXY_HTTP_API_AUTH_TYPE", tc.authType)
 			setEnv("PROXY_HTTP_API_AUTH_TOKEN", tc.token)
 
-			err := (&proxyEnvironment{}).validate()
+			err := (&proxyEnvironment{}).validateHTTPAPIAuth()
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("error = %v, want error containing %q", err, tc.wantError)
@@ -561,6 +568,119 @@ func TestNewProxyEnvironment_ValidatesHooks(t *testing.T) {
 				t.Fatalf("error = %v, want error containing %q", err, tc.wantError)
 			}
 		})
+	}
+}
+
+func TestNewProxyEnvironment_PreservesEdgeValues(t *testing.T) {
+	withFakeEnv(t)
+	withFakeOpen(t, "", os.ErrNotExist)
+	setEnv("PROXY_EDGE", "on")
+	setEnv("PROXY_EDGE_PROTOCOL", "flvs")
+	setEnv("PROXY_EDGE_FOLLOW_CLIENT", "on")
+	setEnv("PROXY_EDGE_VHOST", "origin.example.com")
+	setEnv("PROXY_EDGE_GOP_CACHE", "off")
+
+	env, err := NewProxyEnvironment(context.Background())
+	if err != nil {
+		t.Fatalf("NewProxyEnvironment: %v", err)
+	}
+	if got := env.Edge(); got != "on" {
+		t.Errorf("Edge() = %q, want %q", got, "on")
+	}
+	if got := env.EdgeProtocol(); got != "flvs" {
+		t.Errorf("EdgeProtocol() = %q, want %q", got, "flvs")
+	}
+	if got := env.EdgeFollowClient(); got != "on" {
+		t.Errorf("EdgeFollowClient() = %q, want %q", got, "on")
+	}
+	if got := env.EdgeVhost(); got != "origin.example.com" {
+		t.Errorf("EdgeVhost() = %q, want %q", got, "origin.example.com")
+	}
+	if got := env.EdgeGopCache(); got != "off" {
+		t.Errorf("EdgeGopCache() = %q, want %q", got, "off")
+	}
+}
+
+func TestNewProxyEnvironment_ValidatesEdge(t *testing.T) {
+	tests := []struct {
+		name      string
+		variable  string
+		value     string
+		wantError string
+	}{
+		{name: "edge on", variable: "PROXY_EDGE", value: "on"},
+		{name: "edge off", variable: "PROXY_EDGE", value: "off"},
+		{name: "edge yes refused", variable: "PROXY_EDGE", value: "yes", wantError: "PROXY_EDGE=yes"},
+		{name: "edge upper case refused", variable: "PROXY_EDGE", value: "ON", wantError: "PROXY_EDGE=ON"},
+		{name: "protocol rtmp", variable: "PROXY_EDGE_PROTOCOL", value: "rtmp"},
+		{name: "protocol flv", variable: "PROXY_EDGE_PROTOCOL", value: "flv"},
+		{name: "protocol flvs", variable: "PROXY_EDGE_PROTOCOL", value: "flvs"},
+		{name: "protocol srt refused", variable: "PROXY_EDGE_PROTOCOL", value: "srt", wantError: "PROXY_EDGE_PROTOCOL=srt"},
+		{name: "follow client on", variable: "PROXY_EDGE_FOLLOW_CLIENT", value: "on"},
+		{name: "follow client 1 refused", variable: "PROXY_EDGE_FOLLOW_CLIENT", value: "1", wantError: "PROXY_EDGE_FOLLOW_CLIENT=1"},
+		{name: "gop cache off", variable: "PROXY_EDGE_GOP_CACHE", value: "off"},
+		{name: "gop cache true refused", variable: "PROXY_EDGE_GOP_CACHE", value: "true", wantError: "PROXY_EDGE_GOP_CACHE=true"},
+		{name: "vhost name", variable: "PROXY_EDGE_VHOST", value: "origin.example.com"},
+		{name: "vhost ip", variable: "PROXY_EDGE_VHOST", value: "10.0.0.1"},
+		{name: "vhost with port refused", variable: "PROXY_EDGE_VHOST", value: "origin:1935", wantError: "PROXY_EDGE_VHOST=origin:1935"},
+		{name: "vhost with path refused", variable: "PROXY_EDGE_VHOST", value: "origin/live", wantError: "PROXY_EDGE_VHOST=origin/live"},
+		{name: "vhost with query refused", variable: "PROXY_EDGE_VHOST", value: "origin?vhost=x", wantError: "PROXY_EDGE_VHOST=origin?vhost=x"},
+		{name: "vhost with space refused", variable: "PROXY_EDGE_VHOST", value: "ori gin", wantError: "PROXY_EDGE_VHOST=ori gin"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			withFakeEnv(t)
+			withFakeOpen(t, "", os.ErrNotExist)
+			setEnv(tc.variable, tc.value)
+
+			environment, err := NewProxyEnvironment(context.Background())
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("error = %v, want error containing %q", err, tc.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("NewProxyEnvironment: %v", err)
+			}
+			if got := getEnv(tc.variable); got != tc.value {
+				t.Errorf("%s = %q, want %q", tc.variable, got, tc.value)
+			}
+			if environment == nil {
+				t.Fatalf("NewProxyEnvironment returned nil environment")
+			}
+		})
+	}
+}
+
+// A bad edge value is refused even when the edge is off, so a typo shows at
+// start, not when the edge is later turned on.
+func TestNewProxyEnvironment_RefusesBadEdgeValueWhenEdgeOff(t *testing.T) {
+	withFakeEnv(t)
+	withFakeOpen(t, "", os.ErrNotExist)
+	setEnv("PROXY_EDGE", "off")
+	setEnv("PROXY_EDGE_PROTOCOL", "hls")
+
+	_, err := NewProxyEnvironment(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "PROXY_EDGE_PROTOCOL=hls") {
+		t.Fatalf("error = %v, want error containing %q", err, "PROXY_EDGE_PROTOCOL=hls")
+	}
+}
+
+// The HTTP API auth check and the edge check both run: a valid auth setup
+// does not skip the edge check.
+func TestNewProxyEnvironment_ValidatesEdgeWithAuthEnabled(t *testing.T) {
+	withFakeEnv(t)
+	withFakeOpen(t, "", os.ErrNotExist)
+	setEnv("PROXY_HTTP_API_AUTH_ENABLED", "on")
+	setEnv("PROXY_HTTP_API_AUTH_TYPE", "bearer")
+	setEnv("PROXY_HTTP_API_AUTH_TOKEN", "secret-token")
+	setEnv("PROXY_EDGE", "enabled")
+
+	_, err := NewProxyEnvironment(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "PROXY_EDGE=enabled") {
+		t.Fatalf("error = %v, want error containing %q", err, "PROXY_EDGE=enabled")
 	}
 }
 

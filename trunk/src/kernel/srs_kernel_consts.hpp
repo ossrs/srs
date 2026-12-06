@@ -63,8 +63,6 @@
 // @see https://github.com/ossrs/srs/issues/319#issuecomment-134993922
 #define SRS_SIGNAL_PERSISTENCE_CONFIG 1000
 
-#define SRS_CONSTS_LOG_EDGE_PLAY "EIG"
-#define SRS_CONSTS_LOG_EDGE_PUBLISH "EPB"
 #define SRS_CONSTS_LOG_FOWARDER "FWR"
 #define SRS_CONSTS_LOG_PLAY "PLA"
 #define SRS_CONSTS_LOG_CLIENT_PUBLISH "CPB"

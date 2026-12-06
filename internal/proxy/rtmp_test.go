@@ -1285,3 +1285,20 @@ func TestRTMPProxyServer_Run_CloseShutsDownAcceptLoop(t *testing.T) {
 		t.Fatal("newConnection should not be called when no conn was accepted")
 	}
 }
+
+// The LB picks the origin by the vhost in the query, so streams of one app on
+// an IP are not all pinned to one origin.
+func TestRtmpClientToBackend_Connect_PicksByVhostInQuery(t *testing.T) {
+	for _, c := range []struct{ tcUrl, stream, want string }{
+		{"rtmp://1.2.3.4/live?vhost=a.com", "s1", "a.com/live/s1"},
+		{"rtmp://1.2.3.4/live?vhost=a.com", "s2", "a.com/live/s2"},
+		{"rtmp://1.2.3.4/live", "livestream?vhost=b.com", "b.com/live/livestream"},
+	} {
+		f := newBackendFixture(RTMPClientTypePublisher)
+		f.lb.PickReturns(nil, errors.New("no backend"))
+		_ = f.client.Connect(context.Background(), c.tcUrl, c.stream)
+		if _, streamURL := f.lb.PickArgsForCall(0); streamURL != c.want {
+			t.Fatalf("%v %v: picked by %q, want %q", c.tcUrl, c.stream, streamURL, c.want)
+		}
+	}
+}

@@ -14,7 +14,6 @@
 
 #include <srs_app_config.hpp>
 #include <srs_app_dvr.hpp>
-#include <srs_app_edge.hpp>
 #include <srs_app_factory.hpp>
 #include <srs_app_rtc_source.hpp>
 #include <srs_app_rtmp_conn.hpp>
@@ -37,12 +36,12 @@
 #include <srs_utest_ai11.hpp>
 #include <srs_utest_ai21.hpp>
 
-// Mock request class for testing edge upstream
-class MockEdgeRequest : public ISrsRequest
+// Mock request of a stream.
+class MockStreamRequest : public ISrsRequest
 {
 public:
-    MockEdgeRequest(std::string vhost = "__defaultVhost__", std::string app = "live", std::string stream = "test");
-    virtual ~MockEdgeRequest();
+    MockStreamRequest(std::string vhost = "__defaultVhost__", std::string app = "live", std::string stream = "test");
+    virtual ~MockStreamRequest();
     virtual ISrsRequest *copy();
     virtual std::string get_stream_url();
     virtual void update_auth(ISrsRequest *req);
@@ -50,26 +49,18 @@ public:
     virtual ISrsRequest *as_http();
 };
 
-// Mock config class for testing edge upstream
-class MockEdgeConfig : public MockAppConfig
+// Mock config of a stream: its chunk size and DVR.
+class MockStreamConfig : public MockAppConfig
 {
 public:
-    SrsConfDirective *edge_origin_directive_;
-    std::string edge_transform_vhost_;
     int chunk_size_;
 
 public:
-    MockEdgeConfig();
-    virtual ~MockEdgeConfig();
-    void reset();
+    MockStreamConfig();
+    virtual ~MockStreamConfig();
 
 public:
-    // Override methods needed for edge upstream testing
-    virtual SrsConfDirective *get_vhost_edge_origin(std::string vhost);
-    virtual std::string get_vhost_edge_transform_vhost(std::string vhost);
     virtual int get_chunk_size(std::string vhost);
-    virtual srs_utime_t get_vhost_edge_origin_connect_timeout(std::string vhost);
-    virtual srs_utime_t get_vhost_edge_origin_stream_timeout(std::string vhost);
     // DVR methods
     virtual std::string get_dvr_path(std::string vhost);
     virtual int get_dvr_time_jitter(std::string vhost);
@@ -78,266 +69,6 @@ public:
     virtual srs_utime_t get_dvr_duration(std::string vhost);
     virtual SrsConfDirective *get_dvr_apply(std::string vhost);
     virtual std::string get_dvr_plan(std::string vhost);
-};
-
-// Mock app factory for testing edge upstream
-class MockEdgeAppFactory : public SrsAppFactory
-{
-public:
-    MockRtmpClient *mock_client_;
-
-public:
-    MockEdgeAppFactory();
-    virtual ~MockEdgeAppFactory();
-
-public:
-    virtual ISrsBasicRtmpClient *create_rtmp_client(std::string url, srs_utime_t cto, srs_utime_t sto);
-};
-
-// Mock app factory for SrsEdgeForwarder::start(): a recording RTMP client for each origin, whose
-// connect fails for an origin in down_ and whose publish fails for the origin refuse_, and a mock
-// coroutine, so no coroutine runs, whose start fails with a copy of coroutine_start_error_.
-class MockEdgeForwarderFactory : public SrsAppFactory
-{
-public:
-    std::vector<std::string> down_;
-    std::string refuse_;
-    srs_error_t coroutine_start_error_;
-    // The url of each client handed out, in order; the forwarder owns the clients.
-    std::vector<std::string> urls_;
-
-public:
-    MockEdgeForwarderFactory();
-    virtual ~MockEdgeForwarderFactory();
-
-public:
-    virtual ISrsBasicRtmpClient *create_rtmp_client(std::string url, srs_utime_t cto, srs_utime_t sto);
-    virtual ISrsCoroutine *create_coroutine(const std::string &name, ISrsCoroutineHandler *handler, SrsContextId cid);
-};
-
-// Mock HTTP client for testing edge FLV upstream
-class MockEdgeHttpClient : public ISrsHttpClient
-{
-public:
-    bool initialize_called_;
-    bool get_called_;
-    bool set_recv_timeout_called_;
-    bool kbps_sample_called_;
-    srs_error_t initialize_error_;
-    srs_error_t get_error_;
-    ISrsHttpMessage *mock_response_;
-    std::string schema_;
-    std::string host_;
-    int port_;
-    std::string path_;
-    std::string kbps_label_;
-    srs_utime_t kbps_age_;
-
-public:
-    MockEdgeHttpClient();
-    virtual ~MockEdgeHttpClient();
-
-public:
-    virtual srs_error_t initialize(std::string schema, std::string h, int p, srs_utime_t tm);
-    virtual srs_error_t get(std::string path, std::string req, ISrsHttpMessage **ppmsg);
-    virtual srs_error_t post(std::string path, std::string req, ISrsHttpMessage **ppmsg);
-    virtual void set_recv_timeout(srs_utime_t tm);
-    virtual void kbps_sample(const char *label, srs_utime_t age);
-};
-
-// Mock HTTP message for testing edge FLV upstream
-class MockEdgeHttpMessage : public ISrsHttpMessage
-{
-public:
-    int status_code_;
-    SrsHttpHeader *header_;
-    ISrsHttpResponseReader *body_reader_;
-
-public:
-    MockEdgeHttpMessage();
-    virtual ~MockEdgeHttpMessage();
-
-public:
-    virtual uint8_t message_type();
-    virtual uint8_t method();
-    virtual uint16_t status_code();
-    virtual std::string method_str();
-    virtual bool is_http_get();
-    virtual bool is_http_put();
-    virtual bool is_http_post();
-    virtual bool is_http_delete();
-    virtual bool is_http_options();
-    virtual std::string uri();
-    virtual std::string url();
-    virtual std::string host();
-    virtual std::string path();
-    virtual std::string query();
-    virtual std::string ext();
-    virtual srs_error_t body_read_all(std::string &body);
-    virtual ISrsHttpResponseReader *body_reader();
-    virtual int64_t content_length();
-    virtual std::string query_get(std::string key);
-    virtual SrsHttpHeader *header();
-    virtual bool is_jsonp();
-    virtual bool is_keep_alive();
-    virtual std::string parse_rest_id(std::string pattern);
-};
-
-// Mock file reader for testing edge FLV upstream
-class MockEdgeFileReader : public ISrsFileReader
-{
-public:
-    char *data_;
-    int size_;
-    int pos_;
-
-public:
-    MockEdgeFileReader(const char *data, int size);
-    virtual ~MockEdgeFileReader();
-
-public:
-    virtual srs_error_t open(std::string p);
-    virtual void close();
-    virtual bool is_open();
-    virtual int64_t tellg();
-    virtual void skip(int64_t size);
-    virtual int64_t seek2(int64_t offset);
-    virtual int64_t filesize();
-    virtual srs_error_t read(void *buf, size_t count, ssize_t *pnread);
-    virtual srs_error_t lseek(srs_off_t offset, int whence, srs_off_t *seeked);
-};
-
-// Mock FLV decoder for testing edge FLV upstream
-class MockEdgeFlvDecoder : public ISrsFlvDecoder
-{
-public:
-    bool initialize_called_;
-    bool read_header_called_;
-    bool read_previous_tag_size_called_;
-
-public:
-    MockEdgeFlvDecoder();
-    virtual ~MockEdgeFlvDecoder();
-
-public:
-    virtual srs_error_t initialize(ISrsReader *fr);
-    virtual srs_error_t read_header(char header[9]);
-    virtual srs_error_t read_tag_header(char *ptype, int32_t *pdata_size, uint32_t *ptime);
-    virtual srs_error_t read_tag_data(char *data, int32_t size);
-    virtual srs_error_t read_previous_tag_size(char previous_tag_size[4]);
-};
-
-// Mock app factory for testing edge FLV upstream
-class MockEdgeFlvAppFactory : public SrsAppFactory
-{
-public:
-    MockEdgeHttpClient *mock_http_client_;
-    MockEdgeFileReader *mock_file_reader_;
-    MockEdgeFlvDecoder *mock_flv_decoder_;
-
-public:
-    MockEdgeFlvAppFactory();
-    virtual ~MockEdgeFlvAppFactory();
-
-public:
-    virtual ISrsHttpClient *create_http_client();
-    virtual ISrsFileReader *create_http_file_reader(ISrsHttpResponseReader *r);
-    virtual ISrsFlvDecoder *create_flv_decoder();
-};
-
-// Mock play edge for testing SrsEdgeIngester
-class MockPlayEdge : public ISrsPlayEdge
-{
-public:
-    int on_ingest_play_count_;
-    srs_error_t on_ingest_play_error_;
-
-public:
-    MockPlayEdge();
-    virtual ~MockPlayEdge();
-
-public:
-    virtual srs_error_t on_ingest_play();
-    void reset();
-};
-
-// Mock edge upstream for testing SrsEdgeIngester::process_publish_message
-class MockEdgeUpstreamForIngester : public ISrsEdgeUpstream
-{
-public:
-    bool decode_message_called_;
-    SrsRtmpCommand *decode_message_packet_;
-    srs_error_t decode_message_error_;
-
-public:
-    MockEdgeUpstreamForIngester();
-    virtual ~MockEdgeUpstreamForIngester();
-
-public:
-    virtual srs_error_t connect(ISrsRequest *r, ISrsLbRoundRobin *lb);
-    virtual srs_error_t recv_message(SrsRtmpCommonMessage **pmsg);
-    virtual srs_error_t decode_message(SrsRtmpCommonMessage *msg, SrsRtmpCommand **ppacket);
-    virtual void close();
-    virtual void selected(std::string &server, int &port);
-    virtual void set_recv_timeout(srs_utime_t tm);
-    virtual void kbps_sample(const char *label, srs_utime_t age);
-    void reset();
-};
-
-// Mock publish edge for testing SrsEdgeForwarder
-class MockPublishEdge : public ISrsPublishEdge
-{
-public:
-    MockPublishEdge();
-    virtual ~MockPublishEdge();
-};
-
-// Mock edge ingester for testing SrsPlayEdge
-class MockEdgeIngester : public ISrsEdgeIngester
-{
-public:
-    bool initialize_called_;
-    bool start_called_;
-    bool stop_called_;
-    srs_error_t initialize_error_;
-    srs_error_t start_error_;
-
-public:
-    MockEdgeIngester();
-    virtual ~MockEdgeIngester();
-
-public:
-    virtual srs_error_t initialize(SrsSharedPtr<SrsLiveSource> s, ISrsPlayEdge *e, ISrsRequest *r);
-    virtual srs_error_t start();
-    virtual void stop();
-    void reset();
-};
-
-// Mock edge forwarder for testing SrsPublishEdge
-class MockEdgeForwarder : public ISrsEdgeForwarder
-{
-public:
-    bool initialize_called_;
-    bool start_called_;
-    bool stop_called_;
-    bool set_queue_size_called_;
-    bool proxy_called_;
-    srs_utime_t queue_size_;
-    srs_error_t initialize_error_;
-    srs_error_t start_error_;
-    srs_error_t proxy_error_;
-
-public:
-    MockEdgeForwarder();
-    virtual ~MockEdgeForwarder();
-
-public:
-    virtual void set_queue_size(srs_utime_t queue_size);
-    virtual srs_error_t initialize(SrsSharedPtr<SrsLiveSource> s, ISrsPublishEdge *e, ISrsRequest *r);
-    virtual srs_error_t start();
-    virtual void stop();
-    virtual srs_error_t proxy(SrsRtmpCommonMessage *msg);
-    void reset();
 };
 
 // Mock ISrsStatistic for testing SrsRtspPlayStream

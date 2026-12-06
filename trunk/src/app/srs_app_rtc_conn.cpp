@@ -1339,7 +1339,7 @@ SrsRtcPublishStream::SrsRtcPublishStream(ISrsExecRtcAsyncTask *exec, ISrsExpire 
     stat_ = _srs_stat;
     config_ = _srs_config;
     rtc_sources_ = _srs_rtc_sources;
-    live_sources_ = _srs_sources;
+    rtmp_sources_ = _srs_rtmp_sources;
     srt_sources_ = _srs_srt_sources;
     circuit_breaker_ = _srs_circuit_breaker;
     app_factory_ = _srs_app_factory;
@@ -1386,7 +1386,7 @@ SrsRtcPublishStream::~SrsRtcPublishStream()
     stat_ = NULL;
     config_ = NULL;
     rtc_sources_ = NULL;
-    live_sources_ = NULL;
+    rtmp_sources_ = NULL;
     srt_sources_ = NULL;
     circuit_breaker_ = NULL;
     app_factory_ = NULL;
@@ -1470,54 +1470,25 @@ srs_error_t SrsRtcPublishStream::initialize(ISrsRequest *r, SrsRtcSourceDescript
     }
     source_->set_publish_stream(this);
 
-    // TODO: FIXME: Check it in SrsRtcConnection::add_publisher?
-    SrsSharedPtr<SrsLiveSource> live_source;
-    if ((err = live_sources_->fetch_or_create(r, live_source)) != srs_success) {
-        return srs_error_wrap(err, "create live source");
-    }
-    if (!live_source->can_publish(false)) {
-        return srs_error_new(ERROR_SYSTEM_STREAM_BUSY, "rtmp stream %s busy", r->get_stream_url().c_str());
-    }
-
-    bool srt_server_enabled = config_->get_srt_enabled();
-    bool srt_enabled = config_->get_srt_enabled(r->vhost_);
-    if (srt_server_enabled && srt_enabled) {
-        SrsSharedPtr<SrsSrtSource> srt;
-        if ((err = srt_sources_->fetch_or_create(r, srt)) != srs_success) {
-            return srs_error_wrap(err, "create source");
-        }
-
-        if (!srt->can_publish()) {
-            return srs_error_new(ERROR_SYSTEM_STREAM_BUSY, "srt stream %s busy", r->get_stream_url().c_str());
-        }
-    }
-
-    SrsRtcBridge *bridge = new SrsRtcBridge(app_factory_);
+    SrsBridgeSwitches switches;
+    switches.initialize(config_, SrsStreamProtocolRtc, req_->vhost_);
 
     // TODO: Support bridge to RTSP.
-    bool rtc_to_rtmp = config_->get_rtc_to_rtmp(req_->vhost_);
-    bool edge = config_->get_vhost_is_edge(req_->vhost_);
+    if (switches.rtc_to_rtmp_) {
+        SrsSharedPtr<SrsRtmpSource> rtmp;
+        if ((err = rtmp_sources_->fetch_or_create(req_, rtmp)) != srs_success) {
+            return srs_error_wrap(err, "create rtmp source");
+        }
 
-    if (rtc_to_rtmp && edge) {
-        rtc_to_rtmp = false;
-        srs_warn("disable WebRTC to RTMP for edge vhost=%s", req_->vhost_.c_str());
-    }
-
-    if (rtc_to_rtmp) {
         // No GOP cache for RTC to RTMP, to keep the streams in sync, especially for stream merging.
-        live_source->set_cache(false);
+        rtmp->set_cache(false);
 
-        bridge->enable_rtc2rtmp(live_source);
+        SrsRtcBridge *bridge = new SrsRtcBridge(app_factory_);
+        bridge->enable_rtc2rtmp(rtmp);
+        source_->set_bridge(bridge);
+    } else {
+        source_->set_bridge(NULL);
     }
-
-    if (bridge->empty()) {
-        srs_freep(bridge);
-    } else if ((err = bridge->initialize(r)) != srs_success) {
-        srs_freep(bridge);
-        return srs_error_wrap(err, "create bridge");
-    }
-
-    source_->set_bridge(bridge);
 
     return err;
 }
@@ -2261,6 +2232,8 @@ SrsRtcConnection::SrsRtcConnection(ISrsExecRtcAsyncTask *exec, const SrsContextI
     session_timeout_ = 0;
     disposing_ = false;
 
+    starting_streams_ = false;
+
     twcc_id_ = 0;
     nn_simulate_nack_drop_player_ = 0;
     pli_epp_ = new SrsErrorPithyPrint();
@@ -2357,13 +2330,17 @@ void SrsRtcConnection::on_disposing(ISrsResource *c)
     // publisher, such as a NACK resend, and return into it. The stop waits for that coroutine, which the manager
     // allows here, but not while it frees the session.
     ISrsRtcTcpNetwork *tcp = dynamic_cast<ISrsRtcTcpNetwork *>(networks_->tcp());
-    if (!tcp) {
-        return;
+    if (tcp) {
+        SrsSharedResource<ISrsRtcTcpConn> owner = tcp->owner();
+        if (owner.get()) {
+            owner->interrupt();
+        }
     }
 
-    SrsSharedResource<ISrsRtcTcpConn> owner = tcp->owner();
-    if (owner.get()) {
-        owner->interrupt();
+    // Over UDP, the listener's coroutine starts the streams, and the session cannot stop it. A publish may wait in
+    // the start, such as on the forward.backend of the origin hub, and would return into a freed session.
+    while (starting_streams_) {
+        srs_usleep(100 * SRS_UTIME_MILLISECONDS);
     }
 }
 
@@ -2827,7 +2804,11 @@ srs_error_t SrsRtcConnection::on_dtls_handshake_done()
     srs_trace("RTC: session pub=%u, sub=%u, to=%dms connection established", publishers_.size(), players_.size(),
               srsu2msi(session_timeout_));
 
-    if ((err = start_streams()) != srs_success) {
+    starting_streams_ = true;
+    err = start_streams();
+    starting_streams_ = false;
+
+    if (err != srs_success) {
         // A stream that can't start leaves the client a connected peer that never publishes or plays,
         // holding the stream until the session times out, so end the session now, which frees its stream.
         //

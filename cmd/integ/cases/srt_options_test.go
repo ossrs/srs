@@ -263,16 +263,6 @@ func TestSrt_VhostOff(t *testing.T) {
 	checkSRTVhostRefuses(t, srs)
 }
 
-// TestSrt_Edge checks SRT on an edge vhost, which SRS turns off: SRS takes
-// the handshake, then closes the connection, before any hook, and never
-// asks the origin.
-func TestSrt_Edge(t *testing.T) {
-	t.Parallel()
-	cfg := server.WithEdge(server.Config{Listeners: []server.Listener{server.HTTPAPI}, Hooks: true}, server.Edge{Origins: []string{server.DownAddr(t)}})
-	srs := server.Group(t, server.WithSRT(cfg, server.SRTOptions{}))
-	checkSRTVhostRefuses(t, srs)
-}
-
 // checkSRTVhostRefuses adds the cases of a server whose vhost refuses SRT:
 // a publisher and a player of gosrt are closed after the handshake, with no
 // hook.

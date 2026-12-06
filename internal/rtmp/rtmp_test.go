@@ -2037,3 +2037,70 @@ func TestProtocolTransactionMapConcurrency(t *testing.T) {
 
 	wg.Wait()
 }
+
+func TestNewMediaMessage(t *testing.T) {
+	cases := []struct {
+		typ MessageType
+		cid chunkID
+	}{
+		{MessageTypeAudio, chunkIDAudio},
+		{MessageTypeVideo, chunkIDVideo},
+		{MessageTypeAMF0Data, chunkIDOverStream},
+	}
+	for _, c := range cases {
+		m := NewMediaMessage(3, c.typ, 0x1000000, []byte{1, 2})
+		if m.MessageType() != c.typ || m.Timestamp() != 0x1000000 || !bytes.Equal(m.Payload(), []byte{1, 2}) || m.StreamID() != 3 {
+			t.Fatalf("type %v: message type=%v ts=%v payload=%x stream=%v", c.typ, m.MessageType(), m.Timestamp(), m.Payload(), m.StreamID())
+		}
+		if cid := m.asMessage().betterCid; cid != c.cid {
+			t.Fatalf("type %v: cid=%v, want %v", c.typ, cid, c.cid)
+		}
+	}
+}
+
+func TestReadMessageKeepsStreamID(t *testing.T) {
+	ctx := context.Background()
+	var wire bytes.Buffer
+	if err := NewProtocol(&wire).WriteMessage(ctx, NewMediaMessage(5, MessageTypeVideo, 40, []byte{0x17})); err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewProtocol(&wire).ReadMessage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.StreamID() != 5 {
+		t.Fatalf("read stream=%v, want 5", m.StreamID())
+	}
+}
+
+// A peer that is sent a Set Chunk Size reads every later chunk with that size,
+// so the writer must split its messages by it too.
+func TestWritePacketSetChunkSizeAppliesToLaterMessages(t *testing.T) {
+	ctx := context.Background()
+	var wire bytes.Buffer
+	w := NewProtocol(&wire)
+	if err := w.WritePacket(ctx, &SetChunkSize{ChunkSize: 4096}, 0); err != nil {
+		t.Fatal(err)
+	}
+	before := wire.Len()
+	payload := bytes.Repeat([]byte{0x27}, 1000)
+	if err := w.WriteMessage(ctx, NewMediaMessage(1, MessageTypeVideo, 40, payload)); err != nil {
+		t.Fatal(err)
+	}
+	if got := wire.Len() - before; got != 12+len(payload) {
+		t.Fatalf("message took %vB on the wire, want one chunk of %vB", got, 12+len(payload))
+	}
+
+	r := NewProtocol(&wire)
+	var chunk *SetChunkSize
+	if _, err := ExpectPacket(ctx, r, &chunk); err != nil || chunk.ChunkSize != 4096 {
+		t.Fatalf("chunk=%v err=%v", chunk, err)
+	}
+	m, err := r.ReadMessage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.MessageType() != MessageTypeVideo || !bytes.Equal(m.Payload(), payload) {
+		t.Fatalf("read message type=%v payload %vB", m.MessageType(), len(m.Payload()))
+	}
+}

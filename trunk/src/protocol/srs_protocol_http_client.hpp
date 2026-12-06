@@ -26,7 +26,7 @@ class SrsNetworkKbps;
 class SrsWallClock;
 class SrsTcpClient;
 
-#define SRS_HTTP_CLIENT_TIMEOUT (30 * SRS_UTIME_SECONDS)
+#define SRS_HTTP_CLIENT_TIMEOUT (5 * SRS_UTIME_SECONDS)
 
 class SrsSslClient : public ISrsReader, public ISrsStreamWriter
 {

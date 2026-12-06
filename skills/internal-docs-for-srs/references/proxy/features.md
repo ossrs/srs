@@ -4,7 +4,8 @@ A catalog of what the proxy server (`cmd/proxy`) does today. The proxy is a
 **stateless media-streaming reverse proxy with built-in load balancing**: it
 accepts client connections, parses just enough of each protocol to extract the
 stream URL, picks a backend origin via the load balancer, and forwards bytes. It
-does not cache streams or transcode media — the origin servers do the real work.
+does not transcode media — the origin servers do the real work. Only its edge
+mode (`PROXY_EDGE=on`) caches streams, for RTMP and HTTP-FLV viewers.
 
 This document tracks implemented capabilities. For the *why* behind the design,
 see [proxy-design.md](proxy-design.md); for usage, see [proxy-usage.md](proxy-usage.md).
@@ -24,12 +25,28 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   messages bidirectionally between client and backend.
 - Fully stateless — all routing state lives in the client request, so no
   cross-proxy synchronization is needed.
+- With edge mode on, viewers read the stream's edge hub instead; see
+  [Edge Mode](#edge-mode).
 
 **HTTP-FLV / HTTP-TS proxy** (`internal/proxy/http.go`)
 
 - Serves `.flv` and `.ts` pseudo-streaming requests by reverse-proxying to the
   backend's HTTP port and streaming the response body to the client.
 - Stateless; CORS is always allowed.
+- With edge mode on, `.flv` viewers read the stream's edge hub instead; `.ts`
+  stays on the pass-through.
+
+**Edge mode** (`internal/edge`, `internal/proxy/edge*.go`, `PROXY_EDGE=on`)
+
+- One hub per stream pulls once from the origin and fans out to every RTMP and
+  HTTP-FLV viewer on the proxy, with a metadata, sequence-header and GOP cache
+  and a bounded queue per viewer.
+- Pulls over RTMP, HTTP-FLV or HTTPS-FLV, re-picks another origin on an upstream
+  error without dropping the viewers, and can follow the viewer's protocol or
+  transform the vhost.
+- Off by default. The design is in
+  [proxy-design.md](proxy-design.md#edge-mode), the env in
+  [edge.md](../cpp-docs/doc/edge.md).
 
 **HLS proxy** (`internal/proxy/http.go`)
 
@@ -120,8 +137,9 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   for backward compatibility, or set to isolate independent proxy clusters that
   share one Redis database.
 - **Stream-level stickiness** — the first request for a stream URL picks a
-  backend; every later request for that stream routes to the same backend.
-  Stream→server mappings never expire.
+  backend; every later request for that stream routes to the same backend
+  while that backend is healthy, or none is. A mapping to a backend past its
+  TTL is dropped, and `Repick` moves a stream off a failed backend.
 - **Health-based selection** — servers with a heartbeat within
   `PROXY_ORIGIN_SERVER_TTL` (default `300s`) are preferred; selection among them
   is random for even distribution. The memory LB falls back to all registered
@@ -145,9 +163,9 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   backend from `PROXY_DEFAULT_BACKEND_*` env vars when
   `PROXY_DEFAULT_BACKEND_ENABLED=on`, re-registering it every 30s to keep it
   alive.
-- Each origin advertises per-protocol endpoints (RTMP mandatory; HTTP, API, SRT,
-  RTC optional) plus identity fields (`ip`, `server`, `service`, `pid` mandatory;
-  `device_id` optional). Endpoints accept `port`, `proto://ip:port`, or
+- Each origin advertises per-protocol endpoints (RTMP mandatory; HTTP, HTTPS,
+  API, SRT, RTC optional) plus identity fields (`ip`, `server`, `service`,
+  `pid` mandatory; `device_id` optional). Endpoints accept `port`, `proto://ip:port`, or
   `proto://:port`.
 
 ## Deployment Modes
@@ -158,8 +176,8 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
   origins; for moderate stream counts.
 - **Multi-proxy** — multiple stateless proxies sharing a Redis load balancer
   behind an NLB, for horizontal scaling.
-- **Complete cluster (future)** — edge servers implemented as proxies with caching
-  enabled, aggregating viewer connections in front of the proxy/origin tiers.
+- **Complete cluster** — edge proxies (`PROXY_EDGE=on`) aggregate viewer
+  connections in front of the proxy/origin tiers.
 
 ## Configuration
 
@@ -193,5 +211,6 @@ parses the minimum needed to route, then proxies traffic to the chosen backend.
 - The proxy forwards bytes only; transmuxing between protocols (e.g. playing an
   RTMP-published stream as HLS/HTTP-FLV/WebRTC) is performed by the **backend
   origin**, not the proxy. The proxy's job is to route each protocol's request to
-  an origin that can serve it.
+  an origin that can serve it. The one exception is the edge mode, whose hub
+  serves an RTMP or FLV pull to both RTMP and HTTP-FLV viewers.
 - Current version: SRS `8.0.x` (Go proxy server, signature `SRSX`).

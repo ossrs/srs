@@ -37,7 +37,7 @@ func runSmoke(output io.Writer, cmd command) error {
 	// One stream on SRS, or one on each origin behind the proxy, with the
 	// players split over them.
 	apis := originAPIs(origins)
-	published, err := startStepStreams(scenarios[cmd.scenario].Publisher, "perf-smoke", cmd.media, tags, apis)
+	published, err := startStepStreams(scenarios[cmd.scenario].Publisher, "", "perf-smoke", cmd.media, tags, apis)
 	if err != nil {
 		return err
 	}

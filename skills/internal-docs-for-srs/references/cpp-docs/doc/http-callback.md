@@ -225,8 +225,10 @@ Description about some fields:
 > that connects and closes without publishing or playing gets neither.
 
 > Note: Edge token traverse, where an edge checked each client by a connect to its origin, is removed, and
-> `token_traverse` or `SRS_VHOST_CLUSTER_TOKEN_TRAVERSE` makes SRS refuse to start. Check the clients of an
-> edge by its own HTTP hooks, `on_connect`, `on_publish` and `on_play`, and its security rules.
+> `token_traverse` or `SRS_VHOST_CLUSTER_TOKEN_TRAVERSE` makes SRS refuse to start. Since SRS 8 the edge is
+> the Go proxy, which sends no HTTP hooks for its viewers: the origin's `on_play` fires once for the edge's
+> pull of a stream, with the params of the first viewer. Check the viewers in front of the edge, see
+> [Dropped from the C++ Edge](./edge.md#dropped-from-the-c-edge).
 
 > Note: You can refer to the hooks.callback.vhost.com example in the conf/full.conf configuration file.
 
