@@ -96,15 +96,21 @@ func (v *rtmpProxyServer) Run(ctx context.Context) error {
 	logger.Debug(ctx, "RTMP server listen at %v", listener.Addr())
 
 	if v.environment.Edge() == "on" {
+		linger, err := time.ParseDuration(v.environment.EdgeLinger())
+		if err != nil {
+			return errors.Wrapf(err, "parse PROXY_EDGE_LINGER=%v", v.environment.EdgeLinger())
+		}
+
 		config := edge.Config{
 			GopCache:     v.environment.EdgeGopCache() == "on",
 			Protocol:     v.environment.EdgeProtocol(),
 			FollowClient: v.environment.EdgeFollowClient() == "on",
 			Vhost:        v.environment.EdgeVhost(),
+			Linger:       linger,
 		}
 		v.edgeHubs = edge.NewHubs(ctx, v.loadBalancer, edge.WithConfig(config), edge.WithRTMPDial(dialEdgeRTMPOrigin))
-		logger.Debug(ctx, "RTMP edge on, gop cache=%v, protocol=%v, follow client=%v, vhost=%v",
-			config.GopCache, config.Protocol, config.FollowClient, config.Vhost)
+		logger.Debug(ctx, "RTMP edge on, gop cache=%v, protocol=%v, follow client=%v, vhost=%v, linger=%v",
+			config.GopCache, config.Protocol, config.FollowClient, config.Vhost, config.Linger)
 	}
 
 	v.wg.Add(1)

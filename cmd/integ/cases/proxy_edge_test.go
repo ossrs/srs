@@ -5,6 +5,7 @@
 package cases
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -23,7 +24,8 @@ import (
 // origin.
 
 // proxyEdgeLinger is how long the proxy edge keeps a stream's pull after its
-// last viewer leaves.
+// last viewer leaves, its PROXY_EDGE_LINGER, shorter than the default for the
+// Timer limit.
 const proxyEdgeLinger = 3 * time.Second
 
 // proxyEdgeRetry is how long the proxy edge waits after a failed pull before
@@ -46,7 +48,7 @@ func proxyEdgeOriginConfig() server.Config {
 // startProxyEdge starts a proxy with its edge on and the env, for a group.
 func startProxyEdge(t *testing.T, name string, env map[string]string) *proxyServer {
 	t.Helper()
-	vars := map[string]string{"PROXY_EDGE": "on"}
+	vars := map[string]string{"PROXY_EDGE": "on", "PROXY_EDGE_LINGER": proxyEdgeLinger.String()}
 	for k, v := range env {
 		vars[k] = v
 	}
@@ -465,5 +467,183 @@ func TestTimer_ProxyEdge_Failover(t *testing.T) {
 		registerDown(c)
 		startPublisher(c, edge.rtmpURL("live/"+stream), media.Path(c, media.H264HighAAC), publishLead)
 		waitHookCount(c, origin, mock.Match{Action: "on_publish", Stream: stream}, 2)
+	})
+}
+
+// proxyEdgeTwoLevel starts an origin, a first-level edge that pulls from it,
+// and a second-level edge that pulls from the first, over protocol at both
+// levels. A proxy sends no heartbeat, so the second edge reaches the first as
+// its default backend. The first edge's play hooks go to a mock, where each
+// pull of the second edge is one on_play.
+func proxyEdgeTwoLevel(t *testing.T, protocol string) (*server.Server, *proxyServer, *proxyServer, *mock.Server) {
+	t.Helper()
+	hooks, err := mock.Start("127.0.0.1:" + strconv.Itoa(server.ReservePort(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hooks.Close() })
+
+	origin := server.Group(t, proxyEdgeOriginConfig())
+	edge1 := startProxyEdge(t, "edge1", map[string]string{
+		"PROXY_EDGE_PROTOCOL": protocol,
+		"PROXY_HOOKS_ON_PLAY": hooks.URL("/api/v1/sessions"),
+		"PROXY_HOOKS_ON_STOP": hooks.URL("/api/v1/sessions"),
+	})
+	edge1.register(t, origin, "origin")
+
+	edge2 := startProxyEdge(t, "edge2", map[string]string{
+		"PROXY_EDGE_PROTOCOL":           protocol,
+		"PROXY_DEFAULT_BACKEND_ENABLED": "on",
+		"PROXY_DEFAULT_BACKEND_IP":      "127.0.0.1",
+		"PROXY_DEFAULT_BACKEND_RTMP":    strconv.Itoa(edge1.ports["PROXY_RTMP_SERVER"]),
+		"PROXY_DEFAULT_BACKEND_HTTP":    strconv.Itoa(edge1.ports["PROXY_HTTP_SERVER"]),
+	})
+	return origin, edge1, edge2, hooks
+}
+
+// edgePulls is the number of on_play hooks of a stream on an edge's mock: the
+// pulls of the edge below it, and its own viewers.
+func edgePulls(hooks *mock.Server, stream string) int {
+	return len(hooks.Requests(mock.Match{Action: "on_play", Stream: stream}))
+}
+
+// TestProxyEdge_TwoLevel checks two levels of proxy edges, pulling over RTMP:
+// the viewers of the second edge play the origin's stream through the first,
+// each level pulls the stream once, and a publish to the second edge reaches
+// the origin through the first.
+func TestProxyEdge_TwoLevel(t *testing.T) {
+	t.Parallel()
+	origin, edge1, edge2, hooks := proxyEdgeTwoLevel(t, "rtmp")
+	proxyEdgeTwoLevelCases(t, origin, edge1, edge2, hooks)
+}
+
+// TestProxyEdge_TwoLevelFlv is TestProxyEdge_TwoLevel with both edges pulling
+// over HTTP-FLV.
+func TestProxyEdge_TwoLevelFlv(t *testing.T) {
+	t.Parallel()
+	origin, edge1, edge2, hooks := proxyEdgeTwoLevel(t, "flv")
+	proxyEdgeTwoLevelCases(t, origin, edge1, edge2, hooks)
+}
+
+func proxyEdgeTwoLevelCases(t *testing.T, origin *server.Server, edge1, edge2 *proxyServer, hooks *mock.Server) {
+	// RtmpPlay plays a stream published on the origin from the second edge
+	// over RTMP.
+	check.Case(t, "RtmpPlay", check.Normal, func(c *check.C) {
+		stream := streamName(c)
+		publishRTMP(c, origin, stream, media.H264HighAAC)
+		proxyEdgePlayed(c, edge2, "live/"+stream)
+		c.CheckEqual(originPlays(origin, stream), 1, "the origin's players of the stream, the first edge's pull")
+		c.CheckEqual(edgePulls(hooks, stream), 1, "the first edge's players of the stream, the second edge's pull")
+	})
+
+	// HttpFlvPlay plays it from the second edge over HTTP-FLV.
+	check.Case(t, "HttpFlvPlay", check.Normal, func(c *check.C) {
+		stream := streamName(c)
+		publishRTMP(c, origin, stream, media.H264HighAAC)
+		checkPlayed(c, readHTTPFlv(c, proxyFlvPlayer(c, edge2, "live/"+stream+".flv"), playedUntil), "h264", "aac")
+		c.CheckEqual(originPlays(origin, stream), 1, "the origin's players of the stream, the first edge's pull")
+		c.CheckEqual(edgePulls(hooks, stream), 1, "the first edge's players of the stream, the second edge's pull")
+	})
+
+	// OnePullPerLevel plays from the second edge over RTMP and HTTP-FLV:
+	// the second edge pulls once from the first, and the first once from the
+	// origin.
+	check.Case(t, "OnePullPerLevel", check.Normal, func(c *check.C) {
+		stream := streamName(c)
+		publishRTMP(c, origin, stream, media.H264HighAAC)
+		first := playerOf(c, edge2.rtmpURL("live/"+stream))
+		var a flv.Analyzer
+		c.Must(readUntil(first, &a, playedUntil, 2*time.Second), "the RTMP viewer")
+
+		r := readHTTPFlv(c, proxyFlvPlayer(c, edge2, "live/"+stream+".flv"), playedUntil)
+		checkPlayed(c, r, "h264", "aac")
+		c.CheckEqual(r.Video.LeadingFrames, 0, "frames before the HTTP-FLV viewer's first keyframe")
+		c.CheckEqual(originPlays(origin, stream), 1, "the origin's players of the stream, the first edge's pull")
+		c.CheckEqual(edgePulls(hooks, stream), 1, "the first edge's players of the stream, the second edge's pull")
+	})
+
+	// ViewersOnBothLevels plays from the first edge, then from the second
+	// over HTTP-FLV: the second edge's pull joins the first edge's pull of
+	// the origin.
+	check.Case(t, "ViewersOnBothLevels", check.Normal, func(c *check.C) {
+		stream := streamName(c)
+		publishRTMP(c, origin, stream, media.H264HighAAC)
+		first := playerOf(c, edge1.rtmpURL("live/"+stream))
+		var a flv.Analyzer
+		c.Must(readUntil(first, &a, playedUntil, 2*time.Second), "the first edge's viewer")
+
+		checkPlayed(c, readHTTPFlv(c, proxyFlvPlayer(c, edge2, "live/"+stream+".flv"), playedUntil), "h264", "aac")
+		c.CheckEqual(originPlays(origin, stream), 1, "the origin's players of the stream, the first edge's pull")
+	})
+
+	// PublishThroughTwoEdges publishes to the second edge: the stream reaches
+	// the origin through the first edge, and the second edge's viewer plays
+	// it back through both pulls.
+	check.Case(t, "PublishThroughTwoEdges", check.Normal, func(c *check.C) {
+		stream := streamName(c)
+		startPublisher(c, edge2.rtmpURL("live/"+stream), media.Path(c, media.H264HighAAC), publishLead)
+		waitHook(c, origin, "on_publish", stream)
+		proxyEdgePlayed(c, edge2, "live/"+stream)
+		c.CheckEqual(originPlays(origin, stream), 1, "the origin's players of the stream, the first edge's pull")
+		c.CheckEqual(edgePulls(hooks, stream), 1, "the first edge's players of the stream, the second edge's pull")
+	})
+}
+
+// TestTimer_ProxyEdge_TwoLevel checks how two levels of proxy edges end their
+// pulls and fail over.
+func TestTimer_ProxyEdge_TwoLevel(t *testing.T) {
+	t.Parallel()
+	origin, _, edge2, hooks := proxyEdgeTwoLevel(t, "rtmp")
+
+	// LastViewerStopsBothPulls closes the second edge's only viewer: the
+	// second edge stops its pull of the first after the linger, and the first
+	// stops its pull of the origin after its own linger.
+	check.Case(t, "LastViewerStopsBothPulls", check.Timer, func(c *check.C) {
+		stream := streamName(c)
+		publishRTMP(c, origin, stream, media.H264HighAAC)
+		player := playerOf(c, edge2.rtmpURL("live/"+stream))
+		var a flv.Analyzer
+		c.Must(readUntil(player, &a, playedUntil, 2*time.Second), "play")
+		player.Close()
+		left := time.Now()
+
+		h := waitProxyHookWithin(c, hooks, "on_stop", stream, proxyEdgeLinger+time.Second)
+		c.Check(h.Time.Sub(left) >= proxyEdgeLinger-100*time.Millisecond, "the second edge's pull stopped %v after its last viewer left, want after the %v linger", h.Time.Sub(left), proxyEdgeLinger)
+		checkPullStopsAfterLinger(c, origin, stream, h.Time)
+	})
+}
+
+// TestTimer_ProxyEdge_TwoLevelFailover checks a failover under two levels of
+// proxy edges: the first edge pulls from one of two origins, which both have
+// the stream, and that origin stops. The first edge pulls from the other and
+// keeps the second edge's pull, so the second edge's viewer keeps playing on
+// one timeline.
+func TestTimer_ProxyEdge_TwoLevelFailover(t *testing.T) {
+	t.Parallel()
+	origin, edge1, edge2, hooks := proxyEdgeTwoLevel(t, "rtmp")
+	other := server.Group(t, proxyEdgeOriginConfig())
+	edge1.register(t, other, "other")
+
+	check.Case(t, "ViewerKeepsPlaying", check.Timer, func(c *check.C) {
+		stream := streamName(c)
+		publishRTMP(c, origin, stream, media.H264HighAAC)
+		publishRTMP(c, other, stream, media.H264HighAAC)
+		player := playerOf(c, edge2.rtmpURL("live/"+stream))
+		var a flv.Analyzer
+		c.Must(readUntil(player, &a, playedUntil, 2*time.Second), "play")
+
+		pulled, next := proxyOriginOf(c, "on_play", stream, origin, other)
+		if pulled == nil {
+			c.Fatalf("no origin got the first edge's pull")
+		}
+		c.Must(pulled.Stop(), "stop the origin of the pull")
+
+		u := playedUntil
+		u.Keyframes, u.VideoFrames = a.Report.Video.Keyframes+2, a.Report.Video.Frames+25
+		c.Must(readUntil(player, &a, u, 5*time.Second), "play after the origin stopped")
+		waitHook(c, next, "on_play", stream)
+		c.CheckEqual(a.Report.Video.Backwards, 0, "video frames that step back")
+		c.CheckEqual(a.Report.Audio.Backwards, 0, "audio frames that step back")
+		c.CheckEqual(edgePulls(hooks, stream), 1, "the first edge's players of the stream, the second edge's pull")
 	})
 }

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"srsx/internal/errors"
 	"srsx/internal/logger"
@@ -82,6 +83,8 @@ type ProxyEnvironment interface {
 	EdgeVhost() string
 	// Edge GOP cache, on or off.
 	EdgeGopCache() string
+	// How long the edge keeps a stream's pull after its last viewer leaves, a Go duration.
+	EdgeLinger() string
 }
 
 type proxyEnvironment struct{}
@@ -254,6 +257,10 @@ func (e *proxyEnvironment) EdgeGopCache() string {
 	return getEnv("PROXY_EDGE_GOP_CACHE")
 }
 
+func (e *proxyEnvironment) EdgeLinger() string {
+	return getEnv("PROXY_EDGE_LINGER")
+}
+
 func loadEnvFile(ctx context.Context) error {
 	envMap, err := parseEnvFile(".env")
 	if err != nil {
@@ -377,6 +384,7 @@ func buildDefaultEnvironmentVariables(ctx context.Context) {
 	setEnvDefault("PROXY_EDGE_FOLLOW_CLIENT", "off")
 	setEnvDefault("PROXY_EDGE_VHOST", "")
 	setEnvDefault("PROXY_EDGE_GOP_CACHE", "on")
+	setEnvDefault("PROXY_EDGE_LINGER", "10s")
 
 	logger.Debug(ctx, "load .env as GO_PPROF=%v, "+
 		"PROXY_FORCE_QUIT_TIMEOUT=%v, PROXY_GRACE_QUIT_TIMEOUT=%v, "+
@@ -391,7 +399,7 @@ func buildDefaultEnvironmentVariables(ctx context.Context) {
 		"PROXY_ORIGIN_SERVER_TTL=%v, PROXY_HLS_SESSION_TTL=%v, PROXY_HOOKS_ON_PUBLISH=%v, "+
 		"PROXY_HOOKS_ON_UNPUBLISH=%v, PROXY_HOOKS_ON_PLAY=%v, PROXY_HOOKS_ON_STOP=%v, "+
 		"PROXY_EDGE=%v, PROXY_EDGE_PROTOCOL=%v, "+
-		"PROXY_EDGE_FOLLOW_CLIENT=%v, PROXY_EDGE_VHOST=%v, PROXY_EDGE_GOP_CACHE=%v",
+		"PROXY_EDGE_FOLLOW_CLIENT=%v, PROXY_EDGE_VHOST=%v, PROXY_EDGE_GOP_CACHE=%v, PROXY_EDGE_LINGER=%v",
 		getEnv("GO_PPROF"),
 		getEnv("PROXY_FORCE_QUIT_TIMEOUT"), getEnv("PROXY_GRACE_QUIT_TIMEOUT"),
 		getEnv("PROXY_HTTP_API"), getEnv("PROXY_HTTP_SERVER"), getEnv("PROXY_RTMP_SERVER"),
@@ -405,7 +413,7 @@ func buildDefaultEnvironmentVariables(ctx context.Context) {
 		getEnv("PROXY_ORIGIN_SERVER_TTL"), getEnv("PROXY_HLS_SESSION_TTL"), getEnv("PROXY_HOOKS_ON_PUBLISH"),
 		getEnv("PROXY_HOOKS_ON_UNPUBLISH"), getEnv("PROXY_HOOKS_ON_PLAY"), getEnv("PROXY_HOOKS_ON_STOP"),
 		getEnv("PROXY_EDGE"), getEnv("PROXY_EDGE_PROTOCOL"),
-		getEnv("PROXY_EDGE_FOLLOW_CLIENT"), getEnv("PROXY_EDGE_VHOST"), getEnv("PROXY_EDGE_GOP_CACHE"),
+		getEnv("PROXY_EDGE_FOLLOW_CLIENT"), getEnv("PROXY_EDGE_VHOST"), getEnv("PROXY_EDGE_GOP_CACHE"), getEnv("PROXY_EDGE_LINGER"),
 	)
 }
 
@@ -467,6 +475,10 @@ func (e *proxyEnvironment) validateEdge() error {
 	// bare host name: no port, path, query or space.
 	if vhost := e.EdgeVhost(); strings.ContainsAny(vhost, ":/?#&= \t") {
 		return errors.Errorf("invalid PROXY_EDGE_VHOST=%v, must be a host name without port or path", vhost)
+	}
+
+	if linger, err := time.ParseDuration(e.EdgeLinger()); err != nil || linger <= 0 {
+		return errors.Errorf("invalid PROXY_EDGE_LINGER=%v, must be a positive duration, such as 10s", e.EdgeLinger())
 	}
 
 	return nil

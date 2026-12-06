@@ -15,6 +15,8 @@
 # Last, a second origin registers with the same stream, an RTMP and an HTTP-FLV viewer
 # play through the edge, and the origin serving the pull is killed: the other origin
 # must take the pull while both viewers keep playing.
+# Last, a second proxy edge pulls from the first as its default backend, and an RTMP
+# and an HTTP-FLV viewer play through both edges: the origin must see one play.
 set -e
 
 SCRIPT_DIR="$(cd -P "$(dirname "$0")" && pwd)"
@@ -57,6 +59,13 @@ ORIGIN2_HTTP_PORT=$((PORT_BASE + 31))
 ORIGIN2_API_PORT=$((PORT_BASE + 32))
 ORIGIN2_RTC_PORT=$((PORT_BASE + 33))
 ORIGIN2_SRT_PORT=$((PORT_BASE + 34))
+# The second proxy edge, for the two-level round.
+EDGE2_RTMP_PORT=$((PORT_BASE + 40))
+EDGE2_HTTP_API_PORT=$((PORT_BASE + 41))
+EDGE2_HTTP_SERVER_PORT=$((PORT_BASE + 42))
+EDGE2_WEBRTC_PORT=$((PORT_BASE + 43))
+EDGE2_SRT_PORT=$((PORT_BASE + 44))
+EDGE2_SYSTEM_API_PORT=$((PORT_BASE + 45))
 
 SOURCE_FLV="$WORKSPACE/trunk/doc/source.flv"
 SRS_BINARY="$WORKSPACE/trunk/objs/srs"
@@ -69,6 +78,7 @@ FLV_URL="http://localhost:$PROXY_HTTP_SERVER_PORT/$STREAM_PATH.flv"
 
 # PIDs to clean up on exit.
 PROXY_PID=""
+EDGE2_PID=""
 ORIGIN_PID=""
 ORIGIN2_PID=""
 PUBLISH_PID=""
@@ -82,13 +92,13 @@ PLAYER4_PID=""
 cleanup() {
   echo ""
   echo "=== Cleaning up ==="
-  for pid in $PUBLISH_PID $PUBLISH2_PID $EDGE_PUBLISH_PID $PLAYER1_PID $PLAYER2_PID $PLAYER3_PID $PLAYER4_PID $ORIGIN_PID $ORIGIN2_PID $PROXY_PID; do
+  for pid in $PUBLISH_PID $PUBLISH2_PID $EDGE_PUBLISH_PID $PLAYER1_PID $PLAYER2_PID $PLAYER3_PID $PLAYER4_PID $ORIGIN_PID $ORIGIN2_PID $PROXY_PID $EDGE2_PID; do
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
       kill "$pid" 2>/dev/null || true
     fi
   done
   sleep 1
-  for pid in $PUBLISH_PID $PUBLISH2_PID $EDGE_PUBLISH_PID $PLAYER1_PID $PLAYER2_PID $PLAYER3_PID $PLAYER4_PID $ORIGIN_PID $ORIGIN2_PID $PROXY_PID; do
+  for pid in $PUBLISH_PID $PUBLISH2_PID $EDGE_PUBLISH_PID $PLAYER1_PID $PLAYER2_PID $PLAYER3_PID $PLAYER4_PID $ORIGIN_PID $ORIGIN2_PID $PROXY_PID $EDGE2_PID; do
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
       kill -9 "$pid" 2>/dev/null || true
     fi
@@ -273,7 +283,7 @@ start_proxy() {
       PROXY_SYSTEM_API=$PROXY_SYSTEM_API_PORT \
       PROXY_LOAD_BALANCER_TYPE=memory \
       PROXY_EDGE=on PROXY_EDGE_PROTOCOL=$protocol PROXY_EDGE_FOLLOW_CLIENT=$follow_client \
-      PROXY_EDGE_VHOST=$vhost \
+      PROXY_EDGE_VHOST=$vhost PROXY_EDGE_LINGER=3s \
       ./bin/srs-proxy >/tmp/srs-proxy-edge-e2e.log 2>&1 &
   PROXY_PID=$!
   echo "Proxy PID: $PROXY_PID"
@@ -404,13 +414,15 @@ play_through_edge() {
   wait_origin_play_ends "$protocol"
 }
 
-# The hub keeps the upstream for a 3 s linger after the last viewer.
+# The hub keeps the upstream for its PROXY_EDGE_LINGER, 3 s here, after the last
+# viewer. The origin is the one of the API port, origin 1 by default.
 wait_origin_play_ends() {
   local label=$1
+  local api_port=${2:-}
   local plays=-1 i
 
   for i in $(seq 1 15); do
-    plays=$(origin_plays)
+    plays=$(origin_plays "$api_port")
     if [[ $plays -eq 0 ]]; then
       break
     fi
@@ -734,6 +746,83 @@ play_failover() {
 }
 
 play_failover
+
+# --- Step 11: Two levels of edges, the second pulls from the first ---
+# A proxy sends no heartbeat, so the second edge reaches the first as its default
+# backend. The origin is the one that survived the failover.
+play_two_level() {
+  local api_port=$ORIGIN_API_PORT max_plays=0 plays i
+  local player1_rc=0 player2_rc=0
+  if [[ -z $ORIGIN_PID ]]; then
+    api_port=$ORIGIN2_API_PORT
+  fi
+
+  start_proxy rtmp
+
+  echo "=== Step 11: Starting a second proxy edge, its default backend the first ==="
+  cd "$WORKSPACE"
+  env PROXY_RTMP_SERVER=$EDGE2_RTMP_PORT \
+      PROXY_HTTP_API=$EDGE2_HTTP_API_PORT \
+      PROXY_HTTP_SERVER=$EDGE2_HTTP_SERVER_PORT \
+      PROXY_WEBRTC_SERVER=$EDGE2_WEBRTC_PORT \
+      PROXY_SRT_SERVER=$EDGE2_SRT_PORT \
+      PROXY_SYSTEM_API=$EDGE2_SYSTEM_API_PORT \
+      PROXY_LOAD_BALANCER_TYPE=memory PROXY_EDGE=on PROXY_EDGE_LINGER=3s \
+      PROXY_DEFAULT_BACKEND_ENABLED=on PROXY_DEFAULT_BACKEND_IP=127.0.0.1 \
+      PROXY_DEFAULT_BACKEND_RTMP=$PROXY_RTMP_PORT PROXY_DEFAULT_BACKEND_HTTP=$PROXY_HTTP_SERVER_PORT \
+      ./bin/srs-proxy >/tmp/srs-proxy-edge2-e2e.log 2>&1 &
+  EDGE2_PID=$!
+  echo "Second edge PID: $EDGE2_PID"
+  wait_for_http "http://127.0.0.1:$EDGE2_SYSTEM_API_PORT/api/v1/versions" "Second edge System API"
+
+  echo "=== Step 11: An RTMP and an HTTP-FLV viewer via both edges ==="
+  ffmpeg -rw_timeout 5000000 -i "rtmp://localhost:$EDGE2_RTMP_PORT/$STREAM_PATH" -t $PLAY_DURATION -c copy -f flv -y /dev/null \
+    >/tmp/srs-player1-edge2-e2e.log 2>&1 &
+  PLAYER1_PID=$!
+  ffmpeg -rw_timeout 5000000 -i "http://localhost:$EDGE2_HTTP_SERVER_PORT/$STREAM_PATH.flv" -t $PLAY_DURATION -c copy -f flv -y /dev/null \
+    >/tmp/srs-player2-edge2-e2e.log 2>&1 &
+  PLAYER2_PID=$!
+
+  for i in $(seq 1 8); do
+    sleep 1
+    plays=$(origin_plays "$api_port")
+    echo "Origin plays of $STREAM_NAME: $plays"
+    if [[ $plays -lt 0 ]]; then
+      echo "FAIL: origin clients API failed." >&2
+      exit 1
+    fi
+    if [[ $plays -gt $max_plays ]]; then
+      max_plays=$plays
+    fi
+  done
+
+  wait "$PLAYER1_PID" || player1_rc=$?
+  wait "$PLAYER2_PID" || player2_rc=$?
+  PLAYER1_PID=""
+  PLAYER2_PID=""
+
+  check_player "two levels: viewer 1 (RTMP)" "$player1_rc" /tmp/srs-player1-edge2-e2e.log
+  check_player "two levels: viewer 2 (HTTP-FLV)" "$player2_rc" /tmp/srs-player2-edge2-e2e.log
+
+  if [[ $max_plays -ne 1 ]]; then
+    echo "FAIL: two levels: origin saw at most $max_plays plays for two viewers of the second edge, want 1." >&2
+    echo "First edge logs:" >&2
+    tail -30 /tmp/srs-proxy-edge-e2e.log >&2
+    echo "Second edge logs:" >&2
+    tail -30 /tmp/srs-proxy-edge2-e2e.log >&2
+    exit 1
+  fi
+  echo "PASS: two levels: origin saw one play for two viewers of the second edge."
+
+  wait_origin_play_ends "two levels" "$api_port"
+
+  kill "$EDGE2_PID" 2>/dev/null || true
+  wait "$EDGE2_PID" 2>/dev/null || true
+  EDGE2_PID=""
+  stop_proxy
+}
+
+play_two_level
 
 echo ""
 echo "=== E2E Proxy Edge Test PASSED ==="

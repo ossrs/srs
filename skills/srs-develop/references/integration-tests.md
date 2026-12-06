@@ -374,7 +374,7 @@ Each test process binds ports only from its own range, so the parallel lanes nev
 | Range | Owner | Total ports | Bound today | Available for new tests |
 |---|---|---|---|---|
 | 1–10999 | System and shared: the defaults of a human SRS or Oryx, such as 1935, 1985, 8080, 8000, 8554, 9000 and 10080, and Redis on 6379 | 10,999 | 0 | 0, never bound by tests |
-| 11000–11899 | The nine `proxy-e2e-*` scripts, one 100-port slot each at `SRS_TEST_PORT_BASE`, by default 11000 to 11800 in the order of the Suite | 900 | 112 | 788, inside the existing slots |
+| 11000–11899 | The nine `proxy-e2e-*` scripts, one 100-port slot each at `SRS_TEST_PORT_BASE`, by default 11000 to 11800 in the order of the Suite | 900 | 118 | 782, inside the existing slots |
 | 11900–11999 | Kept free for the proxy defaults 11935 and 11985 | 100 | 0 | 0 |
 | 12000–12099 | Kept free for the proxy default 12025 | 100 | 0 | 0 |
 | 12100–12999 | The other bundled scripts, one 100-port slot each at `SRS_TEST_PORT_BASE`, by default 12100 `srs-config-file`, 12200 `srs-reload`, 12300 and 12400 `gb28181-*`, 12500 to 12800 `rtc-*`, 12900 `forward-status` | 900 | 31 | 869, inside the existing slots |

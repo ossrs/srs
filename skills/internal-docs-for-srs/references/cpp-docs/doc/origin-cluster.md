@@ -292,7 +292,7 @@ environment variables:
 The edge mode, which pulls each stream once for all its RTMP and HTTP-FLV viewers, has its own env:
 
 * `PROXY_EDGE`: Whether to turn on the edge mode. Default: `off`
-* `PROXY_EDGE_PROTOCOL`, `PROXY_EDGE_FOLLOW_CLIENT`, `PROXY_EDGE_VHOST` and `PROXY_EDGE_GOP_CACHE`: see [Edge](./edge.md#config).
+* `PROXY_EDGE_PROTOCOL`, `PROXY_EDGE_FOLLOW_CLIENT`, `PROXY_EDGE_VHOST`, `PROXY_EDGE_GOP_CACHE` and `PROXY_EDGE_LINGER`: see [Edge](./edge.md#config).
 
 The HTTP hooks of the proxy, see [HTTP Hooks](#http-hooks):
 

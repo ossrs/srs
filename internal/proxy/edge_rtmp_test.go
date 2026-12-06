@@ -668,6 +668,7 @@ func TestRTMPProxyServer_EdgeHubsFollowEnv(t *testing.T) {
 		environment.RtmpServerReturns("1935")
 		environment.EdgeReturns(c.edge)
 		environment.EdgeGopCacheReturns(c.gopCache)
+		environment.EdgeLingerReturns("3s")
 		listener := newFakeListener()
 		srv := NewRTMPProxyServer(environment, &lbfakes.FakeOriginLoadBalancer{}, func(v *rtmpProxyServer) {
 			v.listen = func(ctx context.Context, addr string) (net.Listener, error) { return listener, nil }
@@ -690,6 +691,9 @@ func TestRTMPProxyServer_EdgeHubsFollowEnv(t *testing.T) {
 		if srv.edgeHubs.Config().GopCache != (c.gopCache == "on") {
 			t.Fatalf("gop cache %v for env %v", srv.edgeHubs.Config().GopCache, c.gopCache)
 		}
+		if srv.edgeHubs.Config().Linger != 3*time.Second {
+			t.Fatalf("linger %v for env 3s", srv.edgeHubs.Config().Linger)
+		}
 		if rc.edgeWriteTimeout != edgeViewerWriteTimeout {
 			t.Fatalf("write timeout %v, want %v", rc.edgeWriteTimeout, edgeViewerWriteTimeout)
 		}
@@ -706,6 +710,7 @@ func TestRTMPProxyServer_EdgeHubsTakeFollowClientFromEnv(t *testing.T) {
 		environment := &envfakes.FakeProxyEnvironment{}
 		environment.RtmpServerReturns("1935")
 		environment.EdgeReturns("on")
+		environment.EdgeLingerReturns("10s")
 		environment.EdgeProtocolReturns("rtmp")
 		environment.EdgeFollowClientReturns(followClient)
 		listener := newFakeListener()
@@ -727,6 +732,7 @@ func TestRTMPProxyServer_EdgeHubsTakeProtocolFromEnv(t *testing.T) {
 		environment := &envfakes.FakeProxyEnvironment{}
 		environment.RtmpServerReturns("1935")
 		environment.EdgeReturns("on")
+		environment.EdgeLingerReturns("10s")
 		environment.EdgeProtocolReturns(protocol)
 		listener := newFakeListener()
 		srv := NewRTMPProxyServer(environment, &lbfakes.FakeOriginLoadBalancer{}, func(v *rtmpProxyServer) {
@@ -747,6 +753,7 @@ func TestRTMPProxyServer_EdgeHubsTakeVhostFromEnv(t *testing.T) {
 		environment := &envfakes.FakeProxyEnvironment{}
 		environment.RtmpServerReturns("1935")
 		environment.EdgeReturns("on")
+		environment.EdgeLingerReturns("10s")
 		environment.EdgeProtocolReturns("rtmp")
 		environment.EdgeVhostReturns(vhost)
 		listener := newFakeListener()

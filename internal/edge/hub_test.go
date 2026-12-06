@@ -405,8 +405,8 @@ func TestEdgeHubs_LastViewerLeavesClosesUpstreamAfterLinger(t *testing.T) {
 	if got := f.timers.count(); got != 1 {
 		t.Fatalf("linger timers %v, want 1", got)
 	}
-	if d := f.timers.pending[0].d; d != hubLinger {
-		t.Fatalf("linger %v, want %v", d, hubLinger)
+	if d := f.timers.pending[0].d; d != 10*time.Second {
+		t.Fatalf("linger %v, want 10s", d)
 	}
 	if d.upstream.isClosed() || f.hubCount() != 1 {
 		t.Fatal("upstream closed before the linger ends")
@@ -420,6 +420,20 @@ func TestEdgeHubs_LastViewerLeavesClosesUpstreamAfterLinger(t *testing.T) {
 
 	f.join(t, "rtmp://127.0.0.1/live", "livestream")
 	f.dialer.next(t)
+}
+
+func TestEdgeHubs_LingerOfTheConfig(t *testing.T) {
+	f := newEdgeHubsFixture(t, WithConfig(Config{GopCache: true, Protocol: "rtmp", Linger: 3 * time.Second}))
+	a := f.join(t, "rtmp://127.0.0.1/live", "livestream")
+	f.dialer.next(t)
+
+	a.Leave()
+	if got := f.timers.count(); got != 1 {
+		t.Fatalf("linger timers %v, want 1", got)
+	}
+	if d := f.timers.pending[0].d; d != 3*time.Second {
+		t.Fatalf("linger %v, want 3s", d)
+	}
 }
 
 func TestEdgeHubs_ViewerDuringLingerReusesUpstream(t *testing.T) {
@@ -450,6 +464,32 @@ func TestEdgeHubs_ViewerDuringLingerReusesUpstream(t *testing.T) {
 	b.Leave()
 	f.timers.fireAll()
 	edgeTestWaitClosed(t, d.upstream)
+}
+
+func TestEdgeHubs_StaleLingerKeepsTheHubOfANewLinger(t *testing.T) {
+	f := newEdgeHubsFixture(t)
+	a := f.join(t, "rtmp://127.0.0.1/live", "livestream")
+	d := f.dialer.next(t)
+
+	a.Leave()
+	stale := f.timers.pending[0]
+
+	b := f.join(t, "rtmp://127.0.0.1/live", "livestream")
+	b.Leave()
+	if got := f.timers.count(); got != 2 {
+		t.Fatalf("linger timers %v, want 2", got)
+	}
+
+	stale.f()
+	if d.upstream.isClosed() || f.hubCount() != 1 {
+		t.Fatal("a stale linger closed the hub before its new linger ended")
+	}
+
+	f.timers.fireAll()
+	edgeTestWaitClosed(t, d.upstream)
+	if got := f.hubCount(); got != 0 {
+		t.Fatalf("hubs %v after the new linger, want 0", got)
+	}
 }
 
 // A retry timeout of 0 gives up at the first failure.

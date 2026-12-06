@@ -18,7 +18,7 @@ import (
 	"srsx/internal/utils"
 )
 
-const hubLinger = 3 * time.Second
+const hubLinger = 10 * time.Second
 
 const viewerQueueSize = 1024
 
@@ -106,6 +106,8 @@ type Config struct {
 	FollowClient bool
 	// Replaces the vhost of every stream, for the origin and the hub key.
 	Vhost string
+	// How long a hub keeps its pull after its last viewer leaves.
+	Linger time.Duration
 }
 
 type Option func(*Hubs)
@@ -170,7 +172,7 @@ type Hubs struct {
 func NewHubs(ctx context.Context, loadBalancer lb.OriginLoadBalancer, opts ...Option) *Hubs {
 	v := &Hubs{
 		loadBalancer: loadBalancer,
-		config:       Config{GopCache: true, Protocol: "rtmp"}, queueSize: viewerQueueSize,
+		config:       Config{GopCache: true, Protocol: "rtmp", Linger: hubLinger}, queueSize: viewerQueueSize,
 		retryInterval: hubRetryInterval, retryTimeout: hubRetryTimeout,
 		replaceInterval: hubReplaceInterval, minPlay: hubMinPlay,
 		hubs: make(map[string]*hub),
@@ -328,13 +330,16 @@ type hub struct {
 	closed  bool
 	cache   *cache
 	viewers map[*Viewer]struct{}
-	// A linger timer that fires after a later join or leave finds another
-	// generation and does nothing.
-	lingerGeneration int
-	stopLinger       func() bool
+	// A linger that fires after a later join or leave finds another one here,
+	// or none, and does nothing.
+	linger *linger
 
 	// Only the pull touches it.
 	jitter jitter
+}
+
+type linger struct {
+	stop func() bool
 }
 
 func newHub(hubs *Hubs, key string) *hub {
@@ -363,10 +368,9 @@ func (v *hub) join(req *PlayRequest) (*Viewer, bool) {
 	}
 	v.viewers[viewer] = struct{}{}
 
-	v.lingerGeneration++
-	if v.stopLinger != nil {
-		v.stopLinger()
-		v.stopLinger = nil
+	if v.linger != nil {
+		v.linger.stop()
+		v.linger = nil
 	}
 	return viewer, true
 }
@@ -392,11 +396,11 @@ func (v *hub) fail(err error) {
 	}
 }
 
-// Closes the hub when no viewer joined since the linger of generation started,
-// and leaves the registry.
-func (v *hub) expire(generation int) {
+// Closes the hub when no viewer joined since the linger started, and leaves the
+// registry.
+func (v *hub) expire(l *linger) {
 	v.lock.Lock()
-	closed := len(v.viewers) == 0 && v.lingerGeneration == generation && v.closeLocked()
+	closed := len(v.viewers) == 0 && v.linger == l && v.closeLocked()
 	v.lock.Unlock()
 
 	if closed {
@@ -429,14 +433,15 @@ func (v *hub) leave(viewer *Viewer) {
 
 // Called with the hub lock held.
 func (v *hub) startLingerIfEmpty() {
-	if v.closed || len(v.viewers) > 0 || v.stopLinger != nil {
+	if v.closed || len(v.viewers) > 0 || v.linger != nil {
 		return
 	}
-	v.lingerGeneration++
-	generation := v.lingerGeneration
-	v.stopLinger = v.hubs.afterFunc(hubLinger, func() {
-		v.expire(generation)
+
+	l := &linger{}
+	l.stop = v.hubs.afterFunc(v.hubs.config.Linger, func() {
+		v.expire(l)
 	})
+	v.linger = l
 }
 
 // Plays the stream to the viewers, with the request of the viewer that started

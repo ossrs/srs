@@ -356,6 +356,7 @@ func TestNewProxyEnvironment_AppliesDefaultsAndAccessors(t *testing.T) {
 		{"EdgeFollowClient", env.EdgeFollowClient(), "off"},
 		{"EdgeVhost", env.EdgeVhost(), ""},
 		{"EdgeGopCache", env.EdgeGopCache(), "on"},
+		{"EdgeLinger", env.EdgeLinger(), "10s"},
 	}
 	for _, c := range cases {
 		if c.got != c.want {
@@ -579,6 +580,7 @@ func TestNewProxyEnvironment_PreservesEdgeValues(t *testing.T) {
 	setEnv("PROXY_EDGE_FOLLOW_CLIENT", "on")
 	setEnv("PROXY_EDGE_VHOST", "origin.example.com")
 	setEnv("PROXY_EDGE_GOP_CACHE", "off")
+	setEnv("PROXY_EDGE_LINGER", "30s")
 
 	env, err := NewProxyEnvironment(context.Background())
 	if err != nil {
@@ -598,6 +600,9 @@ func TestNewProxyEnvironment_PreservesEdgeValues(t *testing.T) {
 	}
 	if got := env.EdgeGopCache(); got != "off" {
 		t.Errorf("EdgeGopCache() = %q, want %q", got, "off")
+	}
+	if got := env.EdgeLinger(); got != "30s" {
+		t.Errorf("EdgeLinger() = %q, want %q", got, "30s")
 	}
 }
 
@@ -626,6 +631,11 @@ func TestNewProxyEnvironment_ValidatesEdge(t *testing.T) {
 		{name: "vhost with path refused", variable: "PROXY_EDGE_VHOST", value: "origin/live", wantError: "PROXY_EDGE_VHOST=origin/live"},
 		{name: "vhost with query refused", variable: "PROXY_EDGE_VHOST", value: "origin?vhost=x", wantError: "PROXY_EDGE_VHOST=origin?vhost=x"},
 		{name: "vhost with space refused", variable: "PROXY_EDGE_VHOST", value: "ori gin", wantError: "PROXY_EDGE_VHOST=ori gin"},
+		{name: "linger seconds", variable: "PROXY_EDGE_LINGER", value: "3s"},
+		{name: "linger milliseconds", variable: "PROXY_EDGE_LINGER", value: "500ms"},
+		{name: "linger zero refused", variable: "PROXY_EDGE_LINGER", value: "0s", wantError: "PROXY_EDGE_LINGER=0s"},
+		{name: "linger negative refused", variable: "PROXY_EDGE_LINGER", value: "-1s", wantError: "PROXY_EDGE_LINGER=-1s"},
+		{name: "linger without unit refused", variable: "PROXY_EDGE_LINGER", value: "10", wantError: "PROXY_EDGE_LINGER=10"},
 	}
 
 	for _, tc := range tests {

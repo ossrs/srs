@@ -28,7 +28,7 @@ The proxy edge works like this:
 * **Pull on play** — the first RTMP or HTTP-FLV viewer of a stream starts one pull from the origin. Later viewers of the stream, over either protocol, share that pull, so the origin sees one play per stream.
 * **Cache** — the edge keeps the stream's metadata, its audio and video sequence headers, and the GOP since the last keyframe. A viewer that joins late gets them first, so its first frame decodes at once.
 * **Per-viewer queue** — each viewer has its own queue of about 10 seconds of media. A slow viewer whose queue overflows, or whose write blocks for 30 seconds, is closed, and the others keep playing.
-* **Stop after the last viewer** — when the last viewer leaves, the edge keeps the pull for 3 seconds, so a player that reconnects reuses it. Then the pull stops.
+* **Stop after the last viewer** — when the last viewer leaves, the edge keeps the pull for 10 seconds, `PROXY_EDGE_LINGER`, so a player that reconnects reuses it. Then the pull stops.
 * **Failover** — when the pull breaks, the edge pulls from another origin and keeps its viewers. See [Failover](#failover).
 * **Publish** — a publisher on the edge goes to the origin, and the viewers of that stream on the edge play it through the pull. See [Publish Through the Edge](#publish-through-the-edge).
 
@@ -111,12 +111,14 @@ The proxy is configured by env, not by a config file. The edge env applies to ev
 | `PROXY_EDGE_FOLLOW_CLIENT` | `on`, `off` | `off` | Pull with the protocol of the viewer that starts the pull. See [Follow Client](#follow-client). |
 | `PROXY_EDGE_VHOST` | a host name | empty | Pull from this vhost of the origin, whatever vhost the viewer uses. Empty keeps the viewer's vhost. See [Transform Vhost](#transform-vhost). |
 | `PROXY_EDGE_GOP_CACHE` | `on`, `off` | `on` | Keep the GOP for late viewers. Off, a late viewer gets the metadata and sequence headers, then waits for the next keyframe. |
+| `PROXY_EDGE_LINGER` | a Go duration, such as `10s` or `500ms` | `10s` | How long the edge keeps a stream's pull after its last viewer leaves, so a player that reconnects reuses it. |
 
 The proxy refuses to start on any other value, even with `PROXY_EDGE=off`:
 
 * The switches take only lower-case `on` or `off`.
 * `PROXY_EDGE_PROTOCOL` takes only `rtmp`, `flv` or `flvs`.
 * `PROXY_EDGE_VHOST` is a host name alone, without a port, path or query.
+* `PROXY_EDGE_LINGER` is a positive duration with a unit.
 
 For the other env of the proxy, such as the ports and the Redis load balancer, see [Origin Cluster](./origin-cluster.md#config).
 
@@ -221,7 +223,7 @@ The edge keeps no local copy of a published stream: the origin always has the pu
 
 ## HTTP Hooks
 
-The edge pulls a stream once for all its viewers, so the origin's `on_play` sees only the pull, with the params of the viewer that started it, and its `on_stop` comes about 3 seconds after the last viewer leaves. To check each viewer, use the proxy's own hooks, `PROXY_HOOKS_ON_PLAY` and `PROXY_HOOKS_ON_STOP`: the edge calls `on_play` for each RTMP and HTTP-FLV viewer before it joins the pull, and `on_stop` when it leaves. See [HTTP Hooks of the proxy](./origin-cluster.md#http-hooks).
+The edge pulls a stream once for all its viewers, so the origin's `on_play` sees only the pull, with the params of the viewer that started it, and its `on_stop` comes about 10 seconds, `PROXY_EDGE_LINGER`, after the last viewer leaves. To check each viewer, use the proxy's own hooks, `PROXY_HOOKS_ON_PLAY` and `PROXY_HOOKS_ON_STOP`: the edge calls `on_play` for each RTMP and HTTP-FLV viewer before it joins the pull, and `on_stop` when it leaves. See [HTTP Hooks of the proxy](./origin-cluster.md#http-hooks).
 
 With the proxy's hooks checking each viewer, do not check tokens again in the origin's `on_play` for the edge's pull, or allow the edge by its IP. The pull retries with the token of the viewer that started it, so a token that expires or works once makes the origin refuse the retry and closes every viewer of the stream.
 

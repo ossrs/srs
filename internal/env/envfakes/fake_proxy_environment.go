@@ -117,6 +117,16 @@ type FakeProxyEnvironment struct {
 	edgeGopCacheReturnsOnCall map[int]struct {
 		result1 string
 	}
+	EdgeLingerStub        func() string
+	edgeLingerMutex       sync.RWMutex
+	edgeLingerArgsForCall []struct {
+	}
+	edgeLingerReturns struct {
+		result1 string
+	}
+	edgeLingerReturnsOnCall map[int]struct {
+		result1 string
+	}
 	EdgeProtocolStub        func() string
 	edgeProtocolMutex       sync.RWMutex
 	edgeProtocolArgsForCall []struct {
@@ -980,6 +990,59 @@ func (fake *FakeProxyEnvironment) EdgeGopCacheReturnsOnCall(i int, result1 strin
 		})
 	}
 	fake.edgeGopCacheReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeLinger() string {
+	fake.edgeLingerMutex.Lock()
+	ret, specificReturn := fake.edgeLingerReturnsOnCall[len(fake.edgeLingerArgsForCall)]
+	fake.edgeLingerArgsForCall = append(fake.edgeLingerArgsForCall, struct {
+	}{})
+	stub := fake.EdgeLingerStub
+	fakeReturns := fake.edgeLingerReturns
+	fake.recordInvocation("EdgeLinger", []interface{}{})
+	fake.edgeLingerMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) EdgeLingerCallCount() int {
+	fake.edgeLingerMutex.RLock()
+	defer fake.edgeLingerMutex.RUnlock()
+	return len(fake.edgeLingerArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) EdgeLingerCalls(stub func() string) {
+	fake.edgeLingerMutex.Lock()
+	defer fake.edgeLingerMutex.Unlock()
+	fake.EdgeLingerStub = stub
+}
+
+func (fake *FakeProxyEnvironment) EdgeLingerReturns(result1 string) {
+	fake.edgeLingerMutex.Lock()
+	defer fake.edgeLingerMutex.Unlock()
+	fake.EdgeLingerStub = nil
+	fake.edgeLingerReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeLingerReturnsOnCall(i int, result1 string) {
+	fake.edgeLingerMutex.Lock()
+	defer fake.edgeLingerMutex.Unlock()
+	fake.EdgeLingerStub = nil
+	if fake.edgeLingerReturnsOnCall == nil {
+		fake.edgeLingerReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.edgeLingerReturnsOnCall[i] = struct {
 		result1 string
 	}{result1}
 }
