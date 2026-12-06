@@ -699,6 +699,117 @@ VOID TEST(ProtocolSrtTest, PublisherWithWrongPassphrase_RejectLoggedAsSrtWarning
     EXPECT_STREQ("SRT", log.last_warn_tag_.c_str());
 }
 
+// A publisher connects to a listener with a passphrase, with the client's own passphrase and streamid, and the
+// warnings that the SRS log got from libsrt, which is routed to the log as the SRT server does. The connect
+// error code is 0 when the handshake was accepted.
+static void srt_utest_connect_with_passphrase(const string &server_passphrase, const string &client_passphrase, const string &streamid, vector<string> &warns, int *connect_err)
+{
+    srs_error_t err = srs_success;
+
+    MockLogForSignal log;
+    ISrsLog *original_log = _srs_log;
+    _srs_log = &log;
+
+    srt_setloglevel(LOG_WARNING);
+    HELPER_EXPECT_SUCCESS(srs_srt_log_initialize());
+
+    int port = 0;
+    HELPER_EXPECT_SUCCESS(srs_utest_free_port(SOCK_DGRAM, &port));
+
+    srs_srt_t lfd = srs_srt_socket_invalid();
+    HELPER_EXPECT_SUCCESS(srs_srt_socket(&lfd));
+    HELPER_EXPECT_SUCCESS(srs_srt_set_passphrase(lfd, server_passphrase));
+    HELPER_EXPECT_SUCCESS(srs_srt_listen(lfd, "127.0.0.1", port));
+    SrsSrtSocket listener(_srs_srt_eventloop->poller(), lfd);
+
+    srs_srt_t cfd = srs_srt_socket_invalid();
+    HELPER_EXPECT_SUCCESS(srs_srt_socket_with_default_option(&cfd));
+    if (!client_passphrase.empty()) {
+        HELPER_EXPECT_SUCCESS(srs_srt_set_passphrase(cfd, client_passphrase));
+    }
+    HELPER_EXPECT_SUCCESS(srs_srt_set_streamid(cfd, streamid));
+    SrsSrtSocket client(_srs_srt_eventloop->poller(), cfd);
+    client.set_send_timeout(3 * SRS_UTIME_SECONDS);
+
+    err = client.connect("127.0.0.1", port);
+    *connect_err = (err == srs_success) ? 0 : srs_error_code(err);
+    srs_freep(err);
+
+    // libsrt calls the handler under its log lock, so no libsrt thread logs to the mock after this.
+    srt_setloghandler(NULL, srt_utest_quiet_log);
+    srt_setloglevel(LOG_CRIT);
+    _srs_log = original_log;
+
+    warns = log.warns_;
+}
+
+static string srt_utest_find_rejected_warn(const vector<string> &warns)
+{
+    for (int i = 0; i < (int)warns.size(); i++) {
+        if (warns[i].find("handshake rejected") != string::npos) {
+            return warns[i];
+        }
+    }
+    return "";
+}
+
+// A publisher with a wrong passphrase is refused inside libsrt, before SRS accepts it, so the SRS log names the
+// peer and the streamid on the line that reports the rejection, for a tool that bans the address to match.
+VOID TEST(ProtocolSrtTest, PublisherWithWrongPassphrase_RejectLogNamesPeer)
+{
+    SrsRand rand;
+    vector<string> warns;
+    int connect_err = 0;
+    srt_utest_connect_with_passphrase(rand.gen_str(16), rand.gen_str(16), "#!::r=live/stream,m=publish", warns, &connect_err);
+    EXPECT_TRUE(connect_err != 0);
+
+    string line = srt_utest_find_rejected_warn(warns);
+    EXPECT_TRUE(line.find("peer=127.0.0.1:") != string::npos) << line;
+    EXPECT_TRUE(line.find("streamid=#!::r=live/stream,m=publish") != string::npos) << line;
+    EXPECT_TRUE(line.find("ERROR:BADSECRET") != string::npos) << line;
+}
+
+// A publisher with no passphrase is refused the same way, with the reason of a missing passphrase.
+VOID TEST(ProtocolSrtTest, PublisherWithoutPassphrase_RejectLogNamesPeer)
+{
+    SrsRand rand;
+    vector<string> warns;
+    int connect_err = 0;
+    srt_utest_connect_with_passphrase(rand.gen_str(16), "", "#!::r=live/stream,m=publish", warns, &connect_err);
+    EXPECT_TRUE(connect_err != 0);
+
+    string line = srt_utest_find_rejected_warn(warns);
+    EXPECT_TRUE(line.find("peer=127.0.0.1:") != string::npos) << line;
+    EXPECT_TRUE(line.find("ERROR:UNSECURE") != string::npos) << line;
+}
+
+// The streamid is sent by a peer that is not authenticated, so a control character in it must not reach the log as
+// a line break that forges another log line.
+VOID TEST(ProtocolSrtTest, RejectLogStreamidWithControlCharacters_Replaced)
+{
+    SrsRand rand;
+    vector<string> warns;
+    int connect_err = 0;
+    srt_utest_connect_with_passphrase(rand.gen_str(16), rand.gen_str(16), "live/a\nfake log line\r\tb", warns, &connect_err);
+    EXPECT_TRUE(connect_err != 0);
+
+    string line = srt_utest_find_rejected_warn(warns);
+    EXPECT_TRUE(line.find("streamid=live/a?fake log line??b") != string::npos) << line;
+    EXPECT_TRUE(line.find("\n") == string::npos);
+}
+
+// A publisher with the right passphrase is accepted, and the log has no rejection to name a peer for.
+VOID TEST(ProtocolSrtTest, PublisherWithRightPassphrase_NoRejectLog)
+{
+    SrsRand rand;
+    string passphrase = rand.gen_str(16);
+    vector<string> warns;
+    int connect_err = -1;
+    srt_utest_connect_with_passphrase(passphrase, passphrase, "#!::r=live/stream,m=publish", warns, &connect_err);
+    EXPECT_EQ(0, connect_err);
+    EXPECT_EQ("", srt_utest_find_rejected_warn(warns));
+}
+
 // A player downloads an HLS segment, or a static file, then stops reading but keeps the connection,
 // as a paused or stuck client does. The server writes the body with its length; when the socket
 // buffers are full, the write waits for the send timeout and fails with a timeout, so the server
