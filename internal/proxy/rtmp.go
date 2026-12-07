@@ -178,7 +178,6 @@ func newRTMPConnection(opts ...func(*rtmpConnection)) *rtmpConnection {
 	v.newBackend = func(clientType RTMPClientType) *rtmpClientToBackend {
 		return newRTMPClientToBackend(func(client *rtmpClientToBackend) {
 			client.typ = clientType
-			client.loadBalancer = v.loadBalancer
 		})
 	}
 
@@ -386,13 +385,33 @@ func (v *rtmpConnection) serve(ctx context.Context, conn net.Conn) error {
 	backend = v.newBackend(clientType)
 	defer backend.Close()
 
-	// A publisher on the edge fails over to another origin, as the pull of its
-	// viewers does.
-	connect := backend.Connect
-	if v.edgeHubs != nil {
-		connect = backend.ConnectOrRepick
+	streamURL, err := utils.BuildRTMPStreamURL(tcUrl, streamName)
+	if err != nil {
+		return errors.Wrapf(err, "build stream url %v/%v", tcUrl, streamName)
 	}
-	if err := connect(ctx, tcUrl, streamName); err != nil {
+
+	origin, err := v.loadBalancer.Pick(ctx, streamURL)
+	if err != nil {
+		return errors.Wrapf(err, "pick backend for %v", streamURL)
+	}
+
+	// A publisher on the edge fails over to another origin, as the pull of its
+	// viewers does. An origin that answers and refuses keeps its pick: another
+	// origin would take a second publisher of the stream.
+	err = backend.Connect(ctx, origin, tcUrl, streamName)
+	failed := []*lb.OriginServer{origin}
+	for v.edgeHubs != nil && errors.Is(err, lb.ErrOriginUnreachable) {
+		other, repickErr := v.loadBalancer.Repick(ctx, streamURL, failed)
+		if repickErr != nil {
+			err = errors.Wrapf(err, "no other origin, %v", repickErr)
+			break
+		}
+		logger.Warn(ctx, "backend %v unreachable, err %v, connects %v", failed[len(failed)-1], err, other)
+
+		err = backend.Connect(ctx, other, tcUrl, streamName)
+		failed = append(failed, other)
+	}
+	if err != nil {
 		return errors.Wrapf(err, "connect backend, tcUrl=%v, stream=%v", tcUrl, streamName)
 	}
 
@@ -513,10 +532,10 @@ const (
 
 type rtmpClientToBackend struct {
 	// An interface, so a test dial can return a fake.
-	tcpConn      io.ReadWriteCloser
-	client       rtmp.Protocol
-	typ          RTMPClientType
-	loadBalancer lb.OriginLoadBalancer
+	tcpConn io.ReadWriteCloser
+	client  rtmp.Protocol
+	typ     RTMPClientType
+
 	// Tests replace these funcs.
 	dial         func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error)
 	newHandshake func() rtmp.Handshake
@@ -551,57 +570,7 @@ func (v *rtmpClientToBackend) ReadMessage(ctx context.Context) (rtmp.Message, er
 	return v.client.ReadMessage(ctx)
 }
 
-func (v *rtmpClientToBackend) Connect(ctx context.Context, tcUrl, streamName string) error {
-	_, backend, err := v.pick(ctx, tcUrl, streamName)
-	if err != nil {
-		return err
-	}
-
-	return v.ConnectTo(ctx, backend, tcUrl, streamName)
-}
-
-// Connects as Connect does, and when the picked origin cannot be dialed, such
-// as one that is down within its TTL, to the origin the load balancer picks
-// without every origin that could not be dialed, as the edge hub does for its
-// pull. An origin that answers and refuses keeps its pick: another origin
-// would take a second publisher of the stream.
-func (v *rtmpClientToBackend) ConnectOrRepick(ctx context.Context, tcUrl, streamName string) error {
-	streamURL, backend, err := v.pick(ctx, tcUrl, streamName)
-	if err != nil {
-		return err
-	}
-
-	err = v.ConnectTo(ctx, backend, tcUrl, streamName)
-	failed := []*lb.OriginServer{backend}
-	for errors.Is(err, lb.ErrOriginUnreachable) {
-		other, repickErr := v.loadBalancer.Repick(ctx, streamURL, failed)
-		if repickErr != nil {
-			return errors.Wrapf(err, "no other origin, %v", repickErr)
-		}
-		logger.Warn(ctx, "backend %v unreachable, err %v, connects %v", failed[len(failed)-1], err, other)
-
-		err = v.ConnectTo(ctx, other, tcUrl, streamName)
-		failed = append(failed, other)
-	}
-	return err
-}
-
-func (v *rtmpClientToBackend) pick(ctx context.Context, tcUrl, streamName string) (string, *lb.OriginServer, error) {
-	streamURL, err := utils.BuildRTMPStreamURL(tcUrl, streamName)
-	if err != nil {
-		return "", nil, errors.Wrapf(err, "build stream url %v/%v", tcUrl, streamName)
-	}
-
-	backend, err := v.loadBalancer.Pick(ctx, streamURL)
-	if err != nil {
-		return "", nil, errors.Wrapf(err, "pick backend for %v", streamURL)
-	}
-	return streamURL, backend, nil
-}
-
-// Connects to the origin the caller picked, such as the edge hub, which picks
-// another origin when one cannot be reached.
-func (v *rtmpClientToBackend) ConnectTo(ctx context.Context, backend *lb.OriginServer, tcUrl, streamName string) error {
+func (v *rtmpClientToBackend) Connect(ctx context.Context, backend *lb.OriginServer, tcUrl, streamName string) error {
 	if len(backend.RTMP) == 0 {
 		return errors.Errorf("no rtmp server %+v for %v/%v", backend, tcUrl, streamName)
 	}

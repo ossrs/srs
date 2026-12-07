@@ -14,7 +14,6 @@ import (
 
 	"srsx/internal/edge"
 	"srsx/internal/lb"
-	"srsx/internal/lb/lbfakes"
 	"srsx/internal/rtmp"
 )
 
@@ -45,6 +44,7 @@ func (v *edgeRTMPFixture) publishTo(t *testing.T, backend *backendFixture, edge 
 	queueDecode(backend.protocol)
 
 	rc := v.newConnection()
+	rc.loadBalancer = backend.lb
 	if !edge {
 		rc.edgeHubs = nil
 	}
@@ -61,17 +61,15 @@ func (v *edgeRTMPFixture) publishTo(t *testing.T, backend *backendFixture, edge 
 	served := make(chan error, 1)
 	go func() { served <- rc.serve(context.Background(), server) }()
 
-	origin := &lbfakes.FakeOriginLoadBalancer{}
-	origin.PickReturns(&lb.OriginServer{IP: "127.0.0.1", RTMP: []string{"1935"}}, nil)
+	proxyServer := &lb.OriginServer{IP: "127.0.0.1", RTMP: []string{"1935"}}
 	publisher := newRTMPClientToBackend(func(c *rtmpClientToBackend) {
 		c.typ = RTMPClientTypePublisher
-		c.loadBalancer = origin
 		c.dial = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
 			return conn, nil
 		}
 	})
 	conn.SetDeadline(time.Now().Add(edgeTestTimeout))
-	go publisher.Connect(context.Background(), tcUrl, streamName)
+	go publisher.Connect(context.Background(), proxyServer, tcUrl, streamName)
 
 	select {
 	case err := <-served:

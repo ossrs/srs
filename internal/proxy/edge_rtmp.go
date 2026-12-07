@@ -41,7 +41,7 @@ func dialEdgeRTMPOrigin(ctx context.Context, origin *lb.OriginServer, req *edge.
 		return c, err
 	}
 
-	if err := backend.ConnectTo(ctx, origin, req.TcUrl, req.StreamName); err != nil {
+	if err := backend.Connect(ctx, origin, req.TcUrl, req.StreamName); err != nil {
 		backend.Close()
 		return nil, err
 	}

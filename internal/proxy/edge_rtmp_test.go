@@ -230,17 +230,18 @@ func newEdgeRTMPFixture(t *testing.T, opts ...edge.Option) *edgeRTMPFixture {
 }
 
 func (v *edgeRTMPFixture) newConnection() *rtmpConnection {
+	noBackend := &lbfakes.FakeOriginLoadBalancer{}
+	noBackend.PickReturns(nil, errors.New("no backend in edge tests"))
+
 	return newRTMPConnection(func(c *rtmpConnection) {
 		c.edgeHubs = v.hubs
 		c.hooks = v.hooks
 		c.edgeWriteTimeout = v.writeTimeout
+		c.loadBalancer = noBackend
 		c.newBackend = func(clientType RTMPClientType) *rtmpClientToBackend {
 			v.backendCalls.Add(1)
-			terminate := &lbfakes.FakeOriginLoadBalancer{}
-			terminate.PickReturns(nil, errors.New("no backend in edge tests"))
 			return newRTMPClientToBackend(func(b *rtmpClientToBackend) {
 				b.typ = clientType
-				b.loadBalancer = terminate
 			})
 		}
 	})
@@ -266,18 +267,16 @@ func (v *edgeRTMPFixture) play(t *testing.T, typ RTMPClientType, tcUrl, streamNa
 	rc := v.newConnection()
 	go func() { p.served <- rc.serve(context.Background(), server) }()
 
-	origin := &lbfakes.FakeOriginLoadBalancer{}
-	origin.PickReturns(&lb.OriginServer{IP: "127.0.0.1", RTMP: []string{"1935"}}, nil)
+	proxyServer := &lb.OriginServer{IP: "127.0.0.1", RTMP: []string{"1935"}}
 	p.client = newRTMPClientToBackend(func(c *rtmpClientToBackend) {
 		c.typ = typ
-		c.loadBalancer = origin
 		c.dial = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
 			return conn, nil
 		}
 	})
 
 	conn.SetDeadline(time.Now().Add(edgeTestTimeout))
-	if err := p.client.Connect(context.Background(), tcUrl, streamName); err != nil {
+	if err := p.client.Connect(context.Background(), proxyServer, tcUrl, streamName); err != nil {
 		t.Fatalf("player connect %v/%v: %+v", tcUrl, streamName, err)
 	}
 	conn.SetDeadline(time.Time{})
@@ -634,17 +633,15 @@ func TestEdgeRTMPViewer_PublisherKeepsBackend(t *testing.T) {
 	served := make(chan error, 1)
 	go func() { served <- f.newConnection().serve(context.Background(), server) }()
 
-	origin := &lbfakes.FakeOriginLoadBalancer{}
-	origin.PickReturns(&lb.OriginServer{IP: "127.0.0.1", RTMP: []string{"1935"}}, nil)
+	proxyServer := &lb.OriginServer{IP: "127.0.0.1", RTMP: []string{"1935"}}
 	publisher := newRTMPClientToBackend(func(c *rtmpClientToBackend) {
 		c.typ = RTMPClientTypePublisher
-		c.loadBalancer = origin
 		c.dial = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
 			return conn, nil
 		}
 	})
 	conn.SetDeadline(time.Now().Add(edgeTestTimeout))
-	go publisher.Connect(context.Background(), "rtmp://127.0.0.1/live", "livestream")
+	go publisher.Connect(context.Background(), proxyServer, "rtmp://127.0.0.1/live", "livestream")
 
 	select {
 	case err := <-served:

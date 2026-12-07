@@ -178,18 +178,16 @@ func (v *edgeRTMPFixture) connectRefused(t *testing.T, typ RTMPClientType, tcUrl
 	rc := v.newConnection()
 	go func() { served <- rc.serve(context.Background(), server) }()
 
-	origin := &lbfakes.FakeOriginLoadBalancer{}
-	origin.PickReturns(&lb.OriginServer{IP: "127.0.0.1", RTMP: []string{"1935"}}, nil)
+	proxyServer := &lb.OriginServer{IP: "127.0.0.1", RTMP: []string{"1935"}}
 	client := newRTMPClientToBackend(func(c *rtmpClientToBackend) {
 		c.typ = typ
-		c.loadBalancer = origin
 		c.dial = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
 			return conn, nil
 		}
 	})
 
 	conn.SetDeadline(time.Now().Add(edgeTestTimeout))
-	if err := client.Connect(context.Background(), tcUrl, streamName); err == nil {
+	if err := client.Connect(context.Background(), proxyServer, tcUrl, streamName); err == nil {
 		t.Fatalf("connect %v/%v passed, want the proxy to close it", tcUrl, streamName)
 	}
 
