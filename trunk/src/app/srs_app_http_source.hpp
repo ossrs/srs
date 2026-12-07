@@ -50,17 +50,23 @@ public:
     virtual void on_consumer_destroy(SrsHttpConsumer *consumer) = 0;
 };
 
-// A player of the HTTP source, such as an HTTP-FLV, HTTP-TS, HTTP-AAC or HTTP-MP3 player.
+// A consumer of the HTTP source: a player, such as an HTTP-FLV, HTTP-TS, HTTP-AAC or HTTP-MP3 player, or the fast
+// cache that keeps the last seconds of the stream for the HTTP audio players.
 class SrsHttpConsumer : public SrsMediaConsumer
 {
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     // A raw pointer, since the source holds this consumer.
     ISrsHttpSource *source_;
+    // False for the fast cache, which is not a player, so it doesn't keep an idle publisher.
+    bool player_;
 
 public:
-    SrsHttpConsumer(ISrsHttpSource *s);
+    SrsHttpConsumer(ISrsHttpSource *s, bool player);
     virtual ~SrsHttpConsumer();
+
+public:
+    virtual bool is_player();
 };
 
 // The source of the HTTP stream players, fed by the RTMP source of the stream, whoever publishes it. It mounts the
@@ -105,7 +111,8 @@ public:
     virtual srs_error_t on_video(SrsMediaPacket *shared_video, bool is_sequence_header, bool drop_for_reduce);
 
 public:
-    virtual srs_error_t create_consumer(SrsHttpConsumer *&consumer);
+    // The player is false for the fast cache, which is not a player of the stream.
+    virtual srs_error_t create_consumer(SrsHttpConsumer *&consumer, bool player = true);
     // ds dumps the sequence headers, dm the metadata, and dg the GOP cache.
     virtual srs_error_t consumer_dumps(ISrsMediaConsumer *consumer, bool ds = true, bool dm = true, bool dg = true);
     virtual void on_consumer_destroy(SrsHttpConsumer *consumer);

@@ -154,6 +154,35 @@ func TestTimer_Rtmp_PublishTimeout(t *testing.T) {
 	})
 }
 
+// TestTimer_Rtmp_KickoffWithFastCache publishes on a variant with
+// kickoff_for_idle and the HTTP remux's fast_cache, which keeps the last
+// seconds of audio for the HTTP audio players that join later.
+func TestTimer_Rtmp_KickoffWithFastCache(t *testing.T) {
+	t.Parallel()
+	cfg := server.RemuxVariant("aac", server.Remux{FastCache: time.Second})
+	publish := server.PublishConfig(server.Publish{
+		FirstPacketTimeout: firstPacketTimeout,
+		NormalTimeout:      normalTimeout,
+		KickoffForIdle:     kickoffForIdle,
+	})
+	for k, v := range publish.Env {
+		cfg.Env[k] = v
+	}
+	srs := server.Group(t, cfg)
+
+	// KickedWhenIdle publishes in real time with no player: the fast cache
+	// is not a player, so SRS closes the publisher once it has been idle for
+	// kickoff_for_idle, as with no fast cache.
+	check.Case(t, "KickedWhenIdle", check.Timer, func(c *check.C) {
+		start := time.Now()
+		pub := startPublisher(c, rtmpURL(srs, "live/"+streamName(c)), media.Path(c, media.H264HighAAC), 0)
+		closed, err := untilClosed(pub, 2*time.Second)
+		c.Must(err, "the publisher")
+		d := closed.Sub(start)
+		c.Check(d >= kickoffForIdle-timerSlack, "kicked after %v, want at least %v", d, kickoffForIdle)
+	})
+}
+
 // untilClosed reads a publisher's connection until SRS closes it, and
 // returns when. It fails when the connection is still open after within.
 func untilClosed(pub *rtmp.Client, within time.Duration) (time.Time, error) {

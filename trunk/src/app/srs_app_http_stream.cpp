@@ -164,7 +164,7 @@ srs_error_t SrsBufferCache::cycle()
     }
 
     SrsHttpConsumer *consumer_raw = NULL;
-    if ((err = http_source->create_consumer(consumer_raw)) != srs_success) {
+    if ((err = http_source->create_consumer(consumer_raw, false)) != srs_success) {
         return srs_error_wrap(err, "create consumer");
     }
     SrsUniquePtr<SrsHttpConsumer> consumer(consumer_raw);

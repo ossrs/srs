@@ -35,14 +35,20 @@ ISrsHttpSource::~ISrsHttpSource()
 {
 }
 
-SrsHttpConsumer::SrsHttpConsumer(ISrsHttpSource *s)
+SrsHttpConsumer::SrsHttpConsumer(ISrsHttpSource *s, bool player)
 {
     source_ = s;
+    player_ = player;
 }
 
 SrsHttpConsumer::~SrsHttpConsumer()
 {
     source_->on_consumer_destroy(this);
+}
+
+bool SrsHttpConsumer::is_player()
+{
+    return player_;
 }
 
 SrsHttpSource::SrsHttpSource()
@@ -244,11 +250,11 @@ srs_error_t SrsHttpSource::on_video(SrsMediaPacket *shared_video, bool is_sequen
     return err;
 }
 
-srs_error_t SrsHttpSource::create_consumer(SrsHttpConsumer *&consumer)
+srs_error_t SrsHttpSource::create_consumer(SrsHttpConsumer *&consumer, bool player)
 {
     srs_error_t err = srs_success;
 
-    consumer = new SrsHttpConsumer(this);
+    consumer = new SrsHttpConsumer(this, player);
     consumers_.push_back(consumer);
 
     stream_die_at_ = 0;
@@ -310,7 +316,14 @@ void SrsHttpSource::on_consumer_destroy(SrsHttpConsumer *consumer)
 
 bool SrsHttpSource::has_players()
 {
-    return !consumers_.empty();
+    for (int i = 0; i < (int)consumers_.size(); i++) {
+        SrsHttpConsumer *consumer = consumers_.at(i);
+        if (consumer->is_player()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void SrsHttpSource::set_cache(bool enabled)
