@@ -3065,7 +3065,7 @@ VOID TEST(ConfigMainTest, CheckVhostConfig2)
         EXPECT_EQ(2500000, conf.get_out_ack_size("ossrs.net"));
         EXPECT_EQ(60000, conf.get_chunk_size("ossrs.net"));
         EXPECT_TRUE(conf.get_parse_sps("ossrs.net"));
-        EXPECT_TRUE(conf.try_annexb_first("ossrs.net"));
+        EXPECT_FALSE(conf.try_annexb_first("ossrs.net"));
         EXPECT_FALSE(conf.get_mr_enabled("ossrs.net"));
         EXPECT_EQ(350 * SRS_UTIME_MILLISECONDS, conf.get_mr_sleep("ossrs.net"));
         EXPECT_EQ(350 * SRS_UTIME_MILLISECONDS, conf.get_mw_sleep("ossrs.net"));
@@ -3160,8 +3160,8 @@ VOID TEST(ConfigMainTest, CheckVhostConfig2)
 
     if (true) {
         MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost ossrs.net{publish{try_annexb_first off;}}"));
-        EXPECT_FALSE(conf.try_annexb_first("ossrs.net"));
+        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost ossrs.net{publish{try_annexb_first on;}}"));
+        EXPECT_TRUE(conf.try_annexb_first("ossrs.net"));
     }
 
     if (true) {
@@ -4834,8 +4834,8 @@ VOID TEST(ConfigEnvTest, CheckEnvValuesVhostPublish)
         SrsSetEnvConfig(conf, parse_sps, "SRS_VHOST_PUBLISH_PARSE_SPS", "off");
         EXPECT_FALSE(conf.get_parse_sps("__defaultVhost__"));
 
-        SrsSetEnvConfig(conf, try_annexb_first, "SRS_VHOST_PUBLISH_TRY_ANNEXB_FIRST", "off");
-        EXPECT_FALSE(conf.try_annexb_first("__defaultVhost__"));
+        SrsSetEnvConfig(conf, try_annexb_first, "SRS_VHOST_PUBLISH_TRY_ANNEXB_FIRST", "on");
+        EXPECT_TRUE(conf.try_annexb_first("__defaultVhost__"));
 
         SrsSetEnvConfig(conf, kickoff_for_idle, "SRS_VHOST_PUBLISH_KICKOFF_FOR_IDLE", "30");
         EXPECT_EQ(30 * SRS_UTIME_SECONDS, conf.get_publish_kickoff_for_idle("__defaultVhost__"));

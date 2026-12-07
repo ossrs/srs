@@ -4946,7 +4946,7 @@ bool SrsConfig::try_annexb_first(string vhost)
 {
     SRS_OVERWRITE_BY_ENV_BOOL2("srs.vhost.publish.try_annexb_first"); // SRS_VHOST_PUBLISH_TRY_ANNEXB_FIRST
 
-    static bool DEFAULT = true;
+    static bool DEFAULT = false;
 
     SrsConfDirective *conf = get_vhost(vhost);
 
