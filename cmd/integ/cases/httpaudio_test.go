@@ -125,6 +125,25 @@ func TestTimer_HttpAudio_AacFastCache(t *testing.T) {
 	check.Case(t, "LateJoinGetsCache", check.Timer, func(c *check.C) {
 		fastCacheLateJoin(c, srs, media.H264HighAAC, ".aac", 1)
 	})
+
+	// JoinAfterUnpublishGetsNothing closes the publisher while a player
+	// plays, so the stream stays mounted for it: a player that joins then
+	// gets no audio of the ended publish, as a new HTTP-FLV player gets no
+	// GOP of it.
+	check.Case(t, "JoinAfterUnpublishGetsNothing", check.Timer, func(c *check.C) {
+		stream := "live/" + streamName(c)
+		p := remuxPlayerOf(c, srs, stream+".aac", nil)
+		pub := publishTags(c, rtmpURL(srs, stream), readTags(c, media.H264HighAAC, 0, 900*time.Millisecond))
+		c.Must(p.readUntil(report.Until{AudioFrames: 1}, time.Second), "the player")
+		time.Sleep(time.Second)
+
+		pub.Close()
+		c.Check(untilUnpublished(c, srs, stream, time.Second), "%v still published", stream)
+		c.CheckNoError(p.staysOpen(100*time.Millisecond), "the player after the unpublish")
+
+		late := remuxPlayerOf(c, srs, stream+".aac", nil)
+		c.CheckNoError(late.readNothing(500*time.Millisecond), "a player that joins after the unpublish")
+	})
 }
 
 // TestTimer_HttpAudio_Mp3FastCache is TestTimer_HttpAudio_AacFastCache for

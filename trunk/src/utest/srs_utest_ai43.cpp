@@ -4856,6 +4856,140 @@ VOID TEST(AppHttpStreamTest, EncoderRepublishesWhilePlayerPlays_PlayerGetsNewPub
     EXPECT_TRUE(server.streams()->streamHandlers_.empty());
 }
 
+// An audio-only stream, as a radio publishes it: the AAC sequence header and two frames.
+static HttpStreamUtestBatch hstream_audio()
+{
+    HttpStreamUtestBatch audio;
+    audio.push_back(HSTREAM_FRAME('a', 0, hstream_aac_sh));
+    audio.push_back(HSTREAM_FRAME('a', 0, hstream_aac_frame));
+    audio.push_back(HSTREAM_FRAME('a', 23, hstream_aac_frame));
+    return audio;
+}
+
+// A video-only stream, as a camera with no microphone publishes it: the AVC sequence header and a keyframe.
+static HttpStreamUtestBatch hstream_video()
+{
+    HttpStreamUtestBatch video;
+    video.push_back(HSTREAM_FRAME('v', 0, hstream_avc_sh));
+    video.push_back(HSTREAM_FRAME('v', 0, hstream_avc_idr));
+    return video;
+}
+
+// An encoder publishes one track, audio or video, then reconnects with both while an HTTP-FLV player plays. The FLV
+// header of the player has only the first track, and FLV can't change its header, so SRS ends the player when the new
+// publish comes, before it gets any of it, for it to play again. A player that joins then gets both tracks.
+VOID TEST(AppHttpStreamTest, EncoderAddsTrackAtRepublish_FlvPlayerEnded)
+{
+    srs_error_t err;
+
+    for (int i = 0; i < 2; i++) {
+        bool audio_only = (i == 0);
+
+        HttpStreamUtestServer server;
+        HELPER_ASSERT_SUCCESS(server.start(HSTREAM_VHOST("mount [vhost]/[app]/[stream].flv;")));
+        HELPER_ASSERT_SUCCESS(server.publish());
+        HELPER_ASSERT_SUCCESS(server.send(audio_only ? hstream_audio() : hstream_video()));
+
+        HttpStreamUtestRepublishPlayerSocket *io = new HttpStreamUtestRepublishPlayerSocket(&server);
+        io->batches_.push_back(hstream_gop());
+        io->batches_.push_back(hstream_gop());
+        io->batches_.push_back(hstream_gop());
+        if (true) {
+            HttpStreamUtestPlayer player(&server, "/live/livestream.flv", io);
+            string flv = hstream_body(player.play());
+            EXPECT_TRUE(io->republish_err_ == srs_success) << srs_error_desc(io->republish_err_);
+            ASSERT_GT((int)flv.size(), 13) << i;
+            EXPECT_EQ(audio_only ? 4 : 1, (int)(uint8_t)flv.at(4)) << i;
+
+            string sh = audio_only ? string((const char *)hstream_aac_sh, sizeof(hstream_aac_sh)) : string((const char *)hstream_avc_sh, sizeof(hstream_avc_sh));
+            size_t first = flv.find(sh);
+            ASSERT_NE(string::npos, first) << i;
+            EXPECT_EQ(string::npos, flv.find(sh, first + sh.size())) << i << ": the player got the new publish";
+        }
+
+        if (true) {
+            HttpStreamUtestPlayer player(&server, "/live/livestream.flv");
+            string flv = hstream_body(player.play());
+            ASSERT_GT((int)flv.size(), 13) << i;
+            EXPECT_EQ(5, (int)(uint8_t)flv.at(4)) << i;
+
+            string tags = hstream_flv_tags(flv);
+            EXPECT_NE(string::npos, tags.find('V')) << i << ": " << tags;
+            EXPECT_NE(string::npos, tags.find('A')) << i << ": " << tags;
+        }
+
+        server.unpublish();
+    }
+}
+
+// An audio-only encoder reconnects while an HTTP-FLV player plays its stream, and publishes audio only again. The
+// player's FLV header fits the new publish, so the player stays and gets it, from its sequence header, until it
+// leaves.
+VOID TEST(AppHttpStreamTest, EncoderRepublishesSameTrack_FlvPlayerKept)
+{
+    srs_error_t err;
+
+    HttpStreamUtestServer server;
+    HELPER_ASSERT_SUCCESS(server.start(HSTREAM_VHOST("mount [vhost]/[app]/[stream].flv;")));
+    HELPER_ASSERT_SUCCESS(server.publish());
+    HELPER_ASSERT_SUCCESS(server.send(hstream_audio()));
+
+    HttpStreamUtestRepublishPlayerSocket *io = new HttpStreamUtestRepublishPlayerSocket(&server);
+    io->batches_.push_back(hstream_audio());
+    io->batches_.push_back(hstream_audio());
+    if (true) {
+        HttpStreamUtestPlayer player(&server, "/live/livestream.flv", io);
+        string flv = hstream_body(player.play());
+        EXPECT_TRUE(io->republish_err_ == srs_success) << srs_error_desc(io->republish_err_);
+        EXPECT_EQ((int)io->batches_.size() + 1, io->nb_waits_);
+
+        ASSERT_GT((int)flv.size(), 13);
+        EXPECT_EQ(4, (int)(uint8_t)flv.at(4));
+
+        string sh((const char *)hstream_aac_sh, sizeof(hstream_aac_sh));
+        size_t first = flv.find(sh);
+        ASSERT_NE(string::npos, first);
+        EXPECT_NE(string::npos, flv.find(sh, first + sh.size()));
+    }
+
+    server.unpublish();
+}
+
+// An AAC stream with fast_cache keeps the last seconds of its audio for a player that joins. Its encoder stops while a
+// player plays, so the stream stays mounted for that player. A player that joins then gets no audio of the ended
+// publish: neither what the cache took, nor what the cache had yet to take from the stream when the encoder stopped.
+VOID TEST(AppHttpStreamTest, EncoderStopsWhileAacPlayerPlays_NewPlayerGetsNoOldAudio)
+{
+    srs_error_t err;
+
+    HttpStreamUtestServer server;
+    HELPER_ASSERT_SUCCESS(server.start(HSTREAM_VHOST("fast_cache 30; mount [vhost]/[app]/[stream].aac;")));
+    HELPER_ASSERT_SUCCESS(server.publish());
+    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+
+    // The cache takes the audio at its next poll of the stream, every 500ms.
+    HELPER_ASSERT_SUCCESS(server.send(hstream_audio()));
+    srs_usleep(600 * SRS_UTIME_MILLISECONDS);
+    HELPER_ASSERT_SUCCESS(server.send(hstream_audio()));
+
+    SrsLiveStream *stream = dynamic_cast<SrsLiveStream *>(server.mounted(server.req_.get_stream_url()));
+    ASSERT_TRUE(stream != NULL);
+    MockExpire player;
+    stream->viewers_.push_back(&player);
+    server.unpublish();
+    srs_usleep(600 * SRS_UTIME_MILLISECONDS);
+
+    if (true) {
+        HttpStreamUtestPlayer late(&server, "/live/livestream.aac");
+        EXPECT_EQ(0, (int)hstream_body(late.play()).size());
+    }
+
+    stream->viewers_.clear();
+    HELPER_ASSERT_SUCCESS(server.publish());
+    server.unpublish();
+    EXPECT_TRUE(server.streams()->streamHandlers_.empty());
+}
+
 // The operator mounts http_remux with an extension SRS cannot remux to, such as .mp4. The config is accepted and the
 // stream is mounted when it is published, but its player is refused: the connection is closed with no reply, and the
 // stream API drops it. A player of a stream that is not mounted yet is not matched by such a mount.

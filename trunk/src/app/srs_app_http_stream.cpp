@@ -53,6 +53,7 @@ SrsBufferCache::SrsBufferCache(ISrsRequest *r)
 {
     req_ = r->copy()->as_http();
     queue_ = new SrsMessageQueue(true);
+    stale_ = false;
     trd_ = NULL;
     fast_cache_ = 0;
 
@@ -150,6 +151,7 @@ srs_error_t SrsBufferCache::dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitte
 void SrsBufferCache::clear()
 {
     queue_->clear();
+    stale_ = true;
 }
 
 srs_error_t SrsBufferCache::cycle()
@@ -188,6 +190,12 @@ srs_error_t SrsBufferCache::cycle()
         int count = 0;
         if ((err = consumer->dump_packets(&msgs, count)) != srs_success) {
             return srs_error_wrap(err, "consumer dump packets");
+        }
+
+        if (stale_) {
+            msgs.free(count);
+            stale_ = (count >= msgs.max_);
+            continue;
         }
 
         if (count <= 0) {
@@ -295,6 +303,9 @@ void SrsTsStreamEncoder::set_guess_has_av(bool v)
 SrsFlvStreamEncoder::SrsFlvStreamEncoder()
 {
     header_written_ = false;
+    header_has_audio_ = false;
+    header_has_video_ = false;
+    republished_ = false;
     enc_ = new SrsFlvTransmuxer();
     has_audio_ = true;
     has_video_ = true;
@@ -370,6 +381,11 @@ void SrsFlvStreamEncoder::set_guess_has_av(bool v)
     guess_has_av_ = v;
 }
 
+void SrsFlvStreamEncoder::on_republish()
+{
+    republished_ = header_written_;
+}
+
 bool SrsFlvStreamEncoder::has_cache()
 {
     return false;
@@ -433,6 +449,16 @@ srs_error_t SrsFlvStreamEncoder::write_tags(SrsMediaPacket **msgs, int count)
         }
     }
 
+    // FLV can't change its header; a player that plays again gets a header with the new tracks.
+    if (republished_ && guess_has_av_ && enc_->drop_if_not_match()) {
+        for (int i = 0; i < count; i++) {
+            SrsMediaPacket *msg = msgs[i];
+            if ((msg->is_video() && !header_has_video_) || (msg->is_audio() && !header_has_audio_)) {
+                return srs_error_new(ERROR_HTTP_STREAM_EOF, "FLV header has no %s", msg->is_video() ? "video" : "audio");
+            }
+        }
+    }
+
     return enc_->write_tags(msgs, count);
 }
 
@@ -442,6 +468,8 @@ srs_error_t SrsFlvStreamEncoder::write_header(bool has_video, bool has_audio)
 
     if (!header_written_) {
         header_written_ = true;
+        header_has_audio_ = has_audio;
+        header_has_video_ = has_video;
 
         if ((err = enc_->write_header(has_video, has_audio)) != srs_success) {
             return srs_error_wrap(err, "write header");
@@ -854,6 +882,7 @@ srs_error_t SrsLiveStream::do_serve_http(SrsHttpSource *source, ISrsMediaConsume
     }
 
     SrsFlvStreamEncoder *ffe = dynamic_cast<SrsFlvStreamEncoder *>(enc.get());
+    int publishes = source->publishes();
 
     SrsHttpxConn *hxc = dynamic_cast<SrsHttpxConn *>(hc->handler());
     srs_assert(hxc);
@@ -913,6 +942,10 @@ srs_error_t SrsLiveStream::do_serve_http(SrsHttpSource *source, ISrsMediaConsume
         }
 
         if (ffe) {
+            if (publishes != source->publishes()) {
+                publishes = source->publishes();
+                ffe->on_republish();
+            }
             err = ffe->write_tags(msgs.msgs_, count);
         } else {
             err = streaming_send_messages(enc.get(), msgs.msgs_, count);
@@ -1211,10 +1244,7 @@ srs_error_t SrsHttpStreamServer::http_mount(ISrsRequest *r)
             return srs_error_new(ERROR_STREAM_DISPOSING, "stream is disposing");
         }
 
-        if (entry->unpublished_) {
-            entry->unpublished_ = false;
-            entry->cache_->clear();
-        }
+        entry->unpublished_ = false;
 
         entry->stream_->update_auth(r);
         entry->cache_->update_auth(r);
@@ -1245,6 +1275,7 @@ void SrsHttpStreamServer::http_unmount(ISrsRequest *r)
 
     if (entry->stream_->alive()) {
         entry->unpublished_ = true;
+        entry->cache_->clear();
         return;
     }
 
