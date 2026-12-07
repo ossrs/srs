@@ -276,33 +276,6 @@ func httpFlvLifecycle(t *testing.T) {
 		httpFlvRepublish(c, media.HEVCAAC, "hevc")
 	})
 
-	// RepublishAddsVideo publishes audio only, then, while a player plays,
-	// publishes again with video: the player's FLV header has no video and
-	// can't change, so SRS ends its stream, for it to play again, and a
-	// player that does gets both tracks.
-	check.Case(t, "RepublishAddsVideo", check.Normal, func(c *check.C) {
-		srs := server.Common(c)
-		name := streamName(c)
-		stream := "live/" + name
-		url := rtmpURL(srs, stream)
-		p := httpFlvPlayer(c, srs, stream+".flv", nil)
-
-		pub := publishTags(c, url, readTags(c, media.AACOnly, 0, time.Second))
-		checkFlvHeader(c, p, true, false)
-		readHTTPFlv(c, p, report.Until{AudioHeader: true, AudioFrames: 5})
-		pub.Close()
-		waitHook(c, srs, "on_unpublish", name)
-		c.CheckNoError(staysOpen(p, 100*time.Millisecond), "the player after the unpublish")
-
-		tags := readTags(c, media.H264HighAAC, 0, 500*time.Millisecond)
-		republishTags(c, url, tags, 300*time.Millisecond)
-		c.CheckNoError(untilStreamEnds(p, time.Second), "the player of the audio-only publish")
-
-		gop := analyzeTags(c, tags)
-		u := report.Until{VideoHeader: true, AudioHeader: true, VideoFrames: gop.Video.Frames, AudioFrames: gop.Audio.Frames}
-		checkPlayed(c, httpFlvPlay(c, srs, stream+".flv", nil, u), "h264", "aac")
-	})
-
 	check.Case(t, "ManyPlayers", check.Normal, func(c *check.C) {
 		srs := server.Common(c)
 		stream := "live/" + streamName(c)
@@ -745,19 +718,6 @@ func staysOpen(p tagPlayer, d time.Duration) error {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("the stream ended: %w", err)
-		}
-	}
-}
-
-// untilStreamEnds reads a player until its stream ends, for at most d.
-func untilStreamEnds(p tagPlayer, d time.Duration) error {
-	p.SetDeadline(time.Now().Add(d))
-	defer p.SetDeadline(time.Time{})
-	for {
-		if _, err := p.ReadTag(); isTimeout(err) {
-			return fmt.Errorf("the stream didn't end within %v", d)
-		} else if err != nil {
-			return nil
 		}
 	}
 }

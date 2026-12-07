@@ -80,7 +80,6 @@ SRS_DECLARE_PRIVATE: // clang-format on
     SrsRtmpJitterAlgorithm jitter_algorithm_;
     bool atc_;
     bool can_publish_;
-    int publishes_;
     srs_utime_t stream_die_at_;
     SrsGopCache *gop_cache_;
     SrsMetaCache *meta_;
@@ -114,7 +113,6 @@ public:
     virtual void set_cache(bool enabled);
     virtual void set_gop_cache_max_frames(int v);
     virtual SrsRtmpJitterAlgorithm jitter();
-    virtual int publishes();
 };
 
 class ISrsHttpSourceManager

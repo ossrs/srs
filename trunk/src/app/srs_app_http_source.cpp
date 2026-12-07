@@ -51,7 +51,6 @@ SrsHttpSource::SrsHttpSource()
     jitter_algorithm_ = SrsRtmpJitterAlgorithmOFF;
     atc_ = false;
     can_publish_ = true;
-    publishes_ = 0;
     stream_die_at_ = 0;
     gop_cache_ = new SrsGopCache();
     meta_ = new SrsMetaCache();
@@ -115,7 +114,6 @@ srs_error_t SrsHttpSource::on_publish()
     srs_error_t err = srs_success;
 
     can_publish_ = false;
-    publishes_++;
 
     // Reset the metadata cache, for VLC when the stream is disabled and enabled.
     // @see https://github.com/ossrs/srs/issues/1630#issuecomment-597979448
@@ -328,11 +326,6 @@ void SrsHttpSource::set_gop_cache_max_frames(int v)
 SrsRtmpJitterAlgorithm SrsHttpSource::jitter()
 {
     return jitter_algorithm_;
-}
-
-int SrsHttpSource::publishes()
-{
-    return publishes_;
 }
 
 ISrsHttpSourceManager::ISrsHttpSourceManager()

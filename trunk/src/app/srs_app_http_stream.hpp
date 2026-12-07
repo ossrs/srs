@@ -112,12 +112,7 @@ class SrsFlvStreamEncoder : public ISrsBufferEncoder
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     ISrsFlvTransmuxer *enc_;
-
     bool header_written_;
-    bool header_has_audio_;
-    bool header_has_video_;
-    bool republished_;
-
     bool has_audio_;
     bool has_video_;
     bool guess_has_av_;
@@ -137,7 +132,6 @@ public:
     void set_has_audio(bool v);
     void set_has_video(bool v);
     void set_guess_has_av(bool v);
-    void on_republish();
 
 public:
     virtual bool has_cache();
