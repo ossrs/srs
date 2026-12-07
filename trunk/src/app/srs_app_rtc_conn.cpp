@@ -2232,8 +2232,7 @@ SrsRtcConnection::SrsRtcConnection(ISrsExecRtcAsyncTask *exec, const SrsContextI
     session_timeout_ = 0;
     disposing_ = false;
 
-    streams_started_ = false;
-    starting_streams_ = false;
+    streams_state_ = SrsRtcStreamsInit;
 
     twcc_id_ = 0;
     nn_simulate_nack_drop_player_ = 0;
@@ -2340,7 +2339,7 @@ void SrsRtcConnection::on_disposing(ISrsResource *c)
 
     // Over UDP, the listener's coroutine starts the streams, and the session cannot stop it. A publish may wait in
     // the start, such as on the forward.backend of the origin hub, and would return into a freed session.
-    while (starting_streams_) {
+    while (streams_state_ == SrsRtcStreamsStarting) {
         srs_usleep(100 * SRS_UTIME_MILLISECONDS);
     }
 }
@@ -2798,17 +2797,16 @@ srs_error_t SrsRtcConnection::on_dtls_handshake_done()
 {
     srs_error_t err = srs_success;
 
-    if (disposing_ || streams_started_) {
+    if (disposing_ || streams_state_ != SrsRtcStreamsInit) {
         return err;
     }
 
     srs_trace("RTC: session pub=%u, sub=%u, to=%dms connection established", publishers_.size(), players_.size(),
               srsu2msi(session_timeout_));
 
-    streams_started_ = true;
-    starting_streams_ = true;
+    streams_state_ = SrsRtcStreamsStarting;
     err = start_streams();
-    starting_streams_ = false;
+    streams_state_ = SrsRtcStreamsStarted;
 
     if (err != srs_success) {
         // A stream that can't start leaves the client a connected peer that never publishes or plays,

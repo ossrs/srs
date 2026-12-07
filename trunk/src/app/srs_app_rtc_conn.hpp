@@ -750,6 +750,12 @@ public:
     virtual void simulate_nack_drop(int nn) = 0;
 };
 
+enum SrsRtcStreamsState {
+    SrsRtcStreamsInit,
+    SrsRtcStreamsStarting,
+    SrsRtcStreamsStarted,
+};
+
 // ISrsResource is not a virtual base, so a static_cast from it is allowed, see
 // https://stackoverflow.com/questions/3747066/c-cannot-convert-from-base-a-to-derived-type-b-via-virtual-base-a
 class SrsRtcConnection : public ISrsRtcConnection
@@ -778,8 +784,7 @@ public:
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    bool streams_started_;
-    bool starting_streams_;
+    SrsRtcStreamsState streams_state_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
