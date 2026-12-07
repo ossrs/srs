@@ -47,6 +47,7 @@ public:
 public:
     virtual bool alive() = 0;
     virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter) = 0;
+    virtual void clear() = 0;
     virtual srs_error_t update_auth(ISrsRequest *r) = 0;
 };
 
@@ -80,6 +81,7 @@ public:
     virtual void stop();
     virtual bool alive();
     virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual void clear();
 
 public:
     virtual srs_error_t cycle();
@@ -246,6 +248,16 @@ public:
     virtual bool alive() = 0;
 };
 
+class ISrsLiveStreamHandler
+{
+public:
+    ISrsLiveStreamHandler();
+    virtual ~ISrsLiveStreamHandler();
+
+public:
+    virtual void on_last_viewer_left(ISrsLiveStream *stream) = 0;
+};
+
 // TODO: FIXME: Rename to SrsHttpLive
 class SrsLiveStream : public ISrsLiveStream
 {
@@ -260,11 +272,12 @@ SRS_DECLARE_PRIVATE: // clang-format on
 SRS_DECLARE_PRIVATE: // clang-format on
     ISrsRequest *req_;
     ISrsBufferCache *cache_;
+    ISrsLiveStreamHandler *handler_;
     ISrsSecurity *security_;
     std::vector<ISrsExpire *> viewers_;
 
 public:
-    SrsLiveStream(ISrsRequest *r, ISrsBufferCache *c);
+    SrsLiveStream(ISrsRequest *r, ISrsBufferCache *c, ISrsLiveStreamHandler *h);
     virtual ~SrsLiveStream();
     virtual srs_error_t update_auth(ISrsRequest *r);
 
@@ -307,6 +320,7 @@ public:
     ISrsLiveStream *stream_;
     ISrsBufferCache *cache_;
 
+    bool unpublished_;
     bool disposing_;
 
     SrsLiveEntry(std::string m);
@@ -333,7 +347,7 @@ public:
 };
 
 // TODO: Support multiple stream.
-class SrsHttpStreamServer : public ISrsHttpStreamServer
+class SrsHttpStreamServer : public ISrsHttpStreamServer, public ISrsLiveStreamHandler
 {
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -364,10 +378,14 @@ public:
     virtual void http_unmount(ISrsRequest *r);
 
 public:
+    virtual void on_last_viewer_left(ISrsLiveStream *stream);
+
+public:
     virtual srs_error_t dynamic_match(ISrsHttpMessage *request, ISrsHttpHandler **ph);
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
+    virtual void tear_down(std::string sid, SrsLiveEntry *entry);
     virtual srs_error_t initialize_flv_streaming();
     virtual srs_error_t initialize_flv_entry(std::string vhost);
 };

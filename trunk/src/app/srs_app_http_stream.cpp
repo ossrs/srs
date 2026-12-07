@@ -147,6 +147,11 @@ srs_error_t SrsBufferCache::dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitte
     return err;
 }
 
+void SrsBufferCache::clear()
+{
+    queue_->clear();
+}
+
 srs_error_t SrsBufferCache::cycle()
 {
     srs_error_t err = srs_success;
@@ -602,9 +607,18 @@ ISrsLiveStream::~ISrsLiveStream()
 {
 }
 
-SrsLiveStream::SrsLiveStream(ISrsRequest *r, ISrsBufferCache *c)
+ISrsLiveStreamHandler::ISrsLiveStreamHandler()
+{
+}
+
+ISrsLiveStreamHandler::~ISrsLiveStreamHandler()
+{
+}
+
+SrsLiveStream::SrsLiveStream(ISrsRequest *r, ISrsBufferCache *c, ISrsLiveStreamHandler *h)
 {
     cache_ = c;
+    handler_ = h;
     req_ = r->copy()->as_http();
     security_ = new SrsEnhancedSecurity();
 
@@ -657,6 +671,12 @@ srs_error_t SrsLiveStream::serve_http(ISrsHttpResponseWriter *w, ISrsHttpMessage
     vector<ISrsExpire *>::iterator it = std::find(viewers_.begin(), viewers_.end(), hc);
     srs_assert(it != viewers_.end());
     viewers_.erase(it);
+
+    // The handler may start a teardown that frees this stream at the next coroutine switch, such as the write
+    // below, so tell it before.
+    if (viewers_.empty()) {
+        handler_->on_last_viewer_left(this);
+    }
 
     // This is the root of HTTP streaming, so it owns telling the viewer why it was refused. Never
     // respond in the branch that raised the error, see srs_http_stream_serve_error.
@@ -910,7 +930,7 @@ srs_error_t SrsLiveStream::do_serve_http(SrsHttpSource *source, ISrsMediaConsume
         }
     }
 
-    // The entry is disabled by an unpublish or a reload. Without the error, the client never quits.
+    // The entry is disabled by its teardown. Without the error, the client never quits.
     return srs_error_new(ERROR_HTTP_STREAM_EOF, "Stream EOF");
 }
 
@@ -1014,6 +1034,7 @@ srs_error_t SrsLiveStream::streaming_send_messages(ISrsBufferEncoder *enc, SrsMe
 SrsLiveEntry::SrsLiveEntry(std::string m)
 {
     mount_ = m;
+    unpublished_ = false;
     disposing_ = false;
 
     stream_ = NULL;
@@ -1156,7 +1177,7 @@ srs_error_t SrsHttpStreamServer::http_mount(ISrsRequest *r)
         SrsBufferCache *cache = new SrsBufferCache(r);
         cache->assemble();
         entry->cache_ = cache;
-        entry->stream_ = new SrsLiveStream(r, entry->cache_);
+        entry->stream_ = new SrsLiveStream(r, entry->cache_, this);
 
         // TODO: FIXME: maybe refine the logic of http remux service.
         // if user push streams followed:
@@ -1190,6 +1211,11 @@ srs_error_t SrsHttpStreamServer::http_mount(ISrsRequest *r)
             return srs_error_new(ERROR_STREAM_DISPOSING, "stream is disposing");
         }
 
+        if (entry->unpublished_) {
+            entry->unpublished_ = false;
+            entry->cache_->clear();
+        }
+
         entry->stream_->update_auth(r);
         entry->cache_->update_auth(r);
     }
@@ -1216,6 +1242,33 @@ void SrsHttpStreamServer::http_unmount(ISrsRequest *r)
     if (entry->disposing_) {
         return;
     }
+
+    if (entry->stream_->alive()) {
+        entry->unpublished_ = true;
+        return;
+    }
+
+    tear_down(sid, entry);
+}
+
+void SrsHttpStreamServer::on_last_viewer_left(ISrsLiveStream *stream)
+{
+    std::map<std::string, SrsLiveEntry *>::iterator it;
+    for (it = streamHandlers_.begin(); it != streamHandlers_.end(); ++it) {
+        SrsLiveEntry *entry = it->second;
+        if (entry->stream_ != stream) {
+            continue;
+        }
+
+        if (entry->unpublished_ && !entry->disposing_) {
+            tear_down(it->first, entry);
+        }
+        return;
+    }
+}
+
+void SrsHttpStreamServer::tear_down(string sid, SrsLiveEntry *entry)
+{
     entry->disposing_ = true;
 
     for (int i = (int)destroyers_.size() - 1; i >= 0; i--) {

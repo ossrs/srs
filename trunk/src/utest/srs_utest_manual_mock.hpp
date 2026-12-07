@@ -1307,6 +1307,7 @@ public:
     virtual void stop();
     virtual bool alive();
     virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual void clear();
     virtual srs_error_t update_auth(ISrsRequest *r);
 };
 

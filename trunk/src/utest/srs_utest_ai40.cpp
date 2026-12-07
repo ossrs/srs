@@ -1155,7 +1155,7 @@ public:
             return srs_error_wrap(err, "dump");
         }
 
-        SrsLiveStream stream(&req_, NULL);
+        SrsLiveStream stream(&req_, NULL, NULL);
         err = stream.streaming_send_messages(enc, msgs.msgs_, nb_msgs);
         msgs.free(nb_msgs);
         return err;

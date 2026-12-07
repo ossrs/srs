@@ -61,6 +61,7 @@ SRS_UTEST_FILES=(srs_utest srs_utest_manual_amf0 srs_utest_manual_kernel srs_ute
     srs_utest_ai32 srs_utest_ai33 srs_utest_ai34 srs_utest_ai35 srs_utest_ai36 srs_utest_ai37
     srs_utest_ai38 srs_utest_ai39 srs_utest_ai40 srs_utest_ai41 srs_utest_ai42 srs_utest_ai43
     srs_utest_ai44 srs_utest_ai45 srs_utest_ai46 srs_utest_ai47 srs_utest_ai48 srs_utest_ai49
-    srs_utest_ai53 srs_utest_ai54 srs_utest_ai56 srs_utest_ai58 srs_utest_ai59 srs_utest_ai60)
+    srs_utest_ai53 srs_utest_ai54 srs_utest_ai56 srs_utest_ai58 srs_utest_ai59 srs_utest_ai60
+    srs_utest_ai61)
 SRS_UTEST_GB28181_FILES=(srs_utest_manual_gb28181 srs_utest_ai23)
 SRS_UTEST_RTSP_FILES=(srs_utest_ai21 srs_utest_ai22)

@@ -84,7 +84,8 @@ VOID TEST(HookRejectionTest, HttpFlvRejectedViewerReceivesHookStatus)
     MockHttpHooksForLiveStream hooks;
     hooks.on_play_error_ = srs_error_new(ERROR_RESPONSE_CODE, "http: response object code %d", MOCK_HOOK_REJECT_STATUS);
 
-    SrsLiveStream stream(&request, &cache);
+    MockLiveStreamHandler handler;
+    SrsLiveStream stream(&request, &cache, &handler);
     stream.stat_ = &stat;
     srs_freep(stream.security_);
     stream.security_ = &security;
@@ -135,7 +136,8 @@ VOID TEST(HookRejectionTest, HttpFlvDeniedViewerReceivesForbidden)
         MockSecurity security;
         security.check_error_ = srs_error_new(code, "deny by rule<127.0.0.1>");
 
-        SrsLiveStream stream(&request, &cache);
+        MockLiveStreamHandler handler;
+        SrsLiveStream stream(&request, &cache, &handler);
         stream.stat_ = &stat;
         srs_freep(stream.security_);
         stream.security_ = &security;

@@ -1080,7 +1080,8 @@ VOID TEST(MemoryAuditTest, SrsLiveStream_ViewerDuringTeardownKeepsStreamAliveAcr
     config.on_play_directive_->name_ = "on_play";
     config.on_play_directive_->args_.push_back("http://127.0.0.1:8085/api/v1/play");
 
-    SrsLiveStream stream(&request, &cache);
+    MockLiveStreamHandler handler;
+    SrsLiveStream stream(&request, &cache, &handler);
     MemoryAuditLiveStreamHooks hooks;
     hooks.stream_ = &stream;
     stream.stat_ = &stat;

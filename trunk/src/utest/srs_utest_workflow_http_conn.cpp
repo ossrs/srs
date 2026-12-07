@@ -176,7 +176,8 @@ VOID TEST(BasicWorkflowHttpConnTest, ManuallyVerifyForHttpStream)
     // Create SrsLiveStream object under test
     SrsUniquePtr<MockRequest> mock_request(new MockRequest("test.vhost", "live", "livestream"));
     SrsUniquePtr<MockBufferCache> mock_cache(new MockBufferCache());
-    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get()));
+    MockLiveStreamHandler handler;
+    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get(), &handler));
 
     // Create mock dependencies
     SrsUniquePtr<MockAppConfig> mock_config(new MockAppConfig());
@@ -362,7 +363,8 @@ VOID TEST(ReproduceIssue4621, PreserveForwardedIpForHttpFlvClient)
 {
     SrsUniquePtr<MockRequest> mock_request(new MockRequest("test.vhost", "live", "livestream"));
     SrsUniquePtr<MockBufferCache> mock_cache(new MockBufferCache());
-    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get()));
+    MockLiveStreamHandler handler;
+    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get(), &handler));
 
     SrsUniquePtr<MockAppConfig> mock_config(new MockAppConfig());
     SrsHttpSourceManager http_sources;
