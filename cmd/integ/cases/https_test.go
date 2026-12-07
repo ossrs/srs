@@ -18,6 +18,7 @@ import (
 	"srs-integ/internal/check"
 	"srs-integ/internal/httpplay"
 	"srs-integ/internal/media"
+	"srs-integ/internal/mock"
 	"srs-integ/internal/report"
 	"srs-integ/internal/server"
 )
@@ -116,15 +117,20 @@ func httpsFlvCases(t *testing.T) {
 func httpsTsCases(t *testing.T, srs *server.Server) {
 	httpsCases(t, func(testing.TB) *server.Server { return srs }, tsMount)
 
-	// HttpsUnpublishEndsStream closes the publisher: the stream of an HTTPS
-	// player ends, and on_stop comes.
-	check.Case(t, "HttpsUnpublishEndsStream", check.Normal, func(c *check.C) {
+	// HttpsUnpublishKeepsPlayer closes the publisher: the stream of an HTTPS
+	// player stays open, with nothing to read and no on_stop, until the
+	// player closes.
+	check.Case(t, "HttpsUnpublishKeepsPlayer", check.Normal, func(c *check.C) {
 		name := streamName(c)
 		stream := "live/" + name
 		pub := startPublisher(c, rtmpURL(srs, stream), media.Path(c, tsMount.file), 200*time.Millisecond)
 		p := remuxPlay(c, srs, stream+".ts", httpsOpts(c), tsMount)
 		pub.Close()
-		c.CheckNoError(p.untilEnds(time.Second), "the player after the unpublish")
+		waitHook(c, srs, "on_unpublish", name)
+		c.CheckNoError(p.staysOpen(100*time.Millisecond), "the player after the unpublish")
+		c.CheckEqual(len(srs.Hooks.Requests(mock.Match{Action: "on_stop", Stream: name})), 0, "on_stop before the player closes")
+
+		p.close()
 		waitHook(c, srs, "on_stop", name)
 	})
 }

@@ -104,7 +104,7 @@ SRS supported token tranverse like FMS, but always created a new connection
 to verify the client info on origin server. It is removed: SRS refuses to start
 with `token_traverse`. Since SRS 8, the edge is the Go proxy, which pulls a stream
 once with the params of its first viewer, so the origin cannot verify every viewer.
-Verify the viewers in front of the edge, see [Dropped from the C++ Edge](./edge.md#dropped-from-the-c-edge).
+Verify each viewer with the proxy's hooks, see [HTTP Hooks of the edge](./edge.md#http-hooks).
 
 ## Access Server
 

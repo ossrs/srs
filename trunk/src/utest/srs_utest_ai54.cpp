@@ -430,6 +430,41 @@ VOID TEST(HttpSourceTest, HttpPlayerSeenThroughBridge)
     EXPECT_TRUE(s.rtmp_source_->publisher_is_idle_for(10 * SRS_UTIME_SECONDS));
 }
 
+// The fast cache of the HTTP audio streams is a consumer of the HTTP source but not a player, so it doesn't keep an
+// idle publisher, while a player that joins does.
+VOID TEST(HttpSourceTest, FastCacheNotSeenAsPlayer)
+{
+    srs_error_t err;
+
+    MockClockForPithyPrint clock;
+    clock.now_ = 100 * SRS_UTIME_SECONDS;
+
+    HttpSourceUtestStream s;
+    HELPER_EXPECT_SUCCESS(s.initialize());
+    s.rtmp_source_->clk_ = &clock;
+
+    HELPER_EXPECT_SUCCESS(s.rtmp_source_->on_publish());
+
+    SrsHttpConsumer *cache_raw = NULL;
+    HELPER_EXPECT_SUCCESS(s.http_source_->create_consumer(cache_raw, false));
+    SrsUniquePtr<SrsHttpConsumer> cache(cache_raw);
+    EXPECT_FALSE(cache->is_player());
+    EXPECT_FALSE(s.http_source_->has_players());
+    EXPECT_FALSE(s.rtmp_source_->has_players());
+
+    clock.now_ = 110 * SRS_UTIME_SECONDS + 1;
+    EXPECT_TRUE(s.rtmp_source_->publisher_is_idle_for(10 * SRS_UTIME_SECONDS));
+
+    SrsHttpConsumer *player = NULL;
+    HELPER_EXPECT_SUCCESS(s.http_source_->create_consumer(player));
+    EXPECT_TRUE(player->is_player());
+    EXPECT_TRUE(s.rtmp_source_->has_players());
+    EXPECT_FALSE(s.rtmp_source_->publisher_is_idle_for(10 * SRS_UTIME_SECONDS));
+
+    srs_freep(player);
+    EXPECT_FALSE(s.rtmp_source_->has_players());
+}
+
 // The HTTP source of a stream nobody publishes or plays is freed after a while, as the sources of the other protocols.
 VOID TEST(HttpSourceTest, IdleHttpSourceCleanedUp)
 {

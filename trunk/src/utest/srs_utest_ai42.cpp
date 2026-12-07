@@ -2069,7 +2069,7 @@ VOID TEST(AppConfigTest, PartialVhostSectionsUseDefaults)
                                             "vhost origin { cluster { origin_cluster off; } }"));
 
     EXPECT_TRUE(conf.get_parse_sps("v"));
-    EXPECT_TRUE(conf.try_annexb_first("v"));
+    EXPECT_FALSE(conf.try_annexb_first("v"));
     EXPECT_EQ(350 * SRS_UTIME_MILLISECONDS, conf.get_mr_sleep("v"));
     EXPECT_EQ(20 * SRS_UTIME_SECONDS, conf.get_publish_1stpkt_timeout("v"));
     EXPECT_EQ(5 * SRS_UTIME_SECONDS, conf.get_publish_normal_timeout("v"));

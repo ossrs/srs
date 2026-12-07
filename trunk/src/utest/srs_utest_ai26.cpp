@@ -224,7 +224,8 @@ static void resolve_http_flv_viewer(ISrsRequest *publisher, string path, StreamU
     MockAppConfigForLiveStreamHooks config;
     MockHttpHooksForLiveStream hooks;
 
-    SrsLiveStream stream(publisher, &cache);
+    MockLiveStreamHandler handler;
+    SrsLiveStream stream(publisher, &cache, &handler);
     stream.stat_ = &stat;
     srs_freep(stream.security_);
     stream.security_ = &security;

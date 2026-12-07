@@ -53,6 +53,7 @@ SrsBufferCache::SrsBufferCache(ISrsRequest *r)
 {
     req_ = r->copy()->as_http();
     queue_ = new SrsMessageQueue(true);
+    stale_ = false;
     trd_ = NULL;
     fast_cache_ = 0;
 
@@ -147,6 +148,12 @@ srs_error_t SrsBufferCache::dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitte
     return err;
 }
 
+void SrsBufferCache::clear()
+{
+    queue_->clear();
+    stale_ = true;
+}
+
 srs_error_t SrsBufferCache::cycle()
 {
     srs_error_t err = srs_success;
@@ -157,7 +164,7 @@ srs_error_t SrsBufferCache::cycle()
     }
 
     SrsHttpConsumer *consumer_raw = NULL;
-    if ((err = http_source->create_consumer(consumer_raw)) != srs_success) {
+    if ((err = http_source->create_consumer(consumer_raw, false)) != srs_success) {
         return srs_error_wrap(err, "create consumer");
     }
     SrsUniquePtr<SrsHttpConsumer> consumer(consumer_raw);
@@ -183,6 +190,12 @@ srs_error_t SrsBufferCache::cycle()
         int count = 0;
         if ((err = consumer->dump_packets(&msgs, count)) != srs_success) {
             return srs_error_wrap(err, "consumer dump packets");
+        }
+
+        if (stale_) {
+            msgs.free(count);
+            stale_ = (count >= msgs.max_);
+            continue;
         }
 
         if (count <= 0) {
@@ -438,6 +451,11 @@ srs_error_t SrsFlvStreamEncoder::write_header(bool has_video, bool has_audio)
     if (!header_written_) {
         header_written_ = true;
 
+        // FLV writes its has-audio and has-video flags once, in the header, and can't change them. So HTTP-FLV
+        // does not support a republish that changes the tracks, such as from audio and video to audio only, or
+        // from audio only to audio and video: a player kept across it may lose a track or fail to play. This is
+        // a limit of the protocol, not a feature SRS should add; a user who chooses HTTP-FLV must not change the
+        // tracks of a stream.
         if ((err = enc_->write_header(has_video, has_audio)) != srs_success) {
             return srs_error_wrap(err, "write header");
         }
@@ -602,9 +620,18 @@ ISrsLiveStream::~ISrsLiveStream()
 {
 }
 
-SrsLiveStream::SrsLiveStream(ISrsRequest *r, ISrsBufferCache *c)
+ISrsLiveStreamHandler::ISrsLiveStreamHandler()
+{
+}
+
+ISrsLiveStreamHandler::~ISrsLiveStreamHandler()
+{
+}
+
+SrsLiveStream::SrsLiveStream(ISrsRequest *r, ISrsBufferCache *c, ISrsLiveStreamHandler *h)
 {
     cache_ = c;
+    handler_ = h;
     req_ = r->copy()->as_http();
     security_ = new SrsEnhancedSecurity();
 
@@ -657,6 +684,12 @@ srs_error_t SrsLiveStream::serve_http(ISrsHttpResponseWriter *w, ISrsHttpMessage
     vector<ISrsExpire *>::iterator it = std::find(viewers_.begin(), viewers_.end(), hc);
     srs_assert(it != viewers_.end());
     viewers_.erase(it);
+
+    // The handler may start a teardown that frees this stream at the next coroutine switch, such as the write
+    // below, so tell it before.
+    if (viewers_.empty()) {
+        handler_->on_last_viewer_left(this);
+    }
 
     // This is the root of HTTP streaming, so it owns telling the viewer why it was refused. Never
     // respond in the branch that raised the error, see srs_http_stream_serve_error.
@@ -910,7 +943,7 @@ srs_error_t SrsLiveStream::do_serve_http(SrsHttpSource *source, ISrsMediaConsume
         }
     }
 
-    // The entry is disabled by an unpublish or a reload. Without the error, the client never quits.
+    // The entry is disabled by its teardown. Without the error, the client never quits.
     return srs_error_new(ERROR_HTTP_STREAM_EOF, "Stream EOF");
 }
 
@@ -1014,6 +1047,7 @@ srs_error_t SrsLiveStream::streaming_send_messages(ISrsBufferEncoder *enc, SrsMe
 SrsLiveEntry::SrsLiveEntry(std::string m)
 {
     mount_ = m;
+    unpublished_ = false;
     disposing_ = false;
 
     stream_ = NULL;
@@ -1156,7 +1190,7 @@ srs_error_t SrsHttpStreamServer::http_mount(ISrsRequest *r)
         SrsBufferCache *cache = new SrsBufferCache(r);
         cache->assemble();
         entry->cache_ = cache;
-        entry->stream_ = new SrsLiveStream(r, entry->cache_);
+        entry->stream_ = new SrsLiveStream(r, entry->cache_, this);
 
         // TODO: FIXME: maybe refine the logic of http remux service.
         // if user push streams followed:
@@ -1190,6 +1224,8 @@ srs_error_t SrsHttpStreamServer::http_mount(ISrsRequest *r)
             return srs_error_new(ERROR_STREAM_DISPOSING, "stream is disposing");
         }
 
+        entry->unpublished_ = false;
+
         entry->stream_->update_auth(r);
         entry->cache_->update_auth(r);
     }
@@ -1216,6 +1252,34 @@ void SrsHttpStreamServer::http_unmount(ISrsRequest *r)
     if (entry->disposing_) {
         return;
     }
+
+    if (entry->stream_->alive()) {
+        entry->unpublished_ = true;
+        entry->cache_->clear();
+        return;
+    }
+
+    tear_down(sid, entry);
+}
+
+void SrsHttpStreamServer::on_last_viewer_left(ISrsLiveStream *stream)
+{
+    std::map<std::string, SrsLiveEntry *>::iterator it;
+    for (it = streamHandlers_.begin(); it != streamHandlers_.end(); ++it) {
+        SrsLiveEntry *entry = it->second;
+        if (entry->stream_ != stream) {
+            continue;
+        }
+
+        if (entry->unpublished_ && !entry->disposing_) {
+            tear_down(it->first, entry);
+        }
+        return;
+    }
+}
+
+void SrsHttpStreamServer::tear_down(string sid, SrsLiveEntry *entry)
+{
     entry->disposing_ = true;
 
     for (int i = (int)destroyers_.size() - 1; i >= 0; i--) {

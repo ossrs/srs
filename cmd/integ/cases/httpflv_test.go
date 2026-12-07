@@ -241,8 +241,7 @@ func httpFlvMedia(t *testing.T) {
 
 // httpFlvLifecycle adds the lifecycle cases of the checklist. Two are on the
 // NoGuess variant: a play before the publish, which there doesn't depend on
-// which track comes first, and an unpublish with a player, which on Common
-// would hold up the teardown of every stream (see httpFlvPlayer).
+// which track comes first, and an unpublish with a player.
 func httpFlvLifecycle(t *testing.T) {
 	// RepublishPlays unpublishes and publishes the stream again: a new player
 	// plays the new publish. SRS refuses a publisher while it still tears
@@ -261,6 +260,20 @@ func httpFlvLifecycle(t *testing.T) {
 		u := report.Until{VideoHeader: true, AudioHeader: true, VideoFrames: gop.Video.Frames, AudioFrames: gop.Audio.Frames}
 		r := httpFlvPlay(c, srs, stream+".flv", nil, u)
 		checkPlayed(c, r, "h264", "aac")
+	})
+
+	// RepublishKeepsPlayer closes the publisher while a player plays: the
+	// player stays connected and gets nothing, then plays the stream
+	// published again, from its sequence headers, as an RTMP player does
+	// (RepublishNewConnection).
+	check.Case(t, "RepublishKeepsPlayer", check.Normal, func(c *check.C) {
+		httpFlvRepublish(c, media.H264HighAAC, "h264")
+	})
+
+	// RepublishCodecChange is RepublishKeepsPlayer with the stream published
+	// again in HEVC: the player gets its HEVC sequence header and frames.
+	check.Case(t, "RepublishCodecChange", check.Normal, func(c *check.C) {
+		httpFlvRepublish(c, media.HEVCAAC, "hevc")
 	})
 
 	check.Case(t, "ManyPlayers", check.Normal, func(c *check.C) {
@@ -355,7 +368,7 @@ func httpFlvBadInput(t *testing.T) {
 // TestHttpFlv_NoGuess plays on a variant with guess_has_av off, so the FLV
 // header has both tracks, the has_audio and has_video defaults, and with an
 // audio fast cache, which the docs say FLV ignores. It has hooks, for the
-// on_stop of UnpublishEndsStream.
+// on_stop of UnpublishKeepsPlayer.
 func TestHttpFlv_NoGuess(t *testing.T) {
 	t.Parallel()
 	cfg := server.RemuxVariant("flv", server.Remux{GuessOff: true, FastCache: time.Second})
@@ -395,9 +408,10 @@ func TestHttpFlv_NoGuess(t *testing.T) {
 		c.Check(r.Video == nil, "video %v, want none", r.Video)
 	})
 
-	// UnpublishEndsStream closes the publisher: the HTTP-FLV stream of a
-	// player ends, and on_stop comes.
-	check.Case(t, "UnpublishEndsStream", check.Normal, func(c *check.C) {
+	// UnpublishKeepsPlayer closes the publisher: the HTTP-FLV stream of a
+	// player stays open, with nothing to read and no on_stop, until the
+	// player closes.
+	check.Case(t, "UnpublishKeepsPlayer", check.Normal, func(c *check.C) {
 		name := streamName(c)
 		stream := "live/" + name
 		tags := readTags(c, media.H264HighAAC, 0, 500*time.Millisecond)
@@ -406,14 +420,18 @@ func TestHttpFlv_NoGuess(t *testing.T) {
 		p := httpFlvPlayer(c, srs, stream+".flv", nil)
 		readHTTPFlv(c, p, report.Until{VideoHeader: true, AudioHeader: true, Keyframes: 1})
 		pub.Close()
-		c.CheckNoError(untilStreamEnds(p, time.Second), "the player after the unpublish")
+		waitHook(c, srs, "on_unpublish", name)
+		c.CheckNoError(staysOpen(p, 100*time.Millisecond), "the player after the unpublish")
+		c.CheckEqual(len(srs.Hooks.Requests(mock.Match{Action: "on_stop", Stream: name})), 0, "on_stop before the player closes")
+
+		p.Close()
 		waitHook(c, srs, "on_stop", name)
 	})
 
 	// RepublishAfterOtherStream unpublishes a stream that has an HTTP-FLV
 	// player, then another stream with none, and republishes the second at
-	// once: it is accepted, since nothing plays it, and the first stream's
-	// teardown, which waits for its player, doesn't hold up the second's.
+	// once: it is accepted, since nothing plays it, and the first stream,
+	// which stays mounted for its player, doesn't hold up the second's.
 	check.Case(t, "RepublishAfterOtherStream", check.Normal, func(c *check.C) {
 		tags := readTags(c, media.H264HighAAC, 0, 500*time.Millisecond)
 		watched, other := streamName(c), streamName(c)
@@ -567,10 +585,8 @@ func streamURL(srs *server.Server, path string, opts *httpplay.Options) string {
 // returns the player, closed when the case ends. On a server with hooks, the
 // close waits, out of the case time, until SRS has dropped the stream's
 // players, before the cleanups registered earlier, such as the publisher's,
-// run: SRS tears down the HTTP mount of an unpublished stream on one worker
-// for every stream, which polls every 30ms while the stream has a player,
-// and refuses to publish a stream while its old mount is torn down, so a
-// player left at the unpublish would make the republish of other cases fail.
+// run: SRS keeps the HTTP mount of an unpublished stream while it has a
+// player, so the unpublish finds none and the mount is torn down at once.
 func httpFlvPlayer(c *check.C, srs *server.Server, path string, opts *flv.HTTPOptions) *flv.HTTPPlayer {
 	c.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -692,18 +708,56 @@ func httpFlvPlay(c *check.C, srs *server.Server, path string, opts *flv.HTTPOpti
 	return readHTTPFlv(c, httpFlvPlayer(c, srs, path, opts), u)
 }
 
-// untilStreamEnds reads a player until its stream ends, for at most d.
-func untilStreamEnds(p *flv.HTTPPlayer, d time.Duration) error {
-	p.SetDeadline(time.Now().Add(d))
+// staysOpen reads a player until nothing comes for d, and fails when its
+// stream ends instead.
+func staysOpen(p tagPlayer, d time.Duration) error {
 	defer p.SetDeadline(time.Time{})
 	for {
-		_, err := p.ReadTag()
-		if isTimeout(err) {
-			return fmt.Errorf("the stream didn't end within %v", d)
-		} else if err != nil {
+		p.SetDeadline(time.Now().Add(d))
+		if _, err := p.ReadTag(); isTimeout(err) {
 			return nil
+		} else if err != nil {
+			return fmt.Errorf("the stream ended: %w", err)
 		}
 	}
+}
+
+// httpFlvRepublish has an HTTP-FLV player wait for a stream on Common, which
+// gets the first second of the H.264/AAC file, published at once. Then the
+// publisher closes, and the player must stay connected with nothing to read,
+// until the first second of file is published again: it must get every
+// frame of it, from its sequence headers, in vcodec, with timestamps that go
+// on from the first publish.
+func httpFlvRepublish(c *check.C, file, vcodec string) {
+	c.Helper()
+	srs := server.Common(c)
+	name := streamName(c)
+	stream := "live/" + name
+	url := rtmpURL(srs, stream)
+	p := httpFlvPlayer(c, srs, stream+".flv", nil)
+
+	first := readTags(c, media.H264HighAAC, 0, time.Second)
+	ref := analyzeTags(c, first)
+	pub := publishTags(c, url, first)
+	var a flv.Analyzer
+	u := report.Until{VideoFrames: ref.Video.Frames, AudioFrames: ref.Audio.Frames}
+	c.Must(readUntil(p, &a, u, time.Second), "play the first publish")
+
+	pub.Close()
+	waitHook(c, srs, "on_unpublish", name)
+	c.CheckNoError(readNothing(p, 100*time.Millisecond), "the player after the unpublish")
+
+	second := readTags(c, file, 0, time.Second)
+	again := analyzeTags(c, second)
+	republishTags(c, url, second, 300*time.Millisecond)
+	u = report.Until{VideoFrames: ref.Video.Frames + again.Video.Frames, AudioFrames: ref.Audio.Frames + again.Audio.Frames}
+	c.Must(readUntil(p, &a, u, time.Second), "play the republished stream")
+
+	r := &a.Report
+	c.CheckEqual(r.Video.Codec, vcodec, "video codec of the republished stream")
+	c.CheckEqual(r.Video.SequenceHeaders, 2, "video sequence headers")
+	c.CheckEqual(r.Audio.SequenceHeaders, 2, "audio sequence headers")
+	c.CheckNoError(r.CheckTimestamps(100*time.Millisecond), "timestamps across the republish")
 }
 
 // forwardedIP plays with a proxy's headers and checks the client IP in

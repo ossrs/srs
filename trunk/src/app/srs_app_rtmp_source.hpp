@@ -128,7 +128,7 @@ public:
     virtual srs_error_t enqueue(SrsMediaPacket *msg, bool *is_overflow = NULL) = 0;
     // virtual srs_error_t dump_packets(int max_count, SrsMediaPacket **pmsgs, int &count) = 0;
     virtual srs_error_t dump_packets(ISrsMediaConsumer *consumer, bool atc, SrsRtmpJitterAlgorithm ag) = 0;
-    // virtual void clear() = 0;
+    virtual void clear() = 0;
 };
 
 class SrsMessageQueue : public ISrsMessageQueue

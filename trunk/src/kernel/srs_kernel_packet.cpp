@@ -2231,6 +2231,33 @@ srs_error_t SrsFormat::avc_demux_sps_rbsp(char *rbsp, int nb_rbsp)
     return err;
 }
 
+static bool srs_avc_is_ibmf(SrsBuffer *stream, int nalu_length_size)
+{
+    SrsBuffer b(stream->data() + stream->pos(), stream->left());
+
+    while (!b.empty()) {
+        if (!b.require(nalu_length_size)) {
+            return false;
+        }
+
+        int32_t size = 0;
+        if (nalu_length_size == 4) {
+            size = b.read_4bytes();
+        } else if (nalu_length_size == 2) {
+            size = b.read_2bytes();
+        } else {
+            size = b.read_1bytes();
+        }
+
+        if (size < 0 || !b.require(size)) {
+            return false;
+        }
+        b.skip(size);
+    }
+
+    return true;
+}
+
 srs_error_t SrsFormat::video_nalu_demux(SrsBuffer *stream)
 {
     srs_error_t err = srs_success;
@@ -2253,17 +2280,26 @@ srs_error_t SrsFormat::video_nalu_demux(SrsBuffer *stream)
         if ((err = avc_demux_annexb_format(stream)) != srs_success) {
             return srs_error_wrap(err, "avc demux annexb");
         }
-    } else {
-        if ((err = try_annexb_first_ ? avc_demux_annexb_format(stream) : avc_demux_ibmf_format(stream)) == srs_success) {
-            vcodec_->payload_format_ = try_annexb_first_ ? SrsAvcPayloadFormatAnnexb : SrsAvcPayloadFormatIbmf;
+    } else if (try_annexb_first_) {
+        if ((err = avc_demux_annexb_format(stream)) == srs_success) {
+            vcodec_->payload_format_ = SrsAvcPayloadFormatAnnexb;
         } else {
             srs_freep(err);
-            if ((err = try_annexb_first_ ? avc_demux_ibmf_format(stream) : avc_demux_annexb_format(stream)) == srs_success) {
-                vcodec_->payload_format_ = try_annexb_first_ ? SrsAvcPayloadFormatIbmf : SrsAvcPayloadFormatAnnexb;
-            } else {
-                return srs_error_wrap(err, "avc demux try_annexb_first=%d", try_annexb_first_);
+            if ((err = avc_demux_ibmf_format(stream)) != srs_success) {
+                return srs_error_wrap(err, "avc demux try_annexb_first=1");
             }
+            vcodec_->payload_format_ = SrsAvcPayloadFormatIbmf;
         }
+    } else if (srs_avc_is_ibmf(stream, vcodec_->NAL_unit_length_ + 1)) {
+        if ((err = avc_demux_ibmf_format(stream)) != srs_success) {
+            return srs_error_wrap(err, "avc demux ibmf");
+        }
+        vcodec_->payload_format_ = SrsAvcPayloadFormatIbmf;
+    } else {
+        if ((err = avc_demux_annexb_format(stream)) != srs_success) {
+            return srs_error_wrap(err, "avc demux try_annexb_first=0");
+        }
+        vcodec_->payload_format_ = SrsAvcPayloadFormatAnnexb;
     }
 
     return err;

@@ -5,7 +5,7 @@ hide_title: false
 hide_table_of_contents: false
 ---
 
-# OriginCluster
+# Origin Cluster
 
 The SRS origin cluster is a group of origin servers intended for handling a large number of streams.
 
@@ -329,7 +329,6 @@ The proxy serves each HLS viewer as a session of its own, as SRS does with `hls_
 * **End** — a session ends after `PROXY_HLS_SESSION_TTL` with no request on any proxy, and the proxy that started it calls `on_stop`.
 * **One mode** — the proxy always serves HLS this way, with or without hooks. It has no mode like `hls_ctx off` and `hls_ts_ctx off` of SRS, which serve plain URLs, so every segment URL is unique to its viewer, and an HLS cache, such as NGINX, in front of the proxy always misses.
 * **No cache** — the proxy caches no playlist or segment: it forwards each request to the origin.
-* **One proxy** — a session lives on the proxy that started it, so a player's requests must reach the same proxy, even with Redis.
 
 ## Authentication
 
@@ -431,6 +430,17 @@ from its origin and sends it to all its RTMP and HTTP-FLV viewers. See [Edge](./
 > Note: With this architecture, you can build a very large media system that supports a large number of
 > streams and viewers. The proxy servers share the Redis load balancer, so they pick the same origin for
 > a stream.
+
+The proxy picks the origin of a stream by its vhost, app and stream name, and takes the vhost as SRS does:
+
+* **RTMP** — a `vhost` or `domain` parameter in the query of the tcUrl or the stream name, else the host of the tcUrl.
+* **HTTP** — such as HTTP-FLV, HLS, WHIP and WHEP: the `vhost` or `domain` parameter of the query, else the Host header without its port.
+* **Default vhost** — an IP address, or a host name without a dot such as `localhost`, is `__defaultVhost__`.
+
+So a publisher and its players must name the same vhost. A player of `http://example.com/live/livestream.flv`
+plays the stream of the vhost `example.com`, while a publisher to `rtmp://192.168.1.10/live/livestream`
+publishes on `__defaultVhost__`: the proxy may pick a different origin for each, and the player gets no
+stream.
 
 ## Protocols
 

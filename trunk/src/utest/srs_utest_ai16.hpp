@@ -188,6 +188,20 @@ public:
     virtual void expire();
 };
 
+// Mock ISrsLiveStreamHandler for testing SrsLiveStream::serve_http
+class MockLiveStreamHandler : public ISrsLiveStreamHandler
+{
+public:
+    std::vector<ISrsLiveStream *> last_viewer_left_;
+
+public:
+    MockLiveStreamHandler();
+    virtual ~MockLiveStreamHandler();
+
+public:
+    virtual void on_last_viewer_left(ISrsLiveStream *stream);
+};
+
 // Mock ISrsStatistic for testing SrsLiveStream::serve_http_impl
 class MockStatisticForLiveStream : public ISrsStatistic
 {
@@ -255,6 +269,7 @@ public:
     virtual void stop();
     virtual bool alive();
     virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual void clear();
     virtual srs_error_t update_auth(ISrsRequest *r);
 };
 

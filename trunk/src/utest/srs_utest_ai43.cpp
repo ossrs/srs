@@ -4710,21 +4710,29 @@ VOID TEST(AppHttpStreamTest, PlayerOfUnmountedStream_MatchedByMountTemplate)
 }
 
 // The socket of an HTTP-FLV player that still plays when its encoder unpublishes: at its first wait the encoder
-// unpublishes, and the teardown of the stream, which waits for this player to leave, kicks it. Meanwhile, new players
-// ask for the stream, before and after the operator disables http_remux and reloads.
-class HttpStreamUtestTeardownPlayerSocket : public HttpStreamUtestPlayerSocket
+// unpublishes, and new players ask for the stream, before and after the operator disables http_remux and reloads. The
+// player waits once more, as it still plays, then closes.
+class HttpStreamUtestUnpublishPlayerSocket : public HttpStreamUtestPlayerSocket
 {
 public:
+    ISrsHttpHandler *mounted_;
     srs_error_t new_player_err_;
+    ISrsHttpHandler *new_player_;
     srs_error_t after_reload_err_;
+    ISrsHttpHandler *after_reload_;
+    bool played_after_unpublish_;
 
 public:
-    HttpStreamUtestTeardownPlayerSocket(HttpStreamUtestServer *server) : HttpStreamUtestPlayerSocket(server)
+    HttpStreamUtestUnpublishPlayerSocket(HttpStreamUtestServer *server) : HttpStreamUtestPlayerSocket(server)
     {
+        mounted_ = NULL;
         new_player_err_ = srs_success;
+        new_player_ = NULL;
         after_reload_err_ = srs_success;
+        after_reload_ = NULL;
+        played_after_unpublish_ = false;
     }
-    virtual ~HttpStreamUtestTeardownPlayerSocket()
+    virtual ~HttpStreamUtestUnpublishPlayerSocket()
     {
         srs_freep(new_player_err_);
         srs_freep(after_reload_err_);
@@ -4734,26 +4742,27 @@ public:
     virtual bool on_wait(int n)
     {
         if (n > 0) {
+            played_after_unpublish_ = true;
             return false;
         }
 
         server_->unpublish();
-
-        ISrsHttpHandler *h = NULL;
-        new_player_err_ = server_->match("http://127.0.0.1/live/livestream.flv", &h);
+        mounted_ = server_->mounted(server_->req_.get_stream_url());
+        new_player_err_ = server_->match("http://127.0.0.1/live/livestream.flv", &new_player_);
 
         srs_error_t err = server_->conf_.mock_parse(string(_MIN_OK_CONF) + "vhost __defaultVhost__ { http_remux { enabled off; } }");
         EXPECT_TRUE(err == srs_success) << srs_error_desc(err);
         srs_freep(err);
-        after_reload_err_ = server_->match("http://127.0.0.1/live/livestream.flv", &h);
+        after_reload_err_ = server_->match("http://127.0.0.1/live/livestream.flv", &after_reload_);
         return true;
     }
 };
 
-// An encoder unpublishes while an HTTP-FLV player still plays its stream. The teardown kicks the player and waits for
-// it to leave. A new player of the stream meanwhile is refused, as the stream is disposing; after the operator disables
-// http_remux and reloads, it is refused as disabled. Once the player left, the stream is unmounted.
-VOID TEST(AppHttpStreamTest, NewPlayerDuringTeardown_Refused)
+// An encoder unpublishes while an HTTP-FLV player plays its stream. The player is not kicked: it plays on, waiting
+// for the next publish, as an RTMP player does. A new player of the stream meanwhile is matched to the stream's mount,
+// as is one after the operator disables http_remux and reloads, as for a stream that is published. Once the player
+// left, the stream is unmounted.
+VOID TEST(AppHttpStreamTest, NewPlayerWhileUnpublished_Matched)
 {
     srs_error_t err;
 
@@ -4762,25 +4771,27 @@ VOID TEST(AppHttpStreamTest, NewPlayerDuringTeardown_Refused)
     HELPER_ASSERT_SUCCESS(server.publish());
     HELPER_ASSERT_SUCCESS(server.send(hstream_gop()));
 
-    HttpStreamUtestTeardownPlayerSocket *io = new HttpStreamUtestTeardownPlayerSocket(&server);
+    HttpStreamUtestUnpublishPlayerSocket *io = new HttpStreamUtestUnpublishPlayerSocket(&server);
     if (true) {
         HttpStreamUtestPlayer player(&server, "/live/livestream.flv", io);
         string reply = player.play();
         EXPECT_STREQ("HTTP/1.1 200 OK", hstream_status(reply).c_str());
         EXPECT_EQ("FLV", hstream_body(reply).substr(0, 3));
+        EXPECT_TRUE(io->played_after_unpublish_);
 
-        EXPECT_EQ(ERROR_STREAM_DISPOSING, srs_error_code(io->new_player_err_)) << srs_error_desc(io->new_player_err_);
-        EXPECT_EQ(ERROR_HTTP_DYNAMIC_MATCH, srs_error_code(io->after_reload_err_)) << srs_error_desc(io->after_reload_err_);
+        ASSERT_TRUE(io->mounted_ != NULL);
+        EXPECT_TRUE(io->new_player_err_ == srs_success) << srs_error_desc(io->new_player_err_);
+        EXPECT_TRUE(io->new_player_ == io->mounted_);
+        EXPECT_TRUE(io->after_reload_err_ == srs_success) << srs_error_desc(io->after_reload_err_);
+        EXPECT_TRUE(io->after_reload_ == io->mounted_);
     }
 
-    // The teardown checks every 100ms whether its player left.
-    srs_usleep(150 * SRS_UTIME_MILLISECONDS);
+    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
     EXPECT_TRUE(server.streams()->streamHandlers_.empty());
 }
 
-// The socket of an HTTP-FLV player that still plays when its encoder unpublishes: at its first wait the encoder
-// unpublishes, then publishes again at once, which is refused while the teardown waits for this player, and the refused
-// publish is released, as the RTMP connection releases it.
+// The socket of an HTTP-FLV player that still plays when its encoder reconnects: at its first wait the encoder
+// unpublishes, publishes again at once and sends its batch, a new GOP. The player waits once more, then closes.
 class HttpStreamUtestRepublishPlayerSocket : public HttpStreamUtestPlayerSocket
 {
 public:
@@ -4801,22 +4812,20 @@ public:
 public:
     virtual bool on_wait(int n)
     {
-        if (n > 0) {
-            return false;
+        if (n == 0) {
+            server_->unpublish();
+            republish_err_ = server_->publish();
+            nb_teardowns_ = (int)server_->streams()->destroyers_.size();
         }
 
-        server_->unpublish();
-        republish_err_ = server_->publish();
-        server_->unpublish();
-        nb_teardowns_ = (int)server_->streams()->destroyers_.size();
-        return true;
+        return HttpStreamUtestPlayerSocket::on_wait(n);
     }
 };
 
-// An encoder reconnects while an HTTP-FLV player of its stream has not left yet. The publish is refused while the
-// teardown of the stream waits for the player, and the release of the refused publish starts no second teardown. Once
-// the player left, the encoder publishes again; a later unpublish frees the teardowns that are done.
-VOID TEST(AppHttpStreamTest, EncoderRepublishesDuringTeardown_RefusedThenPublishesAgain)
+// An encoder reconnects while an HTTP-FLV player plays its stream. The publish is accepted at once, with no teardown,
+// on the mount the player still plays, and the player gets the new publish, from its sequence headers. Once the
+// player left, the stream is still published, so it stays mounted until its encoder unpublishes.
+VOID TEST(AppHttpStreamTest, EncoderRepublishesWhilePlayerPlays_PlayerGetsNewPublish)
 {
     srs_error_t err;
 
@@ -4826,20 +4835,69 @@ VOID TEST(AppHttpStreamTest, EncoderRepublishesDuringTeardown_RefusedThenPublish
     HELPER_ASSERT_SUCCESS(server.send(hstream_gop()));
 
     HttpStreamUtestRepublishPlayerSocket *io = new HttpStreamUtestRepublishPlayerSocket(&server);
+    io->batches_.push_back(hstream_gop());
     if (true) {
         HttpStreamUtestPlayer player(&server, "/live/livestream.flv", io);
-        player.play();
-        EXPECT_EQ(ERROR_STREAM_DISPOSING, srs_error_code(io->republish_err_)) << srs_error_desc(io->republish_err_);
-        EXPECT_EQ(1, io->nb_teardowns_);
+        string flv = hstream_body(player.play());
+        EXPECT_TRUE(io->republish_err_ == srs_success) << srs_error_desc(io->republish_err_);
+        EXPECT_EQ(0, io->nb_teardowns_);
+
+        string sh((const char *)hstream_avc_sh, sizeof(hstream_avc_sh));
+        size_t first = flv.find(sh);
+        ASSERT_NE(string::npos, first);
+        EXPECT_NE(string::npos, flv.find(sh, first + sh.size()));
     }
 
-    srs_usleep(150 * SRS_UTIME_MILLISECONDS);
-    EXPECT_TRUE(server.streams()->streamHandlers_.empty());
+    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(1, (int)server.streams()->streamHandlers_.size());
 
-    // The encoder publishes again, and unpublishes: the teardown that is done is freed.
-    HELPER_EXPECT_SUCCESS(server.publish());
     server.unpublish();
     EXPECT_EQ(1, (int)server.streams()->destroyers_.size());
+    EXPECT_TRUE(server.streams()->streamHandlers_.empty());
+}
+
+// An audio-only stream, as a radio publishes it: the AAC sequence header and two frames.
+static HttpStreamUtestBatch hstream_audio()
+{
+    HttpStreamUtestBatch audio;
+    audio.push_back(HSTREAM_FRAME('a', 0, hstream_aac_sh));
+    audio.push_back(HSTREAM_FRAME('a', 0, hstream_aac_frame));
+    audio.push_back(HSTREAM_FRAME('a', 23, hstream_aac_frame));
+    return audio;
+}
+
+// An AAC stream with fast_cache keeps the last seconds of its audio for a player that joins. Its encoder stops while a
+// player plays, so the stream stays mounted for that player. A player that joins then gets no audio of the ended
+// publish: neither what the cache took, nor what the cache had yet to take from the stream when the encoder stopped.
+VOID TEST(AppHttpStreamTest, EncoderStopsWhileAacPlayerPlays_NewPlayerGetsNoOldAudio)
+{
+    srs_error_t err;
+
+    HttpStreamUtestServer server;
+    HELPER_ASSERT_SUCCESS(server.start(HSTREAM_VHOST("fast_cache 30; mount [vhost]/[app]/[stream].aac;")));
+    HELPER_ASSERT_SUCCESS(server.publish());
+    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+
+    // The cache takes the audio at its next poll of the stream, every 500ms.
+    HELPER_ASSERT_SUCCESS(server.send(hstream_audio()));
+    srs_usleep(600 * SRS_UTIME_MILLISECONDS);
+    HELPER_ASSERT_SUCCESS(server.send(hstream_audio()));
+
+    SrsLiveStream *stream = dynamic_cast<SrsLiveStream *>(server.mounted(server.req_.get_stream_url()));
+    ASSERT_TRUE(stream != NULL);
+    MockExpire player;
+    stream->viewers_.push_back(&player);
+    server.unpublish();
+    srs_usleep(600 * SRS_UTIME_MILLISECONDS);
+
+    if (true) {
+        HttpStreamUtestPlayer late(&server, "/live/livestream.aac");
+        EXPECT_EQ(0, (int)hstream_body(late.play()).size());
+    }
+
+    stream->viewers_.clear();
+    HELPER_ASSERT_SUCCESS(server.publish());
+    server.unpublish();
     EXPECT_TRUE(server.streams()->streamHandlers_.empty());
 }
 

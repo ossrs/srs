@@ -315,10 +315,10 @@ func TestHooks_AacMount(t *testing.T) {
 }
 
 // httpPlayerHooks adds the hook cases of an HTTP remux mount's players, each
-// named after the mount: PlayerEvents, ForwardedFor and UnpublishStops, and,
-// for a server with an HTTPS server, HttpsPlayerEvents. Each publishes the
-// mount's file in real time, joining 200ms in, because the audio mounts have
-// no cache for a stream that is held.
+// named after the mount: PlayerEvents, ForwardedFor and UnpublishKeepsPlayer,
+// and, for a server with an HTTPS server, HttpsPlayerEvents. Each publishes
+// the mount's file in real time, joining 200ms in, because the audio mounts
+// have no cache for a stream that is held.
 func httpPlayerHooks(t *testing.T, srsOf func(*check.C) *server.Server, m httpHookMount, https bool) {
 	// PlayerEvents plays with a param and a Referer, then closes while the
 	// stream goes on: on_play, then on_stop, and no other hook of the
@@ -355,22 +355,25 @@ func httpPlayerHooks(t *testing.T, srsOf func(*check.C) *server.Server, m httpHo
 		}
 	})
 
-	// UnpublishStops unpublishes a stream with a player: SRS ends the
-	// player's stream, and its on_stop comes, while the player is still open;
-	// SRS sends it and the on_unpublish at the same time, in no fixed order.
-	check.Case(t, m.name+"UnpublishStops", check.Normal, func(c *check.C) {
+	// UnpublishKeepsPlayer unpublishes a stream with a player: SRS keeps the
+	// player's stream open, and its on_stop comes only once the player
+	// closes, as for an RTMP player.
+	check.Case(t, m.name+"UnpublishKeepsPlayer", check.Normal, func(c *check.C) {
 		srs := srsOf(c)
 		name := streamName(c)
 		pub := startPublisher(c, rtmpURL(srs, "live/"+name), media.Path(c, m.file), 200*time.Millisecond)
 		p := remuxPlayerOf(c, srs, "live/"+name+"."+m.ext, nil)
 		c.Must(p.readUntil(m.until, time.Second), "play")
 		id := waitHook(c, srs, "on_play", name).Field("client_id")
-		closed := time.Now()
 		pub.Close()
 		waitHook(c, srs, "on_unpublish", name)
-		c.CheckNoError(p.untilEnds(time.Second), "the player's stream ends")
+		c.CheckNoError(p.staysOpen(100*time.Millisecond), "the player's stream after the unpublish")
+		c.CheckEqual(hookActions(clientHooks(srs, id)), []string{"on_play"}, "the player's hooks before it closes")
+
+		closed := time.Now()
+		p.close()
 		stop := waitClientHook(c, srs, "on_stop", id)
-		c.Check(stop.Time.After(closed), "on_stop at %v, before the unpublish at %v", stop.Time, closed)
+		c.Check(stop.Time.After(closed), "on_stop at %v, before the player closed at %v", stop.Time, closed)
 	})
 }
 

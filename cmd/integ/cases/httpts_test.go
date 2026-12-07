@@ -92,6 +92,19 @@ func TestHttpTs_TsMount(t *testing.T) {
 		c.CheckEqual(p.Report.Video.Keyframes, 1, "keyframes")
 	})
 
+	// RepublishKeepsPlayer closes the publisher while a player plays: the
+	// player stays connected and gets nothing, then plays the stream
+	// published again, as an RTMP player does (RepublishNewConnection).
+	check.Case(t, "RepublishKeepsPlayer", check.Normal, func(c *check.C) {
+		httpTsRepublish(c, srs, media.H264HighAAC, "h264")
+	})
+
+	// RepublishCodecChange is RepublishKeepsPlayer with the stream published
+	// again in HEVC: SRS sends a new PMT, and the player gets the HEVC.
+	check.Case(t, "RepublishCodecChange", check.Normal, func(c *check.C) {
+		httpTsRepublish(c, srs, media.HEVCAAC, "hevc")
+	})
+
 	remuxCases(t, srs, tsMount)
 	httpsTsCases(t, srs)
 }
@@ -181,4 +194,38 @@ func checkPrograms(c *check.C, p *remuxPlayer, want []string) {
 			return
 		}
 	}
+}
+
+// httpTsRepublish has an HTTP-TS player wait for a stream on srs, which gets
+// the first second of the H.264/AAC file, published at once. Then the
+// publisher closes, and the player must stay connected with nothing to read,
+// until the first second of file is published again: it must get every frame
+// of it, in vcodec, with timestamps that go on from the first publish.
+func httpTsRepublish(c *check.C, srs *server.Server, file, vcodec string) {
+	c.Helper()
+	name := streamName(c)
+	stream := "live/" + name
+	url := rtmpURL(srs, stream)
+	p := remuxPlayerOf(c, srs, stream+".ts", nil)
+
+	// A video PES has no length, so the last one comes with the next.
+	first := readTags(c, media.H264HighAAC, 0, time.Second)
+	ref := analyzeTags(c, first)
+	pub := publishTags(c, url, first)
+	u := report.Until{VideoFrames: ref.Video.Frames - 1, AudioFrames: ref.Audio.Frames}
+	c.Must(p.readUntil(u, time.Second), "play the first publish")
+
+	pub.Close()
+	waitHook(c, srs, "on_unpublish", name)
+	c.CheckNoError(p.readNothing(100*time.Millisecond), "the player after the unpublish")
+
+	second := readTags(c, file, 0, time.Second)
+	again := analyzeTags(c, second)
+	republishTags(c, url, second, 300*time.Millisecond)
+	u = report.Until{VideoFrames: ref.Video.Frames + again.Video.Frames - 1, AudioFrames: ref.Audio.Frames + again.Audio.Frames}
+	c.Must(p.readUntil(u, time.Second), "play the republished stream")
+
+	c.CheckEqual(p.Report.Video.Codec, vcodec, "video codec of the republished stream")
+	c.CheckEqual(p.Programs[len(p.Programs)-1], []string{"aac", vcodec}, "the PMT of the republished stream")
+	c.CheckNoError(p.Report.CheckTimestamps(100*time.Millisecond), "timestamps across the republish")
 }

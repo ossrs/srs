@@ -2335,6 +2335,10 @@ srs_error_t MockBufferCache::dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitt
     return srs_success;
 }
 
+void MockBufferCache::clear()
+{
+}
+
 srs_error_t MockBufferCache::update_auth(ISrsRequest *r)
 {
     return srs_success;

@@ -5,7 +5,7 @@ hide_title: false
 hide_table_of_contents: false
 ---
 
-# Edge Server
+# Edge Cluster
 
 An edge serves many viewers of a few streams. It pulls each stream once from an origin and sends it to every viewer of that stream on the edge.
 
@@ -216,7 +216,7 @@ An encoder can publish to the edge, which sends the stream to the origin:
 
 * **Origin** — the publish goes to the origin the load balancer picks for the stream, the same origin the pull of its viewers uses. Viewers of the stream on the edge play it through the pull.
 * **Vhost** — with `PROXY_EDGE_VHOST` set, an RTMP publish carries that vhost to the origin.
-* **Failover** — when the picked origin cannot be reached, the RTMP publish goes to another origin, once. An origin that answers and refuses the publish, such as one that already has a publisher of the stream, is not retried.
+* **Failover** — when the picked origin cannot be reached, the RTMP publish goes to another origin, without the ones it could not reach, until one is reached or none is left. An origin that answers and refuses the publish, such as one that already has a publisher of the stream, is not retried.
 * **Other protocols** — WebRTC (WHIP) and SRT publishers go to the origin as with the edge off, with their own vhost.
 
 The edge keeps no local copy of a published stream: the origin always has the publisher, and the viewers always read the pull.
