@@ -381,7 +381,6 @@ public:
     virtual SrsConfDirective *get_vhost(std::string vhost, bool try_default_vhost = true) = 0;
     virtual bool get_vhost_enabled(std::string vhost) = 0;
     virtual bool get_vhost_enabled(SrsConfDirective *conf) = 0;
-    virtual bool get_debug_srs_upnode(std::string vhost) = 0;
     virtual int get_out_ack_size(std::string vhost) = 0;
     virtual int get_in_ack_size(std::string vhost) = 0;
     virtual int get_chunk_size(std::string vhost) = 0;
@@ -399,7 +398,6 @@ public:
 public:
     virtual bool get_vhost_origin_cluster(std::string vhost) = 0;
     virtual std::vector<std::string> get_vhost_coworkers(std::string vhost) = 0;
-    virtual SrsConfDirective *get_vhost_edge_origin(std::string vhost) = 0;
 
 public:
     virtual bool get_vhost_http_hooks_enabled(std::string vhost) = 0;
@@ -495,7 +493,6 @@ public:
     virtual bool get_rtc_server_merge_nalus() = 0;
     virtual srs_utime_t get_rtc_pli_for_rtmp(std::string vhost) = 0;
     virtual int get_rtc_opus_bitrate(std::string vhost) = 0;
-    virtual bool get_vhost_is_edge(std::string vhost) = 0;
     virtual bool get_reduce_sequence_header(std::string vhost) = 0;
     virtual bool get_parse_sps(std::string vhost) = 0;
 
@@ -515,9 +512,6 @@ public:
     virtual std::string get_vhost_http_remux_mount(std::string vhost) = 0;
 
 public:
-    virtual std::string get_vhost_edge_protocol(std::string vhost) = 0;
-    virtual bool get_vhost_edge_follow_client(std::string vhost) = 0;
-    virtual std::string get_vhost_edge_transform_vhost(std::string vhost) = 0;
     virtual SrsConfDirective *get_vhost_on_dvr(std::string vhost) = 0;
     virtual std::string get_dvr_plan(std::string vhost) = 0;
     virtual bool get_dvr_enabled(std::string vhost) = 0;
@@ -798,9 +792,6 @@ public:
     // The cached last GOP lets players start fast.
     virtual bool get_gop_cache(std::string vhost);
     virtual int get_gop_cache_max_frames(std::string vhost);
-    // Some servers, such as Flussonic, do not support debug_srs_upnode.
-    // @see https://github.com/ossrs/srs/issues/160
-    virtual bool get_debug_srs_upnode(std::string vhost);
     // With ATC, SRS keeps the encoder timestamps and never adjusts them.
     virtual bool get_atc(std::string vhost);
     // Returns a SrsRtmpJitterAlgorithm.
@@ -895,14 +886,6 @@ public:
     virtual SrsConfDirective *get_vhost_on_hls_notify(std::string vhost);
 
 public:
-    // An edge proxies each publisher to the upnode, and its players share one connection to the upnode.
-    virtual bool get_vhost_is_edge(std::string vhost);
-    virtual bool get_vhost_is_edge(SrsConfDirective *conf);
-    // Its args are the origin addresses.
-    virtual SrsConfDirective *get_vhost_edge_origin(std::string vhost);
-    virtual std::string get_vhost_edge_protocol(std::string vhost);
-    virtual bool get_vhost_edge_follow_client(std::string vhost);
-    virtual std::string get_vhost_edge_transform_vhost(std::string vhost);
     // @see https://ossrs.io/lts/en-us/docs/v7/doc/origin-cluster#legacy
     virtual bool get_vhost_origin_cluster(std::string vhost);
     virtual bool get_vhost_origin_cluster(SrsConfDirective *conf);

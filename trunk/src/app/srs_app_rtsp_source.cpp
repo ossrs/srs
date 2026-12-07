@@ -411,6 +411,11 @@ void SrsRtspSource::on_consumer_destroy(SrsRtspConsumer *consumer)
     }
 }
 
+bool SrsRtspSource::has_players()
+{
+    return !consumers_.empty();
+}
+
 bool SrsRtspSource::can_publish()
 {
     // TODO: FIXME: Should check the status of bridge.

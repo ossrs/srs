@@ -23,6 +23,20 @@ type FakeRedisClient struct {
 	delReturnsOnCall map[int]struct {
 		result1 *redis.IntCmd
 	}
+	EvalStub        func(context.Context, string, []string, ...interface{}) *redis.Cmd
+	evalMutex       sync.RWMutex
+	evalArgsForCall []struct {
+		arg1 context.Context
+		arg2 string
+		arg3 []string
+		arg4 []interface{}
+	}
+	evalReturns struct {
+		result1 *redis.Cmd
+	}
+	evalReturnsOnCall map[int]struct {
+		result1 *redis.Cmd
+	}
 	GetStub        func(context.Context, string) *redis.StringCmd
 	getMutex       sync.RWMutex
 	getArgsForCall []struct {
@@ -161,6 +175,75 @@ func (fake *FakeRedisClient) DelReturnsOnCall(i int, result1 *redis.IntCmd) {
 	}
 	fake.delReturnsOnCall[i] = struct {
 		result1 *redis.IntCmd
+	}{result1}
+}
+
+func (fake *FakeRedisClient) Eval(arg1 context.Context, arg2 string, arg3 []string, arg4 ...interface{}) *redis.Cmd {
+	var arg3Copy []string
+	if arg3 != nil {
+		arg3Copy = make([]string, len(arg3))
+		copy(arg3Copy, arg3)
+	}
+	fake.evalMutex.Lock()
+	ret, specificReturn := fake.evalReturnsOnCall[len(fake.evalArgsForCall)]
+	fake.evalArgsForCall = append(fake.evalArgsForCall, struct {
+		arg1 context.Context
+		arg2 string
+		arg3 []string
+		arg4 []interface{}
+	}{arg1, arg2, arg3Copy, arg4})
+	stub := fake.EvalStub
+	fakeReturns := fake.evalReturns
+	fake.recordInvocation("Eval", []interface{}{arg1, arg2, arg3Copy, arg4})
+	fake.evalMutex.Unlock()
+	if stub != nil {
+		return stub(arg1, arg2, arg3, arg4...)
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeRedisClient) EvalCallCount() int {
+	fake.evalMutex.RLock()
+	defer fake.evalMutex.RUnlock()
+	return len(fake.evalArgsForCall)
+}
+
+func (fake *FakeRedisClient) EvalCalls(stub func(context.Context, string, []string, ...interface{}) *redis.Cmd) {
+	fake.evalMutex.Lock()
+	defer fake.evalMutex.Unlock()
+	fake.EvalStub = stub
+}
+
+func (fake *FakeRedisClient) EvalArgsForCall(i int) (context.Context, string, []string, []interface{}) {
+	fake.evalMutex.RLock()
+	defer fake.evalMutex.RUnlock()
+	argsForCall := fake.evalArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3, argsForCall.arg4
+}
+
+func (fake *FakeRedisClient) EvalReturns(result1 *redis.Cmd) {
+	fake.evalMutex.Lock()
+	defer fake.evalMutex.Unlock()
+	fake.EvalStub = nil
+	fake.evalReturns = struct {
+		result1 *redis.Cmd
+	}{result1}
+}
+
+func (fake *FakeRedisClient) EvalReturnsOnCall(i int, result1 *redis.Cmd) {
+	fake.evalMutex.Lock()
+	defer fake.evalMutex.Unlock()
+	fake.EvalStub = nil
+	if fake.evalReturnsOnCall == nil {
+		fake.evalReturnsOnCall = make(map[int]struct {
+			result1 *redis.Cmd
+		})
+	}
+	fake.evalReturnsOnCall[i] = struct {
+		result1 *redis.Cmd
 	}{result1}
 }
 

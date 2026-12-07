@@ -220,4 +220,60 @@ public:
     virtual ISrsCoroutine *create_coroutine(const std::string &name, ISrsCoroutineHandler *handler, SrsContextId cid);
 };
 
+// Mock RTC source whose publish waits, as the RTMP bridge of a WHIP publisher with rtc_to_rtmp waits on the
+// forward.backend of the origin hub.
+class MockRtcSourceForSlowPublish : public SrsRtcSource
+{
+public:
+    srs_utime_t publish_elapsed_;
+    bool published_;
+    int on_publish_count_;
+
+public:
+    MockRtcSourceForSlowPublish(srs_utime_t elapsed);
+    virtual ~MockRtcSourceForSlowPublish();
+
+public:
+    virtual srs_error_t on_publish();
+};
+
+// Ends a session after a delay, as the resource manager does after a WHIP DELETE or a session timeout: the
+// disposing callbacks, then the free.
+class MockRtcSessionDisposer : public ISrsCoroutineHandler
+{
+public:
+    SrsRtcConnection *session_;
+    MockRtcSourceForSlowPublish *source_;
+    srs_utime_t delay_;
+
+public:
+    bool published_at_free_;
+    bool done_;
+
+public:
+    MockRtcSessionDisposer(SrsRtcConnection *session, MockRtcSourceForSlowPublish *source, srs_utime_t delay);
+    virtual ~MockRtcSessionDisposer();
+
+public:
+    virtual srs_error_t cycle();
+};
+
+// Finishes DTLS on a network of a session after a delay, as a peer's DTLS handshake on that network does.
+class MockRtcPeerDtlsDone : public ISrsCoroutineHandler
+{
+public:
+    ISrsRtcNetwork *network_;
+    srs_utime_t delay_;
+
+public:
+    bool done_;
+
+public:
+    MockRtcPeerDtlsDone(ISrsRtcNetwork *network, srs_utime_t delay);
+    virtual ~MockRtcPeerDtlsDone();
+
+public:
+    virtual srs_error_t cycle();
+};
+
 #endif

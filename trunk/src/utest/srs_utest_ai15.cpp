@@ -2078,7 +2078,8 @@ VOID TEST(ServerTest, InitializeReusesInjectedHttpServerForApi)
     server->config_ = NULL;
 }
 
-VOID TEST(ServerTest, PublishMountsAndUnpublishUnmountsThroughInjectedHttpServer)
+// The HTTP source asks the server to mount its HTTP stream when it publishes, and to unmount it when it stops.
+VOID TEST(ServerTest, HttpSourceMountsAndUnmountsThroughInjectedHttpServer)
 {
     srs_error_t err;
 
@@ -2096,16 +2097,16 @@ VOID TEST(ServerTest, PublishMountsAndUnpublishUnmountsThroughInjectedHttpServer
 
     // A failed mount fails the publish.
     http_server.mount_error_ = srs_error_new(ERROR_HTTP_PATTERN_EMPTY, "mock mount");
-    err = server->on_publish(req.get());
+    err = server->http_mount(req.get());
     EXPECT_EQ(ERROR_HTTP_PATTERN_EMPTY, srs_error_code(err));
     srs_freep(err);
     EXPECT_EQ(1, http_server.mount_count_);
     EXPECT_TRUE(http_server.mount_request_ == req.get());
 
-    HELPER_EXPECT_SUCCESS(server->on_publish(req.get()));
+    HELPER_EXPECT_SUCCESS(server->http_mount(req.get()));
     EXPECT_EQ(2, http_server.mount_count_);
 
-    server->on_unpublish(req.get());
+    server->http_unmount(req.get());
     EXPECT_EQ(1, http_server.unmount_count_);
     EXPECT_TRUE(http_server.unmount_request_ == req.get());
 
@@ -2175,22 +2176,15 @@ VOID TEST(ServerTest, PublishAndUnpublishReachInjectedCoWorkers)
     req->app_ = "live";
     req->stream_ = "livestream";
 
-    // A failed mount fails the publish before the coworkers record the stream.
-    http_server.mount_error_ = srs_error_new(ERROR_HTTP_PATTERN_EMPTY, "mock mount");
-    err = server->on_publish(req.get());
-    EXPECT_EQ(ERROR_HTTP_PATTERN_EMPTY, srs_error_code(err));
-    srs_freep(err);
-    EXPECT_EQ(0, coworkers.publish_count_);
-
-    // After a good mount, the coworkers record the published stream.
+    // The coworkers record the published stream; the HTTP source mounts its HTTP stream itself.
     HELPER_EXPECT_SUCCESS(server->on_publish(req.get()));
-    EXPECT_EQ(2, http_server.mount_count_);
+    EXPECT_EQ(0, http_server.mount_count_);
     EXPECT_EQ(1, coworkers.publish_count_);
     EXPECT_TRUE(coworkers.publish_request_ == req.get());
 
-    // The unpublish unmounts the stream and removes it from the coworkers.
+    // The unpublish removes it from the coworkers.
     server->on_unpublish(req.get());
-    EXPECT_EQ(1, http_server.unmount_count_);
+    EXPECT_EQ(0, http_server.unmount_count_);
     EXPECT_EQ(1, coworkers.unpublish_count_);
     EXPECT_TRUE(coworkers.unpublish_request_ == req.get());
 
@@ -2217,12 +2211,11 @@ VOID TEST(ServerTest, PublishFailsWhenInjectedCoWorkersFail)
     req->app_ = "live";
     req->stream_ = "livestream";
 
-    // The error of the coworkers fails the publish, after the stream is mounted.
+    // The error of the coworkers fails the publish.
     coworkers.publish_error_ = srs_error_new(ERROR_SYSTEM_STREAM_BUSY, "mock coworkers");
     err = server->on_publish(req.get());
     EXPECT_EQ(ERROR_SYSTEM_STREAM_BUSY, srs_error_code(err));
     srs_freep(err);
-    EXPECT_EQ(1, http_server.mount_count_);
     EXPECT_EQ(1, coworkers.publish_count_);
 
     server->http_server_ = NULL;
@@ -3607,11 +3600,6 @@ SrsConfDirective *MockAppConfigForRtmpConn::get_vhost(std::string vhost, bool tr
     return vhost_directive_;
 }
 
-bool MockAppConfigForRtmpConn::get_vhost_is_edge(std::string vhost)
-{
-    return false;
-}
-
 bool MockAppConfigForRtmpConn::get_vhost_origin_cluster(std::string vhost)
 {
     return origin_cluster_;
@@ -4410,7 +4398,7 @@ VOID TEST(SrsRtmpConnTest, NoOriginDrainsPlayerInput)
         conn->info_->req_->app_ = "live";
         conn->info_->req_->stream_ = "livestream";
 
-        SrsSharedPtr<SrsLiveSource> source(new SrsLiveSource());
+        SrsSharedPtr<SrsRtmpSource> source(new SrsRtmpSource());
         err = conn->playing(source);
         EXPECT_EQ(ERROR_OCLUSTER_REDIRECT, srs_error_code(err));
         srs_freep(err);
@@ -4439,7 +4427,7 @@ VOID TEST(SrsRtmpConnTest, NoOriginDrainsPlayerInput)
         conn->info_->req_->app_ = "live";
         conn->info_->req_->stream_ = "livestream";
 
-        SrsSharedPtr<SrsLiveSource> source(new SrsLiveSource());
+        SrsSharedPtr<SrsRtmpSource> source(new SrsRtmpSource());
         err = conn->playing(source);
         EXPECT_EQ(ERROR_OCLUSTER_REDIRECT, srs_error_code(err));
         srs_freep(err);
@@ -4491,11 +4479,10 @@ bool MockAppConfigForAcquirePublish::get_rtsp_enabled(std::string vhost)
     return rtsp_enabled_;
 }
 
-// Test SrsRtmpConn::acquire_publish() method to verify proper cross-protocol stream
-// busy checking for RTC, SRT, and RTSP sources. This test covers the major use scenario
-// of acquiring publish permission when multiple protocols are enabled and checking that
-// RTC and SRT sources are properly checked for busy state.
-VOID TEST(SrsRtmpConnTest, AcquirePublishCrossProtocolCheck)
+// An RTMP encoder publishes with WebRTC and SRT on. The stream publish token, taken before, already refuses it when
+// another protocol publishes the stream, so acquire_publish() checks only the RTMP source, and never fetches the
+// WebRTC or SRT source, even one that is busy.
+VOID TEST(SrsRtmpConnTest, AcquirePublishChecksOnlyOwnSource)
 {
     srs_error_t err = srs_success;
 
@@ -4508,88 +4495,26 @@ VOID TEST(SrsRtmpConnTest, AcquirePublishCrossProtocolCheck)
 
     // Use scope block to ensure conn is destroyed before mock objects
     {
-        // Create mock transport
         MockRtmpTransportForDoCycle *mock_transport = new MockRtmpTransportForDoCycle();
-
-        // Create connection
         SrsUniquePtr<SrsRtmpConn> conn(new SrsRtmpConn(mock_transport, "192.168.1.100", 1935));
 
         // Inject mock config before assemble()
         conn->config_ = mock_config;
         conn->assemble();
 
-        // Inject mock source managers
         conn->rtc_sources_ = mock_rtc_sources;
         conn->srt_sources_ = mock_srt_sources;
 
-        // Setup request
         conn->info_->req_->vhost_ = "__defaultVhost__";
         conn->info_->req_->app_ = "live";
         conn->info_->req_->stream_ = "livestream";
-        conn->info_->edge_ = false;
 
-        // Create a mock live source (from srs_utest_app6.hpp)
-        SrsSharedPtr<SrsLiveSource> live_source(new MockLiveSource());
+        SrsSharedPtr<SrsRtmpSource> rtmp_source(new MockRtmpSource());
+        mock_srt_sources->set_can_publish(false);
 
-        // Test major use scenario: RTC and SRT enabled, both sources can publish
-        // This covers the code path where rtc_server_enabled && rtc_enabled && !info_->edge_
-        // and srt_server_enabled && srt_enabled && !info_->edge_
-        if (true) {
-            // Configure SRT source to allow publishing
-            mock_srt_sources->set_can_publish(true);
-
-            // Note: MockRtcSourceManager creates a real SrsRtcSource which by default
-            // allows publishing (can_publish() returns true when no publisher exists)
-
-            // Call acquire_publish - should succeed
-            HELPER_EXPECT_SUCCESS(conn->acquire_publish(live_source));
-
-            // Verify that fetch_or_create was called for both RTC and SRT
-            EXPECT_EQ(1, mock_rtc_sources->fetch_or_create_count_);
-            EXPECT_EQ(1, mock_srt_sources->fetch_or_create_count_);
-        }
-
-        // Test scenario: SRT stream is busy (cannot publish)
-        // This covers the code path where !srt->can_publish() returns error
-        if (true) {
-            // Reset counters
-            mock_rtc_sources->fetch_or_create_count_ = 0;
-            mock_srt_sources->fetch_or_create_count_ = 0;
-
-            // Configure SRT source to reject publishing
-            mock_srt_sources->set_can_publish(false);
-
-            // Call acquire_publish - should fail with ERROR_SYSTEM_STREAM_BUSY
-            err = conn->acquire_publish(live_source);
-            EXPECT_TRUE(err != srs_success);
-            EXPECT_EQ(ERROR_SYSTEM_STREAM_BUSY, srs_error_code(err));
-            srs_freep(err);
-
-            // Verify that fetch_or_create was called for both RTC and SRT
-            EXPECT_EQ(1, mock_rtc_sources->fetch_or_create_count_);
-            EXPECT_EQ(1, mock_srt_sources->fetch_or_create_count_);
-        }
-
-        // Test scenario: Edge server - RTC and SRT should be skipped
-        // This covers the code path where info_->edge_ is true
-        if (true) {
-            // Reset counters
-            mock_rtc_sources->fetch_or_create_count_ = 0;
-            mock_srt_sources->fetch_or_create_count_ = 0;
-
-            // Set connection as edge
-            conn->info_->edge_ = true;
-
-            // Configure SRT source to allow publishing
-            mock_srt_sources->set_can_publish(true);
-
-            // Call acquire_publish - should succeed
-            HELPER_EXPECT_SUCCESS(conn->acquire_publish(live_source));
-
-            // Verify that fetch_or_create was NOT called for RTC and SRT (edge server)
-            EXPECT_EQ(0, mock_rtc_sources->fetch_or_create_count_);
-            EXPECT_EQ(0, mock_srt_sources->fetch_or_create_count_);
-        }
+        HELPER_EXPECT_SUCCESS(conn->acquire_publish(rtmp_source));
+        EXPECT_EQ(0, mock_rtc_sources->fetch_or_create_count_);
+        EXPECT_EQ(0, mock_srt_sources->fetch_or_create_count_);
     }
 
     // Cleanup mock objects
@@ -4638,8 +4563,8 @@ VOID TEST(SrsRtmpConnTest, HandlePublishMessageFlashRepublish)
             mock_rtmp->decode_message_packet_ = new SrsCallPacket();
             mock_rtmp->decode_message_error_ = srs_success;
 
-            // Create a dummy live source (not used in this test path)
-            SrsSharedPtr<SrsLiveSource> source;
+            // Create a dummy RTMP source (not used in this test path)
+            SrsSharedPtr<SrsRtmpSource> source;
 
             // Call handle_publish_message - should return ERROR_CONTROL_REPUBLISH
             err = conn->handle_publish_message(source, msg.get());
@@ -4700,8 +4625,8 @@ VOID TEST(SrsRtmpConnTest, HandlePublishMessageFMLERepublish)
             mock_rtmp->decode_message_error_ = srs_success;
             mock_rtmp->fmle_unpublish_error_ = srs_success;
 
-            // Create a dummy live source (not used in this test path)
-            SrsSharedPtr<SrsLiveSource> source;
+            // Create a dummy RTMP source (not used in this test path)
+            SrsSharedPtr<SrsRtmpSource> source;
 
             // Call handle_publish_message - should return ERROR_CONTROL_REPUBLISH
             err = conn->handle_publish_message(source, msg.get());
@@ -4759,8 +4684,8 @@ VOID TEST(SrsRtmpConnTest, HandlePublishMessageFMLEIgnoreCommand)
             mock_rtmp->decode_message_packet_ = new SrsCallPacket();
             mock_rtmp->decode_message_error_ = srs_success;
 
-            // Create a dummy live source (not used in this test path)
-            SrsSharedPtr<SrsLiveSource> source;
+            // Create a dummy RTMP source (not used in this test path)
+            SrsSharedPtr<SrsRtmpSource> source;
 
             // Call handle_publish_message - should return success (trace and ignore)
             HELPER_EXPECT_SUCCESS(conn->handle_publish_message(source, msg.get()));
@@ -4812,12 +4737,11 @@ VOID TEST(SrsRtmpConnTest, AcquirePublishStreamBusyCheck)
         conn->info_->req_->vhost_ = "__defaultVhost__";
         conn->info_->req_->app_ = "live";
         conn->info_->req_->stream_ = "livestream";
-        conn->info_->edge_ = false;
 
         // Test the major use scenario: acquire_publish fails when RTMP stream is busy
-        // Create mock live source that does NOT allow publishing (stream is busy)
-        SrsSharedPtr<SrsLiveSource> source(new MockLiveSource());
-        MockLiveSource *mock_source = dynamic_cast<MockLiveSource *>(source.get());
+        // Create mock RTMP source that does NOT allow publishing (stream is busy)
+        SrsSharedPtr<SrsRtmpSource> source(new MockRtmpSource());
+        MockRtmpSource *mock_source = dynamic_cast<MockRtmpSource *>(source.get());
         mock_source->set_can_publish(false); // Stream is busy
 
         // Call acquire_publish - should fail with ERROR_SYSTEM_STREAM_BUSY
@@ -4864,10 +4788,9 @@ VOID TEST(SrsRtmpConnTest, HandlePublishMessageVideoSuccess)
 
         // Set connection type to FMLE publish (not Flash, so AMF commands are ignored)
         conn->info_->type_ = SrsRtmpConnFMLEPublish;
-        conn->info_->edge_ = false;
 
-        // Create mock live source
-        SrsSharedPtr<SrsLiveSource> source(new MockLiveSource());
+        // Create mock RTMP source
+        SrsSharedPtr<SrsRtmpSource> source(new MockRtmpSource());
 
         // Create a video message (RTMP_MSG_VideoMessage = 9)
         SrsUniquePtr<SrsRtmpCommonMessage> msg(new SrsRtmpCommonMessage());
@@ -4893,18 +4816,18 @@ VOID TEST(SrsRtmpConnTest, HandlePublishMessageVideoSuccess)
     srs_freep(mock_config);
 }
 
-MockLiveConsumerForPlayControl::MockLiveConsumerForPlayControl(ISrsLiveSource *source)
-    : SrsLiveConsumer(source)
+MockRtmpConsumerForPlayControl::MockRtmpConsumerForPlayControl(ISrsRtmpSource *source)
+    : SrsRtmpConsumer(source)
 {
     on_play_client_pause_count_ = 0;
     last_pause_state_ = false;
 }
 
-MockLiveConsumerForPlayControl::~MockLiveConsumerForPlayControl()
+MockRtmpConsumerForPlayControl::~MockRtmpConsumerForPlayControl()
 {
 }
 
-srs_error_t MockLiveConsumerForPlayControl::on_play_client_pause(bool is_pause)
+srs_error_t MockRtmpConsumerForPlayControl::on_play_client_pause(bool is_pause)
 {
     on_play_client_pause_count_++;
     last_pause_state_ = is_pause;
@@ -5196,9 +5119,9 @@ VOID TEST(SrsRtmpConnTest, ProcessPlayControlMsgPauseSuccess)
         // Initialize stream_id in response object
         conn->info_->res_->stream_id_ = 1;
 
-        // Create mock live source and consumer (use MockLiveSourceForQueue which properly handles on_consumer_destroy)
-        SrsSharedPtr<MockLiveSourceForQueue> source(new MockLiveSourceForQueue());
-        SrsUniquePtr<MockLiveConsumerForPlayControl> consumer(new MockLiveConsumerForPlayControl(source.get()));
+        // Create mock RTMP source and consumer (use MockRtmpSourceForQueue which properly handles on_consumer_destroy)
+        SrsSharedPtr<MockRtmpSourceForQueue> source(new MockRtmpSourceForQueue());
+        SrsUniquePtr<MockRtmpConsumerForPlayControl> consumer(new MockRtmpConsumerForPlayControl(source.get()));
 
         // Create an AMF0 command message
         SrsRtmpCommonMessage *msg = new SrsRtmpCommonMessage();

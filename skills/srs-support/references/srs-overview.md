@@ -193,9 +193,8 @@ By default, transmuxing between sources is disabled. You need to enable it in th
 
 **Clustering:**
 
-- **Origin Cluster** — Used to extend the number of streams SRS can support. It is a cluster of multiple origin servers behind a proxy server. The proxy discovers which origin server a stream is on and routes to it. v3.0, 2018-02
-- **Proxy Redis Key Namespace** — The Go proxy can isolate independent clusters sharing one Redis database with the optional `PROXY_REDIS_KEY_PREFIX`; the default is empty for backward-compatible key names. v8.0.4, 2026-07
-- **Edge Cluster** — Used to extend the number of viewers a stream can support. The current edge cluster is deprecated because it only supports the RTMP protocol, but a new edge cluster is planned to support more protocols. v1.0, 2014-04
+- **Origin Cluster** — Used to extend the number of streams SRS can support. It is a group of independent SRS origin servers behind the SRS proxy, which picks an origin for each stream and routes its clients there; see [Proxy](#proxy). v7.0.16, 2024-09. The old origin cluster from v3.0, 2018-02, where origins connect to each other, stays in SRS 6.0.
+- **Edge Cluster** — Used to extend the number of viewers a stream can support. Since SRS 8, the edge is the proxy's edge mode, see [Proxy](#proxy). The C++ edge, `cluster.mode remote` from v1.0, 2014-04, is removed: SRS refuses to start with it.
 - **HLS Cluster** — Built by Nginx. It is a type of edge cluster for HLS. v5.0, 2022-04
 
 **Maintenance:**
@@ -212,6 +211,37 @@ By default, transmuxing between sources is disabled. You need to enable it in th
 - **Transcode** — SRS uses FFmpeg to transcode streams, especially video and audio to different codecs and sizes. v1.0, 2014-04
 - **DVR** — SRS supports recording streams to files. You can use these files as VOD (Video on Demand). You can also use FFmpeg to pull streams from SRS and DVR to file. Besides this, HLS is in fact also a DVR feature. Since v1.0, 2014-04
 - **Security** — SRS supports multiple access-control mechanisms: referer-based hotlink protection (`refer`), IP allow/deny rules (`security`), and HTTP callback for external authentication and verification. SRS does not provide a built-in username/password user management system; authentication is typically implemented by external logic such as HTTP callback or tokens. IP allow/deny rules were added in v2.0, 2015-01
+
+## Proxy
+
+The SRS proxy, `srs-proxy`, is a separate Go server in the SRS repository that builds an origin cluster. It sits in front of SRS origin servers, reads just enough of each client's protocol to find the stream, picks an origin, and forwards the bytes. It does not transcode or transmux; the origins do. It caches only in edge mode. Since v7.0.16, 2024-09.
+
+**Protocols:** RTMP, HTTP-FLV, HTTP-TS, HLS, WebRTC (WHIP and WHEP), and SRT, for both publishing and playback. Converting between protocols, such as RTMP to HLS or WebRTC, needs the conversion enabled on every origin, because any origin may get the stream.
+
+**Running it:**
+
+- Build it from the repository root with Go: `make` writes `bin/srs-proxy`. There is no Docker image for the proxy yet.
+- Configure it with environment variables or a `.env` file only; there is no config file.
+- Default ports: RTMP 11935, HTTP API 11985, HTTP streaming 18080, WebRTC 18000/UDP, SRT 20080/UDP, and System API 12025. Set `PROXY_RTMP_SERVER`, `PROXY_HTTP_API`, `PROXY_HTTP_SERVER`, `PROXY_WEBRTC_SERVER`, `PROXY_SRT_SERVER`, and `PROXY_SYSTEM_API` to change them, such as to the usual 1935, 1985, 8080, 8000, and 10080 for clients.
+- Each origin registers itself by heartbeat: `SRS_HEARTBEAT_ENABLED=on`, `SRS_HEARTBEAT_PORTS=on`, and `SRS_HEARTBEAT_URL=http://<proxy>:12025/api/v1/srs/register`. Reporting ports needs SRS v5.0.215, v6.0.156, v7.0.15, or later. Origins on the proxy's host need their own ports.
+- To protect registration, set `PROXY_HTTP_API_AUTH_ENABLED=on`, `PROXY_HTTP_API_AUTH_TYPE=bearer`, and `PROXY_HTTP_API_AUTH_TOKEN` on the proxy, and the matching `SRS_HEARTBEAT_AUTH_*` on each origin. v8.0.28, 2026-08.
+- For debugging with a server that does not register, such as nginx-rtmp, `PROXY_DEFAULT_BACKEND_ENABLED=on` and the `PROXY_DEFAULT_BACKEND_*` variables proxy to one fixed origin.
+
+**Load balancing:**
+
+- The first client of a stream picks a random origin among those with a heartbeat within `PROXY_ORIGIN_SERVER_TTL`, 300s by default. Every later client of that stream goes to the same origin, until that origin is past its TTL; then the next client picks again.
+- **Memory load balancer** — the default, `PROXY_LOAD_BALANCER_TYPE=memory`, for one proxy.
+- **Redis load balancer** — `PROXY_LOAD_BALANCER_TYPE=redis` with `PROXY_REDIS_HOST`, `PROXY_REDIS_PORT`, `PROXY_REDIS_PASSWORD`, and `PROXY_REDIS_DB`, for several proxies behind a network load balancer such as AWS NLB or a Kubernetes Service. Independent clusters sharing one Redis database use different `PROXY_REDIS_KEY_PREFIX` values, v8.0.4, 2026-07.
+
+**Protocol notes:**
+
+- **WebRTC** — the proxy rewrites only the port of the origin's candidate in the SDP answer, so each origin's candidate must be the address clients use to reach the proxy.
+- **HLS** — each viewer is a session, named by an `spbhid` the proxy adds to the playlist and segment URLs, as SRS does with `hls_ctx`. A session ends after `PROXY_HLS_SESSION_TTL`, 120s by default, with no request. The URLs are unique per viewer, so an HLS cache such as NGINX in front of the proxy always misses.
+- **SRT** — a client cannot change its address during a session, unlike WebRTC.
+
+**HTTP hooks:** `PROXY_HOOKS_ON_PUBLISH`, `PROXY_HOOKS_ON_UNPUBLISH`, `PROXY_HOOKS_ON_PLAY`, and `PROXY_HOOKS_ON_STOP` call hooks with the body and reply of SRS `http_hooks`, for every protocol. `on_publish` or `on_play` can refuse a client before it reaches an origin. They are independent of the origins' own `http_hooks`. v8.0.82, 2026-12.
+
+**Edge mode:** With `PROXY_EDGE=on`, RTMP and HTTP-FLV viewers of a stream share one pull from the origin, with a GOP cache, and the pull moves to another origin when its origin fails. `PROXY_EDGE_PROTOCOL` pulls over `rtmp`, `flv`, or `flvs`. HLS, HTTP-TS, WebRTC, and SRT viewers still get one connection to the origin each. The origin's `on_play` sees only the pull, so check each viewer with the proxy's hooks. Since SRS 8.
 
 ## Vision
 
@@ -282,7 +312,7 @@ SRS has been developed for over 13 years and has accumulated many useful feature
 
 ## Limitations
 
-- **Edge Cluster** — SRS supports origin cluster, but the edge cluster only supports RTMP. More protocols need to be supported in the edge cluster.
+- **Edge Cluster** — The proxy's edge mode shares one pull only among RTMP and HTTP-FLV viewers. HLS, HTTP-TS, WebRTC, and SRT viewers each get their own connection to the origin.
 - **Single-Threaded** — SRS is a single-threaded media server. There are no plans to support multi-threading — you can build a cluster to saturate all CPUs instead.
 - **Windows** — SRS targets Linux for production, and macOS is suitable for development. Since SRS 8.0, SRS also runs natively on Windows x64: `srs.exe` is built with MSVC, and each release has a zip, `SRS-Windows-x86_64-<version>.zip`. It runs RTMP, HTTP-FLV, HLS, DASH, WebRTC, SRT, RTSP, GB28181, DVR, the HTTP API and callbacks, and passes the same black-box tests as Linux, but performance is not tuned: State Threads uses `WSAPoll`, not IOCP, and the system timer ticks every 15.6 ms. There are no Unix signals, so control is Ctrl+C or Ctrl+Break and the RAW API (`rpc=reload`, `rpc=reopen-log`), and the `/proc` system stats are 0. SRS 5.0.89 to 7.0.59 built on Windows with Cygwin64, which was removed in 7.0.60; WSL (Windows Subsystem for Linux) runs the Linux build too. See `doc/windows.md`.
 - **No Commercial Support** — As a pure open source project, there is no commercial support team. We are exploring how to use AI to maintain the project and support the community.

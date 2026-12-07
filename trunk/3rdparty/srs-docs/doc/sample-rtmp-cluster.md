@@ -7,114 +7,77 @@ hide_table_of_contents: false
 
 # RTMP Edge Cluster Example
 
-RTMP Edge cluster deploy example
+This example deploys an RTMP edge cluster on one machine: an SRS origin, and the Go proxy as the edge in front of it. The viewers play from the edge, which pulls each stream once from the origin.
 
-RTMP Edge cluster is the kernel feature of SRS.
+For how the edge works, read [Edge](./edge.md).
 
-**Suppose the server ip is 192.168.1.170**
+**Suppose the server IP is 192.168.1.170**
 
-## Step 1, get SRS
+## Step 1, build the proxy
 
-For detail, read [GIT](./git.md)
-
-```bash
-git clone https://github.com/ossrs/srs
-cd srs/trunk
-```
-
-Or update the exists code:
+The edge is the Go proxy with `PROXY_EDGE=on`. Build it with Go 1.25+, and get `bin/srs-proxy`:
 
 ```bash
-git pull
+git clone https://github.com/ossrs/srs.git
+cd srs && make bin/srs-proxy
 ```
 
-## Step 2, build SRS
+## Step 2, start the edge
 
-For detail, read [Build](./install.md)
+Start the proxy as an edge, with the RTMP port `1935`:
 
 ```bash
-./configure && make
+env PROXY_EDGE=on PROXY_RTMP_SERVER=1935 \
+    PROXY_SYSTEM_API=12025 PROXY_LOAD_BALANCER_TYPE=memory \
+    ./bin/srs-proxy
 ```
 
-## Step 3, config origin SRS
+## Step 3, start the origin
 
-For detail, read [RTMP](./rtmp.md) and [Edge](./edge.md)
-
-Save bellow as config, or use `conf/origin.conf`:
+Start an SRS origin with the RTMP port `19350`, which registers with the edge on port `12025`:
 
 ```bash
-# conf/origin.conf
-listen              19350;
-max_connections     1000;
-pid                 objs/origin.pid;
-srs_log_file        ./objs/origin.log;
-vhost __defaultVhost__ {
-}
+docker run --rm -it --net=host \
+  --env SRS_RTMP_LISTEN=19350 --env SRS_HTTP_API_ENABLED=on --env SRS_HTTP_API_LISTEN=19850 \
+  --env SRS_HEARTBEAT_ENABLED=on --env SRS_HEARTBEAT_INTERVAL=9 --env SRS_HEARTBEAT_DEVICE_ID=origin \
+  --env SRS_HEARTBEAT_URL=http://127.0.0.1:12025/api/v1/srs/register --env SRS_HEARTBEAT_PORTS=on \
+  ossrs/srs:8 ./objs/srs -e
 ```
 
-## Step 4, config edge SRS
+> Note: `--net=host` works on Linux. The origin reports its IP in the heartbeat, and the edge must reach the origin at that IP.
 
-For detail, read [RTMP](./rtmp.md) and [Edge](./edge.md)
+## Step 4, publish a stream
 
-Save bellow as config, or use `conf/edge.conf`:
+Publish to the origin with FFmpeg:
 
 ```bash
-# conf/edge.conf
-listen              1935;
-max_connections     1000;
-pid                 objs/edge.pid;
-srs_log_file        ./objs/edge.log;
-vhost __defaultVhost__ {
-    cluster {
-        mode            remote;
-        origin          127.0.0.1:19350;
-    }
-}
+for((;;)); do \
+    ffmpeg -re -i ./trunk/doc/source.flv -c copy \
+    -f flv rtmp://192.168.1.170:19350/live/livestream; \
+    sleep 1; \
+done
 ```
 
-## Step 5, start SRS
-
-For detail, read [RTMP](./rtmp.md) and [Edge](./edge.md)
+Or publish with OBS:
 
 ```bash
-./objs/srs -c conf/origin.conf &
-./objs/srs -c conf/edge.conf &
+Server: rtmp://192.168.1.170:19350/live
+StreamKey: livestream
 ```
 
-## Step 6, start Enocder
+> Note: You can also publish to the edge, `rtmp://192.168.1.170/live/livestream`, which sends the stream to the origin.
 
-For detail, read [RTMP](./rtmp.md) and [Edge](./edge.md)
+## Step 5, play RTMP
 
-Use FFMPEG to publish stream:
+* Origin RTMP URL: `rtmp://192.168.1.170:19350/live/livestream`
+* Edge RTMP URL: `rtmp://192.168.1.170/live/livestream`
+
+Play with ffplay or VLC. Open several players on the edge; the origin still has one play, the pull of the edge:
 
 ```bash
-    for((;;)); do \
-        ./objs/ffmpeg/bin/ffmpeg -re -i ./doc/source.flv \
-        -c copy \
-        -f flv rtmp://192.168.1.170/live/livestream; \
-        sleep 1; \
-    done
+curl -s http://192.168.1.170:19850/api/v1/clients
 ```
 
-Or use FMLE to publish:
-
-```bash
-FMS URL: rtmp://192.168.1.170/live
-Stream: livestream
-```
-
-## Step 7, play RTMP
-
-For detail, read [RTMP](./rtmp.md) and [Edge](./edge.md)
-
-Origin RTMP url is: `rtmp://192.168.1.170:19350/live/livestream`, User can use vlc to play the RTMP stream.
-
-Edge RTMP url is: `rtmp://192.168.1.170:1935/live/livestream`, User can use vlc to play the RTMP stream.
-
-Note: Please replace all ip 192.168.1.170 to your server ip.
-
-Winlin 2014.11
+Note: Please replace all IP 192.168.1.170 with your server IP.
 
 ![](https://ossrs.io/gif/v1/sls.gif?site=ossrs.io&path=/lts/doc/en/v7/sample-rtmp-cluster)
-
-

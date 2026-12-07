@@ -53,7 +53,6 @@ func newBackendFixture(typ RTMPClientType) *backendFixture {
 	}
 	f.client = newRTMPClientToBackend(func(c *rtmpClientToBackend) {
 		c.typ = typ
-		c.loadBalancer = f.lb
 		c.dial = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
 			return f.conn, nil
 		}
@@ -110,10 +109,15 @@ func createStreamRes(id int) *rtmp.CreateStreamResPacket {
 	return pkt
 }
 
+// An origin with one RTMP endpoint, as a registered SRS origin.
+func rtmpTestOrigin() *lb.OriginServer {
+	return &lb.OriginServer{IP: "10.0.0.1", RTMP: []string{"1935"}}
+}
+
 // pickOK programs the load balancer to return a backend with one RTMP
 // endpoint, mimicking a typical registered SRS origin.
 func pickOK(f *backendFixture) {
-	f.lb.PickReturns(&lb.OriginServer{IP: "10.0.0.1", RTMP: []string{"1935"}}, nil)
+	f.lb.PickReturns(rtmpTestOrigin(), nil)
 }
 
 // ---------------------------------------------------------------------------
@@ -144,40 +148,9 @@ func TestRtmpClientToBackend_Close_FakeConn(t *testing.T) {
 // Connect() error paths
 // ---------------------------------------------------------------------------
 
-func TestRtmpClientToBackend_Connect_BuildStreamURLError(t *testing.T) {
-	// url.Parse rejects URLs that start with a colon (no scheme/host parseable),
-	// so this drives BuildStreamURL's error branch before LB.Pick is reached.
-	f := newBackendFixture(RTMPClientTypePublisher)
-	err := f.client.Connect(context.Background(), ":bad-url", "stream")
-	if err == nil {
-		t.Fatal("expected error from BuildStreamURL")
-	}
-	if !strings.Contains(err.Error(), "build stream url") {
-		t.Fatalf("unexpected error %v", err)
-	}
-	if f.lb.PickCallCount() != 0 {
-		t.Fatalf("LB.Pick should not be called when URL is bad; got %d calls", f.lb.PickCallCount())
-	}
-}
-
-func TestRtmpClientToBackend_Connect_PickError(t *testing.T) {
-	f := newBackendFixture(RTMPClientTypePublisher)
-	f.lb.PickReturns(nil, errors.New("no backend"))
-
-	err := f.client.Connect(context.Background(), "rtmp://1.2.3.4/live", "stream")
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(err.Error(), "pick backend") {
-		t.Fatalf("unexpected error %v", err)
-	}
-}
-
 func TestRtmpClientToBackend_Connect_NoRTMPEndpoint(t *testing.T) {
 	f := newBackendFixture(RTMPClientTypePublisher)
-	f.lb.PickReturns(&lb.OriginServer{IP: "10.0.0.1"}, nil) // empty RTMP slice
-
-	err := f.client.Connect(context.Background(), "rtmp://1.2.3.4/live", "stream")
+	err := f.client.Connect(context.Background(), &lb.OriginServer{IP: "10.0.0.1"}, "rtmp://1.2.3.4/live", "stream")
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -188,9 +161,7 @@ func TestRtmpClientToBackend_Connect_NoRTMPEndpoint(t *testing.T) {
 
 func TestRtmpClientToBackend_Connect_BadRTMPPort(t *testing.T) {
 	f := newBackendFixture(RTMPClientTypePublisher)
-	f.lb.PickReturns(&lb.OriginServer{IP: "10.0.0.1", RTMP: []string{"not-a-port"}}, nil)
-
-	err := f.client.Connect(context.Background(), "rtmp://1.2.3.4/live", "stream")
+	err := f.client.Connect(context.Background(), &lb.OriginServer{IP: "10.0.0.1", RTMP: []string{"not-a-port"}}, "rtmp://1.2.3.4/live", "stream")
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -201,12 +172,11 @@ func TestRtmpClientToBackend_Connect_BadRTMPPort(t *testing.T) {
 
 func TestRtmpClientToBackend_Connect_DialError(t *testing.T) {
 	f := newBackendFixture(RTMPClientTypePublisher)
-	pickOK(f)
 	f.client.dial = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
 		return nil, errors.New("dial refused")
 	}
 
-	err := f.client.Connect(context.Background(), "rtmp://1.2.3.4/live", "stream")
+	err := f.client.Connect(context.Background(), rtmpTestOrigin(), "rtmp://1.2.3.4/live", "stream")
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -220,14 +190,13 @@ func TestRtmpClientToBackend_Connect_DialHonorsCtxCancel(t *testing.T) {
 	// surface as a dial error rather than hanging on the kernel connect.
 	// We assert this contract by having the test dial honor ctx itself.
 	f := newBackendFixture(RTMPClientTypePublisher)
-	pickOK(f)
 	f.client.dial = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
 		return nil, ctx.Err()
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // already-canceled ctx
-	err := f.client.Connect(ctx, "rtmp://1.2.3.4/live", "stream")
+	err := f.client.Connect(ctx, rtmpTestOrigin(), "rtmp://1.2.3.4/live", "stream")
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -241,10 +210,9 @@ func TestRtmpClientToBackend_Connect_DialHonorsCtxCancel(t *testing.T) {
 
 func TestRtmpClientToBackend_Connect_HandshakeWriteC0Error(t *testing.T) {
 	f := newBackendFixture(RTMPClientTypePublisher)
-	pickOK(f)
 	f.handshake.WriteC0S0Returns(errors.New("write c0"))
 
-	err := f.client.Connect(context.Background(), "rtmp://1.2.3.4/live", "stream")
+	err := f.client.Connect(context.Background(), rtmpTestOrigin(), "rtmp://1.2.3.4/live", "stream")
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -255,10 +223,9 @@ func TestRtmpClientToBackend_Connect_HandshakeWriteC0Error(t *testing.T) {
 
 func TestRtmpClientToBackend_Connect_HandshakeReadS0Error(t *testing.T) {
 	f := newBackendFixture(RTMPClientTypePublisher)
-	pickOK(f)
 	f.handshake.ReadC0S0Returns(nil, errors.New("read s0"))
 
-	err := f.client.Connect(context.Background(), "rtmp://1.2.3.4/live", "stream")
+	err := f.client.Connect(context.Background(), rtmpTestOrigin(), "rtmp://1.2.3.4/live", "stream")
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -269,10 +236,9 @@ func TestRtmpClientToBackend_Connect_HandshakeReadS0Error(t *testing.T) {
 
 func TestRtmpClientToBackend_Connect_WriteConnectAppError(t *testing.T) {
 	f := newBackendFixture(RTMPClientTypePublisher)
-	pickOK(f)
 	f.protocol.WritePacketReturns(errors.New("write packet"))
 
-	err := f.client.Connect(context.Background(), "rtmp://1.2.3.4/live", "stream")
+	err := f.client.Connect(context.Background(), rtmpTestOrigin(), "rtmp://1.2.3.4/live", "stream")
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -283,11 +249,10 @@ func TestRtmpClientToBackend_Connect_WriteConnectAppError(t *testing.T) {
 
 func TestRtmpClientToBackend_Connect_ExpectConnectAppResError(t *testing.T) {
 	f := newBackendFixture(RTMPClientTypePublisher)
-	pickOK(f)
 	// WritePacket succeeds, but ReadMessage inside ExpectPacket fails.
 	f.protocol.ReadMessageReturns(nil, errors.New("read message"))
 
-	err := f.client.Connect(context.Background(), "rtmp://1.2.3.4/live", "stream")
+	err := f.client.Connect(context.Background(), rtmpTestOrigin(), "rtmp://1.2.3.4/live", "stream")
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -302,7 +267,6 @@ func TestRtmpClientToBackend_Connect_ExpectConnectAppResError(t *testing.T) {
 
 func TestRtmpClientToBackend_Connect_PublisherHappyPath(t *testing.T) {
 	f := newBackendFixture(RTMPClientTypePublisher)
-	pickOK(f)
 	readMessageOK(f.protocol)
 	queueDecode(f.protocol,
 		rtmp.NewConnectAppResPacket(0),            // connect app res
@@ -312,7 +276,7 @@ func TestRtmpClientToBackend_Connect_PublisherHappyPath(t *testing.T) {
 		onStatusPacket("NetStream.Publish.Start"), // publish onStatus
 	)
 
-	if err := f.client.Connect(context.Background(), "rtmp://1.2.3.4/live", "stream"); err != nil {
+	if err := f.client.Connect(context.Background(), rtmpTestOrigin(), "rtmp://1.2.3.4/live", "stream"); err != nil {
 		t.Fatalf("Connect: %+v", err)
 	}
 
@@ -330,7 +294,6 @@ func TestRtmpClientToBackend_Connect_PublisherHappyPath(t *testing.T) {
 
 func TestRtmpClientToBackend_Connect_ViewerHappyPath(t *testing.T) {
 	f := newBackendFixture(RTMPClientTypeViewer)
-	pickOK(f)
 	readMessageOK(f.protocol)
 	queueDecode(f.protocol,
 		rtmp.NewConnectAppResPacket(0),         // connect app res
@@ -338,7 +301,7 @@ func TestRtmpClientToBackend_Connect_ViewerHappyPath(t *testing.T) {
 		onStatusPacket("NetStream.Play.Start"), // play onStatus
 	)
 
-	if err := f.client.Connect(context.Background(), "rtmp://1.2.3.4/live", "stream"); err != nil {
+	if err := f.client.Connect(context.Background(), rtmpTestOrigin(), "rtmp://1.2.3.4/live", "stream"); err != nil {
 		t.Fatalf("Connect: %+v", err)
 	}
 
@@ -612,10 +575,9 @@ func (fakeAddr) String() string  { return "fake-addr" }
 // connFixture bundles the fakes plus an rtmpConnection wired against them.
 // Tests configure the fakes, then call rc.serve(ctx, conn).
 //
-// The injected newBackend always returns a "terminating" backend whose
-// inner load balancer fails Pick. This drives serve() far enough to call
-// newBackend (so we can assert clientType), but Connect then fails fast
-// so the test does not need to drive the proxy goroutines.
+// The load balancer picks an origin with no RTMP port. This drives serve() far
+// enough to call newBackend (so we can assert clientType), but Connect then
+// fails fast so the test does not need to drive the proxy goroutines.
 type connFixture struct {
 	netConn     *fakeNetConn
 	clientHs    *rtmpfakes.FakeHandshake
@@ -639,6 +601,7 @@ func newConnFixture() *connFixture {
 	// ExpectPacket can proceed to DecodeMessage. DecodeMessage must be
 	// queued per test via queueDecode.
 	readMessageOK(f.clientProto)
+	f.lb.PickReturns(&lb.OriginServer{IP: "10.0.0.1"}, nil)
 
 	f.rc = newRTMPConnection(func(c *rtmpConnection) {
 		c.loadBalancer = f.lb
@@ -647,13 +610,8 @@ func newConnFixture() *connFixture {
 		c.newBackend = func(clientType RTMPClientType) *rtmpClientToBackend {
 			f.backendCalls.Add(1)
 			f.backendClientType.Store(clientType)
-			// Terminating backend: inner LB.Pick fails, so backend.Connect
-			// returns an error wrapped by serve() as "connect backend".
-			terminateLb := &lbfakes.FakeOriginLoadBalancer{}
-			terminateLb.PickReturns(nil, errors.New("test terminate"))
 			return newRTMPClientToBackend(func(b *rtmpClientToBackend) {
 				b.typ = clientType
-				b.loadBalancer = terminateLb
 			})
 		}
 	})
@@ -728,25 +686,16 @@ func TestRtmpConnection_NewSetsDefaults(t *testing.T) {
 }
 
 func TestRtmpConnection_DefaultNewBackendWiresFields(t *testing.T) {
-	lbInst := &lbfakes.FakeOriginLoadBalancer{}
-	c := newRTMPConnection(func(c *rtmpConnection) {
-		c.loadBalancer = lbInst
-	})
+	c := newRTMPConnection()
 
 	pub := c.newBackend(RTMPClientTypePublisher)
 	if pub.typ != RTMPClientTypePublisher {
 		t.Fatalf("publisher backend typ=%v, want %v", pub.typ, RTMPClientTypePublisher)
 	}
-	if pub.loadBalancer != lbInst {
-		t.Fatal("publisher backend should reuse the connection's load balancer")
-	}
 
 	view := c.newBackend(RTMPClientTypeViewer)
 	if view.typ != RTMPClientTypeViewer {
 		t.Fatalf("viewer backend typ=%v, want %v", view.typ, RTMPClientTypeViewer)
-	}
-	if view.loadBalancer != lbInst {
-		t.Fatal("viewer backend should reuse the connection's load balancer")
 	}
 }
 
@@ -1018,6 +967,24 @@ func TestRtmpConnection_Serve_ViewerInvokesNewBackend(t *testing.T) {
 	}
 }
 
+// With no origin for the stream, the client fails before any origin is dialed.
+func TestRtmpConnection_Serve_PickError(t *testing.T) {
+	f := newConnFixture()
+	f.lb.PickReturns(nil, errors.New("no backend"))
+	queueDecode(f.clientProto,
+		connectReqPacket("rtmp://1.2.3.4/live"),
+		publishReqPacket("stream"),
+	)
+
+	err := f.rc.serve(context.Background(), f.netConn)
+	if err == nil || !strings.Contains(err.Error(), "pick backend") {
+		t.Fatalf("expected pick backend error, got %v", err)
+	}
+	if n := f.lb.RepickCallCount(); n != 0 {
+		t.Fatalf("re-picked %v times, want 0", n)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // rtmpProxyServer: fakes and fixture
 // ---------------------------------------------------------------------------
@@ -1283,5 +1250,23 @@ func TestRTMPProxyServer_Run_CloseShutsDownAcceptLoop(t *testing.T) {
 
 	if f.newConnCalls.Load() != 0 {
 		t.Fatal("newConnection should not be called when no conn was accepted")
+	}
+}
+
+// The LB picks the origin by the vhost in the query, so streams of one app on
+// an IP are not all pinned to one origin.
+func TestRtmpConnection_Serve_PicksByVhostInQuery(t *testing.T) {
+	for _, c := range []struct{ tcUrl, stream, want string }{
+		{"rtmp://1.2.3.4/live?vhost=a.com", "s1", "a.com/live/s1"},
+		{"rtmp://1.2.3.4/live?vhost=a.com", "s2", "a.com/live/s2"},
+		{"rtmp://1.2.3.4/live", "livestream?vhost=b.com", "b.com/live/livestream"},
+	} {
+		f := newConnFixture()
+		queueDecode(f.clientProto, connectReqPacket(c.tcUrl), publishReqPacket(c.stream))
+
+		_ = f.rc.serve(context.Background(), f.netConn)
+		if _, streamURL := f.lb.PickArgsForCall(0); streamURL != c.want {
+			t.Fatalf("%v %v: picked by %q, want %q", c.tcUrl, c.stream, streamURL, c.want)
+		}
 	}
 }

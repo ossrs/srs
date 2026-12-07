@@ -61,6 +61,9 @@ type Options struct {
 	Recipes []Recipe
 	// Transcode runs ffmpeg; the default executes FFmpeg.Path.
 	Transcode func(ff *FFmpeg, args []string) error
+	// Check rejects a file its recipe would not make; the default checks the
+	// keyframes of the FLV and MP4 files.
+	Check func(path string) error
 	// Jobs is how many transcodes run at once, 4 by default.
 	Jobs int
 	Log  io.Writer
@@ -82,6 +85,9 @@ func Prepare(o Options) (Result, error) {
 	}
 	if o.Transcode == nil {
 		o.Transcode = transcode
+	}
+	if o.Check == nil {
+		o.Check = checkMade
 	}
 	if o.Jobs <= 0 {
 		o.Jobs = 4
@@ -124,9 +130,13 @@ func Prepare(o Options) (Result, error) {
 			continue
 		}
 		if prev, ok := old.Files[r.Name]; ok && fresh(prev, entry, out) {
-			m.Files[r.Name] = prev
-			res.Kept = append(res.Kept, r.Name)
-			continue
+			err := o.Check(out)
+			if err == nil {
+				m.Files[r.Name] = prev
+				res.Kept = append(res.Kept, r.Name)
+				continue
+			}
+			fmt.Fprintf(o.Log, "remake %v: %v\n", r.Name, err)
 		}
 		todo = append(todo, r)
 	}
@@ -186,7 +196,15 @@ func make1(o Options, args []string, out string) (int64, error) {
 		os.Remove(tmp)
 		return 0, errors.New("ffmpeg made an empty file")
 	}
-	return st.Size(), os.Rename(tmp, out)
+
+	if err := os.Rename(tmp, out); err != nil {
+		return 0, err
+	}
+	if err := o.Check(out); err != nil {
+		os.Remove(out)
+		return 0, err
+	}
+	return st.Size(), nil
 }
 
 // fresh tells whether a file made as prev is still what entry would make.
@@ -258,4 +276,34 @@ func HashSource(path string) (Source, error) {
 		return Source{}, fmt.Errorf("read %v: %w", path, err)
 	}
 	return Source{Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
+}
+
+// checkMade checks the keyframes of an FLV or MP4 file; the MPEG-TS files are
+// checked by internal/ts, which imports this package.
+func checkMade(path string) error {
+	if ext := filepath.Ext(path); ext != ".flv" && ext != ".mp4" {
+		return nil
+	}
+
+	info, err := ProbeFile(path)
+	if err != nil {
+		return err
+	}
+	if info.Video == nil {
+		return nil
+	}
+	return gopError(info.Video.Keyframes)
+}
+
+// gopError tells why keyframes are not one a second over Duration.
+func gopError(keys []time.Duration) error {
+	if len(keys) != Duration {
+		return fmt.Errorf("%v keyframes, want %v", len(keys), Duration)
+	}
+	for i := 1; i < len(keys); i++ {
+		if d := keys[i] - keys[i-1]; d < time.Second-time.Millisecond || d > time.Second+time.Millisecond {
+			return fmt.Errorf("keyframe %v is %v after the one before, want 1s", i, d)
+		}
+	}
+	return nil
 }

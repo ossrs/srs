@@ -1013,80 +1013,6 @@ VOID TEST(ConfigVhostTest, CheckGopCacheMaxFrames)
     }
 }
 
-VOID TEST(ConfigVhostTest, CheckDebugSrsUpnode)
-{
-    srs_error_t err;
-
-    // Test default value when no configuration is provided
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF));
-
-        // Default should be true
-        EXPECT_TRUE(conf.get_debug_srs_upnode("__defaultVhost__"));
-        EXPECT_TRUE(conf.get_debug_srs_upnode("test.com"));
-    }
-
-    // Test default value when vhost exists but no cluster section
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{hls{enabled on;}}"));
-
-        // Should return default value when no cluster section
-        EXPECT_TRUE(conf.get_debug_srs_upnode("test.com"));
-    }
-
-    // Test default value when cluster exists but no debug_srs_upnode config
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{mode local;}}"));
-
-        // Should return default value when no debug_srs_upnode config
-        EXPECT_TRUE(conf.get_debug_srs_upnode("test.com"));
-    }
-
-    // Test default value when debug_srs_upnode has empty argument
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{debug_srs_upnode;}}"));
-
-        // Should return default value when empty argument
-        EXPECT_TRUE(conf.get_debug_srs_upnode("test.com"));
-    }
-
-    // Test explicit debug_srs_upnode enabled
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{debug_srs_upnode on;}}"));
-
-        EXPECT_TRUE(conf.get_debug_srs_upnode("test.com"));
-    }
-
-    // Test explicit debug_srs_upnode disabled
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{debug_srs_upnode off;}}"));
-
-        EXPECT_FALSE(conf.get_debug_srs_upnode("test.com"));
-    }
-
-    // Test various boolean values (SRS_CONF_PREFER_TRUE: only "off" is false)
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{debug_srs_upnode true;}}"));
-        EXPECT_TRUE(conf.get_debug_srs_upnode("test.com")); // "true" != "off", so it's true
-
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{debug_srs_upnode false;}}"));
-        EXPECT_TRUE(conf.get_debug_srs_upnode("test.com")); // "false" != "off", so it's true
-
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{debug_srs_upnode yes;}}"));
-        EXPECT_TRUE(conf.get_debug_srs_upnode("test.com")); // "yes" != "off", so it's true
-
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{debug_srs_upnode no;}}"));
-        EXPECT_TRUE(conf.get_debug_srs_upnode("test.com")); // "no" != "off", so it's true
-    }
-}
-
 VOID TEST(ConfigVhostTest, CheckAtc)
 {
     srs_error_t err;
@@ -3339,137 +3265,6 @@ VOID TEST(ConfigPublishTest, CheckPublishKickoffForIdle)
     }
 }
 
-VOID TEST(ConfigClusterTest, CheckVhostEdgeProtocol)
-{
-    srs_error_t err;
-
-    // Test default value when no configuration is provided
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF));
-
-        // Default should be "rtmp"
-        EXPECT_STREQ("rtmp", conf.get_vhost_edge_protocol("__defaultVhost__").c_str());
-        EXPECT_STREQ("rtmp", conf.get_vhost_edge_protocol("test.com").c_str());
-    }
-
-    // Test default value when vhost exists but no cluster section
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{hls{enabled on;}}"));
-
-        // Should return default value when no cluster section
-        EXPECT_STREQ("rtmp", conf.get_vhost_edge_protocol("test.com").c_str());
-    }
-
-    // Test default value when cluster exists but no protocol config
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{mode edge;}}"));
-
-        // Should return default value when no protocol config
-        EXPECT_STREQ("rtmp", conf.get_vhost_edge_protocol("test.com").c_str());
-    }
-
-    // Test valid protocol values
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{protocol rtmp;}}"));
-        EXPECT_STREQ("rtmp", conf.get_vhost_edge_protocol("test.com").c_str());
-
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{protocol srt;}}"));
-        EXPECT_STREQ("srt", conf.get_vhost_edge_protocol("test.com").c_str());
-
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{protocol webrtc;}}"));
-        EXPECT_STREQ("webrtc", conf.get_vhost_edge_protocol("test.com").c_str());
-    }
-
-    // Test custom protocol values
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{protocol custom_protocol;}}"));
-        EXPECT_STREQ("custom_protocol", conf.get_vhost_edge_protocol("test.com").c_str());
-    }
-
-    // Test multiple vhosts with different protocols
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF
-                                              "vhost vhost1.com{cluster{protocol rtmp;}} "
-                                              "vhost vhost2.com{cluster{protocol srt;}} "
-                                              "vhost vhost3.com{cluster{mode edge;}}"));
-
-        EXPECT_STREQ("rtmp", conf.get_vhost_edge_protocol("vhost1.com").c_str());
-        EXPECT_STREQ("srt", conf.get_vhost_edge_protocol("vhost2.com").c_str());
-        EXPECT_STREQ("rtmp", conf.get_vhost_edge_protocol("vhost3.com").c_str()); // default
-    }
-}
-
-VOID TEST(ConfigClusterTest, CheckVhostEdgeFollowClient)
-{
-    srs_error_t err;
-
-    // Test default value when no configuration is provided
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF));
-
-        // Default should be false
-        EXPECT_FALSE(conf.get_vhost_edge_follow_client("__defaultVhost__"));
-        EXPECT_FALSE(conf.get_vhost_edge_follow_client("test.com"));
-    }
-
-    // Test default value when vhost exists but no cluster section
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{hls{enabled on;}}"));
-
-        // Should return default value when no cluster section
-        EXPECT_FALSE(conf.get_vhost_edge_follow_client("test.com"));
-    }
-
-    // Test default value when cluster exists but no follow_client config
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{mode edge;}}"));
-
-        // Should return default value when no follow_client config
-        EXPECT_FALSE(conf.get_vhost_edge_follow_client("test.com"));
-    }
-
-    // Test explicit follow_client enabled
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{follow_client on;}}"));
-
-        EXPECT_TRUE(conf.get_vhost_edge_follow_client("test.com"));
-    }
-
-    // Test explicit follow_client disabled
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{follow_client off;}}"));
-
-        EXPECT_FALSE(conf.get_vhost_edge_follow_client("test.com"));
-    }
-
-    // Test various boolean values (SRS_CONF_PREFER_FALSE: only "on" is true)
-    if (true) {
-        MockSrsConfig conf;
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{follow_client true;}}"));
-        EXPECT_FALSE(conf.get_vhost_edge_follow_client("test.com")); // "true" != "on", so it's false
-
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{follow_client false;}}"));
-        EXPECT_FALSE(conf.get_vhost_edge_follow_client("test.com")); // "false" != "on", so it's false
-
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{follow_client yes;}}"));
-        EXPECT_FALSE(conf.get_vhost_edge_follow_client("test.com")); // "yes" != "on", so it's false
-
-        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{follow_client no;}}"));
-        EXPECT_FALSE(conf.get_vhost_edge_follow_client("test.com")); // "no" != "on", so it's false
-    }
-}
-
 VOID TEST(ConfigFFmpegTest, CheckFFLogDir)
 {
     srs_error_t err;
@@ -5095,9 +4890,7 @@ VOID TEST(ConfigMainTest, TokenTraverseRemoved)
         {"vhost test.com{cluster{token_traverse on;}}", "vhost.cluster.token_traverse of"},
         {"vhost test.com{cluster{token_traverse off;}}", "vhost.cluster.token_traverse of"},
         {"vhost test.com{cluster{token_traverse;}}", "vhost.cluster.token_traverse of"},
-        {"vhost test.com{cluster{mode remote; origin 127.0.0.1:1935; token_traverse on;}}", "vhost.cluster.token_traverse of"},
         {"vhost test.com{token_traverse on;}", "vhost.token_traverse of"},
-        {"vhost test.com{mode remote; origin 127.0.0.1:1935; token_traverse off;}", "vhost.token_traverse of"},
     };
 
     for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++) {
@@ -5111,24 +4904,6 @@ VOID TEST(ConfigMainTest, TokenTraverseRemoved)
             EXPECT_TRUE(desc.find("HTTP hooks") != string::npos) << desc;
         }
         srs_freep(err);
-    }
-
-    // The other cluster directives stay, in the cluster section and as SRS1 wrote them.
-    if (true) {
-        srs_error_t err;
-        MockSrsConfig conf;
-        HELPER_EXPECT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{cluster{mode remote; origin 127.0.0.1:1935; vhost v2.com; debug_srs_upnode off; protocol flv; follow_client on;}} "
-                                                           "vhost v1.com{mode remote; origin 127.0.0.1:1936; vhost v3.com; debug_srs_upnode off;}"));
-        EXPECT_TRUE(conf.get_vhost_is_edge("test.com"));
-        EXPECT_STREQ("127.0.0.1:1935", conf.get_vhost_edge_origin("test.com")->arg0().c_str());
-        EXPECT_STREQ("v2.com", conf.get_vhost_edge_transform_vhost("test.com").c_str());
-        EXPECT_FALSE(conf.get_debug_srs_upnode("test.com"));
-        EXPECT_STREQ("flv", conf.get_vhost_edge_protocol("test.com").c_str());
-        EXPECT_TRUE(conf.get_vhost_edge_follow_client("test.com"));
-        EXPECT_TRUE(conf.get_vhost_is_edge("v1.com"));
-        EXPECT_STREQ("127.0.0.1:1936", conf.get_vhost_edge_origin("v1.com")->arg0().c_str());
-        EXPECT_STREQ("v3.com", conf.get_vhost_edge_transform_vhost("v1.com").c_str());
-        EXPECT_FALSE(conf.get_debug_srs_upnode("v1.com"));
     }
 }
 

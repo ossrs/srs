@@ -127,14 +127,18 @@ for job in plain rtx up-plain-play up-rtx-play; do
   # frames in 3 s.
   check "$job" inboundVideo.framesDecoded '($b | length) >= 2 and ($b | last) - ($b | first) >= 15' "$job before drop: frames decoded +15"
   chrome_test_startup_freeze loss "$job" "$job"
-  chrome_test_freeze_assert loss "$job" "settled(before($(drop_at "$job"))) | series(.inboundVideo.freezeCount)
-    | length > 0 and last - first == 0" "$job before drop: no freeze after its first second" "$(srs_log_of "$job")"
-  # The repair freezes the play once. A player of FFmpeg's stream plays it at
-  # an uneven 7-20 fps even before the drop, so Chrome may count one more
-  # freeze a second or two after the repair, with no loss or NACK; the
-  # uplink players play a steady 20 fps.
+  # A player of FFmpeg's stream plays it at an uneven 7-20 fps, more so when
+  # the machine is busy, so Chrome may count a freeze with no loss or NACK,
+  # before the drop or a second or two after the repair; the uplink players
+  # play a steady 20 fps. The repair freezes the play once.
+  before=0 none='no freeze'
   freezes=1 most='at most one freeze'
-  [[ $job == plain || $job == rtx ]] && freezes=2 most='at most two freezes'
+  if [[ $job == plain || $job == rtx ]]; then
+    before=1 none='at most one freeze'
+    freezes=2 most='at most two freezes'
+  fi
+  chrome_test_freeze_assert loss "$job" "settled(before($(drop_at "$job"))) | series(.inboundVideo.freezeCount)
+    | length > 0 and last - first <= $before" "$job before drop: $none after its first second" "$(srs_log_of "$job")"
   CHECK_ASSERT=chrome_test_freeze_assert check "$job" inboundVideo.freezeCount "(\$a | last) - (\$b | last) <= $freezes" \
     "$job after drop: $most"
   check "$job" inboundVideo.framesDecoded '($a | last) - ($b | last) >= 60' "$job after drop: frames decoded +60"

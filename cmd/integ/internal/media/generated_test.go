@@ -88,14 +88,8 @@ func TestGeneratedMedia(t *testing.T) {
 // checkGOP requires a keyframe every second from the first frame on.
 func checkGOP(t *testing.T, keys []time.Duration) {
 	t.Helper()
-	if len(keys) != Duration {
-		t.Errorf("%v keyframes, want %v", len(keys), Duration)
-	}
-	for i := 1; i < len(keys); i++ {
-		if d := keys[i] - keys[i-1]; d < time.Second-time.Millisecond || d > time.Second+time.Millisecond {
-			t.Errorf("keyframe %v is %v after the one before, want 1s", i, d)
-			return
-		}
+	if err := gopError(keys); err != nil {
+		t.Error(err)
 	}
 }
 

@@ -37,15 +37,16 @@ SRS origin servers, it can support 100 WebRTC streamers, each with 200 viewers, 
 If you deploy this cluster on a server with a large number of CPU cores, it becomes a very powerful 
 media server.
 
-> Note: You are also able to deploy multiple proxy servers, or proxy to other media servers, or work 
-> with edge cluster, see [Design](#design) for details.
+> Note: You are also able to deploy multiple proxy servers, or proxy to other media servers, see 
+> [Design](#design) for details. To serve many viewers of each stream, turn on the edge mode of the 
+> proxy, see [Edge](./edge.md).
 
 The proxy server support almost all protocols of SRS, including RTMP, HTTP-FLV, HLS, WebRTC, and SRT. 
 Please see [Protocols](#protocols) for details.
 
 ## Build
 
-To build the proxy server, you need to have Go 1.18+ installed. Then, you can build the proxy
+To build the proxy server, you need to have Go 1.25+ installed. Then, you can build the proxy
 server by below command, and get the executable binary `bin/srs-proxy`:
 
 ```bash
@@ -263,8 +264,8 @@ backend server are:
 The following environment variables are about the proxy server itself:
 
 * `PROXY_SYSTEM_API`: The system API port, allow origin server register services to proxy servers. Default: `12025`
-* `PROXY_STATIC_FILES`: The files directory for static web server, like the players. Default: `../trunk/research`
-* `PROXY_LOAD_BALANCER_TYPE`: The load balancer type, `memory` or `redis`. Default: `redis`
+* `PROXY_STATIC_FILES`: The files directory for static web server, like the players. Default: `./trunk/research`
+* `PROXY_LOAD_BALANCER_TYPE`: The load balancer type, `memory` or `redis`. Default: `memory`
 
 For the Redis load balancer, you need to set the following environment variables:
 
@@ -279,13 +280,19 @@ environment variables:
 * `PROXY_DEFAULT_BACKEND_ENABLED`: Whether to enable the default backend origin server. Default: `off`
 * `PROXY_DEFAULT_BACKEND_IP`: The default backend IP. Default: `127.0.0.1`
 * `PROXY_DEFAULT_BACKEND_RTMP`: The default backend RTMP port. Default: `1935`
-* `PROXY_DEFAULT_BACKEND_HTTP`: The default backend HTTP port. Default: `8080`
+* `PROXY_DEFAULT_BACKEND_HTTP`: The default backend HTTP port. Optional, no default.
+* `PROXY_DEFAULT_BACKEND_HTTPS`: The default backend HTTPS port, for the edge to pull HTTPS-FLV. Optional, no default.
 * `PROXY_DEFAULT_BACKEND_RTC`: The default backend WebRTC port via UDP. Default: `8000`
 * `PROXY_DEFAULT_BACKEND_SRT`: The default backend SRT port. Default: `10080`
 * `PROXY_DEFAULT_BACKEND_API`: The default backend API port. Default: `1985`
 
 > Note: The default backend origin server, is designed for any RTMP server like nginx-rtmp, it does not
 > require the origin server to register to the proxy server.
+
+The edge mode, which pulls each stream once for all its RTMP and HTTP-FLV viewers, has its own env:
+
+* `PROXY_EDGE`: Whether to turn on the edge mode. Default: `off`
+* `PROXY_EDGE_PROTOCOL`, `PROXY_EDGE_FOLLOW_CLIENT`, `PROXY_EDGE_VHOST`, `PROXY_EDGE_GOP_CACHE` and `PROXY_EDGE_LINGER`: see [Edge](./edge.md#config).
 
 The HTTP hooks of the proxy, see [HTTP Hooks](#http-hooks):
 
@@ -403,27 +410,27 @@ If you want to build an origin cluster with a single proxy server and multiple o
 > Redis server. These proxy servers will work together to support a large number of streams. This architecture
 > is scalable.
 
-With this architecture, you can support a large number of streams and then use edge servers to support
-multiple viewers.
+With this architecture, you can support a large number of streams. To also support many viewers of each
+stream, turn on the edge mode of the proxy servers with `PROXY_EDGE=on`: each proxy pulls a stream once
+from its origin and sends it to all its RTMP and HTTP-FLV viewers. See [Edge](./edge.md).
 
 ```text
-+------------------+                                               +--------------------+
-+ SRS Edge Server  +--+                                    +-------+ SRS Origin Server  +
-+------------------+  +                                    +       +--------------------+
-                      +                                    +
-+------------------+  +     +-----------------------+      +       +--------------------+
-+ SRS Edge Server  +--+-----+ SRS Proxy(Deployment) +------+-------+ SRS Origin Server  +
-+------------------+  +     +-----------------------+      +       +--------------------+
-                      +                                    +
-+------------------+  +                                    +       +--------------------+
-+ SRS Edge Server  +--+                                    +-------+ SRS Origin Server  +
-+------------------+                                               +--------------------+
++------------------------+                          +--------------------+
++ SRS Proxy(PROXY_EDGE)  +--+               +-------+ SRS Origin Server  +
++------------------------+  +               +       +--------------------+
+                            +               +
++------------------------+  +               +       +--------------------+
++ SRS Proxy(PROXY_EDGE)  +--+---(Redis)-----+-------+ SRS Origin Server  +
++------------------------+  +               +       +--------------------+
+                            +               +
++------------------------+  +               +       +--------------------+
++ SRS Proxy(PROXY_EDGE)  +--+               +-------+ SRS Origin Server  +
++------------------------+                          +--------------------+
 ```
 
 > Note: With this architecture, you can build a very large media system that supports a large number of
-> streams and viewers. It is a complex system to maintain, so only use it if necessary.
-
-In fact, a proxy server also works with SRS edge servers, but it is not a typical architecture.
+> streams and viewers. The proxy servers share the Redis load balancer, so they pick the same origin for
+> a stream.
 
 ## Protocols
 
@@ -443,6 +450,7 @@ There are also some key features not supported yet:
 
 - [x] Single node proxy server, use memory to store state.
 - [x] Redis: Connect to the Redis server to sync the state.
+- [x] Edge: Pull each RTMP or HTTP-FLV stream once for all its viewers, see [Edge](./edge.md).
 - [ ] MESH: Connect to other proxy servers to sync the state.
 - [ ] HTTP-API: Provide an HTTP API that collects all the metrics of the origin servers.
 - [ ] Exporter: Provide a Prometheus exporter that exports the metrics of the proxy server.
@@ -468,6 +476,7 @@ curl -X POST http://127.0.0.1:12025/api/v1/srs/register \
           "pid": "42583",
           "rtmp": ["19352"],
           "http": ["8082"],
+          "https": ["8092"],
           "api": ["19853"],
           "srt": ["10082"],
           "rtc": ["udp://0.0.0.0:8001"]
@@ -481,6 +490,7 @@ curl -X POST http://127.0.0.1:12025/api/v1/srs/register \
 * `pid`: Mandatory, the process id of backend server. Used to identify whether process restarted.
 * `rtmp`: Mandatory, the RTMP listen endpoints of backend server. Proxy server will connect backend server via this port for RTMP protocol.
 * `http`: Optional, the HTTP listen endpoints of backend server. Proxy server will connect backend server via this port for HTTP-FLV or HTTP-TS protocol.
+* `https`: Optional, the HTTPS listen endpoints of backend server, which SRS reports when its HTTPS server is on. The edge pulls HTTPS-FLV via this port, with `PROXY_EDGE_PROTOCOL=flvs`.
 * `api`: Optional, the HTTP API listen endpoints of backend server. Proxy server will connect backend server via this port for HTTP-API, such as WHIP and WHEP.
 * `srt`: Optional, the SRT listen endpoints of backend server. Proxy server will connect backend server via this port for SRT protocol.
 * `rtc`: Optional, the WebRTC listen endpoints of backend server. Proxy server will connect backend server via this port for WebRTC protocol.

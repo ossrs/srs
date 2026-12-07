@@ -17,9 +17,8 @@ import (
 
 // fakeRTMPHub is the published streams served by several fake RTMP servers.
 // A server delivers a stream to its players its play delay after the media
-// reached the hub, and media published at it reaches the hub its publish delay
-// after it came, as a forward target or an edge adds lag. A pause is answered
-// after pauseDelay, or never when it is negative.
+// reached the hub, as a forward target adds lag. A pause is answered after
+// pauseDelay, or never when it is negative.
 type fakeRTMPHub struct {
 	pauseDelay time.Duration
 	mu         sync.Mutex
@@ -39,18 +38,15 @@ type fakeDelivery struct {
 }
 
 type fakeRTMPServer struct {
-	play, publish time.Duration
+	play time.Duration
 	// silent accepts players but never sends them media.
 	silent bool
 }
 
 // listen serves RTMP on a loopback port.
 func (h *fakeRTMPHub) listen(t *testing.T, delay time.Duration, silent bool) string {
-	return h.listenServer(t, fakeRTMPServer{play: delay, silent: silent})
-}
-
-func (h *fakeRTMPHub) listenServer(t *testing.T, server fakeRTMPServer) string {
 	t.Helper()
+	server := fakeRTMPServer{play: delay, silent: silent}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -121,11 +117,7 @@ func (h *fakeRTMPHub) handle(conn net.Conn, server fakeRTMPServer) {
 			return
 		}
 		if published != "" && (m.typeID == 8 || m.typeID == 9) {
-			if stream := published; server.publish > 0 {
-				time.AfterFunc(server.publish, func() { h.broadcast(stream, m) })
-			} else {
-				h.broadcast(stream, m)
-			}
+			h.broadcast(published, m)
 			continue
 		}
 		if m.typeID != 20 {
@@ -201,15 +193,13 @@ func within(got, want, tolerance float64) bool { return math.Abs(got-want) <= to
 // The probe measures each pause until NetStream.Pause.Notify, each unpause
 // until NetStream.Unpause.Notify, and every video frame's lag on each path,
 // from the publisher's send to the player's receive: published and played at
-// the origin, played at the forward target, played at the edge, and published
-// at the edge and played at the origin; each path adds its lag over the
+// the origin, and played at the forward target, which adds its lag over the
 // origin's.
 func TestDelayProbeMeasuresPauseAndAddedLag(t *testing.T) {
 	hub := &fakeRTMPHub{pauseDelay: 80 * time.Millisecond}
 	probe := delayProbe{
 		origin:        hub.listen(t, 20*time.Millisecond, false),
 		forward:       hub.listen(t, 220*time.Millisecond, false),
-		edge:          hub.listenServer(t, fakeRTMPServer{play: 320 * time.Millisecond, publish: 400 * time.Millisecond}),
 		settle:        time.Second,
 		window:        3 * time.Second,
 		notifyTimeout: time.Second,
@@ -236,8 +226,8 @@ func TestDelayProbeMeasuresPauseAndAddedLag(t *testing.T) {
 	if len(seconds) != 4 {
 		t.Fatalf("%d seconds, want settle plus window, 4", len(seconds))
 	}
-	if seconds[3].Frames == 0 || seconds[3].Bytes == 0 || seconds[3].LagMillis < 300 {
-		t.Fatalf("last second = %+v, want frames and the edge's lag", seconds[3])
+	if seconds[3].Frames == 0 || seconds[3].Bytes == 0 || seconds[3].LagMillis < 200 {
+		t.Fatalf("last second = %+v, want frames and the forward's lag", seconds[3])
 	}
 	for name, s := range map[string]delayStat{"pause": d.PauseMillis, "unpause": d.UnpauseMillis} {
 		if s.Samples < 1 || !within(s.Mean, 80, 40) || s.Min > s.Max {
@@ -247,14 +237,14 @@ func TestDelayProbeMeasuresPauseAndAddedLag(t *testing.T) {
 	for name, c := range map[string]struct {
 		s    delayStat
 		want float64
-	}{"origin": {d.OriginLagMillis, 20}, "forward": {d.ForwardLagMillis, 220}, "edge play": {d.EdgePlayLagMillis, 320}, "edge publish": {d.EdgePublishLagMillis, 420}} {
+	}{"origin": {d.OriginLagMillis, 20}, "forward": {d.ForwardLagMillis, 220}} {
 		// 25 fps for the 3s window, less a frame or two at its edges.
 		if c.s.Samples < 60 || !within(c.s.Mean, c.want, 30) {
 			t.Errorf("%s lag = %+v, want about %vms", name, c.s, c.want)
 		}
 	}
-	if !within(d.ForwardAddedMillis, 200, 30) || !within(d.EdgePlayAddedMillis, 300, 30) || !within(d.EdgePublishAddedMillis, 400, 30) {
-		t.Fatalf("added: forward %v, edge play %v, edge publish %v; want about 200, 300 and 400", d.ForwardAddedMillis, d.EdgePlayAddedMillis, d.EdgePublishAddedMillis)
+	if !within(d.ForwardAddedMillis, 200, 30) {
+		t.Fatalf("added: forward %v, want about 200", d.ForwardAddedMillis)
 	}
 }
 
@@ -275,14 +265,13 @@ func TestPauseStepsCoverTheWaits(t *testing.T) {
 	}
 }
 
-// An edge that never sends a frame leaves its lag unmeasured, so the probe is
-// unhealthy and says which server.
-func TestDelayProbeUnhealthyWithoutEdgeFrames(t *testing.T) {
+// A forward target that never sends a frame leaves its lag unmeasured, so the
+// probe is unhealthy and says which server.
+func TestDelayProbeUnhealthyWithoutForwardFrames(t *testing.T) {
 	hub := &fakeRTMPHub{pauseDelay: 10 * time.Millisecond}
 	probe := delayProbe{
 		origin:        hub.listen(t, 0, false),
-		forward:       hub.listen(t, 0, false),
-		edge:          hub.listen(t, 0, true),
+		forward:       hub.listen(t, 0, true),
 		settle:        500 * time.Millisecond,
 		window:        2 * time.Second,
 		notifyTimeout: time.Second,
@@ -293,10 +282,10 @@ func TestDelayProbeUnhealthyWithoutEdgeFrames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.Healthy || !strings.Contains(h.Reason, "edge play") {
-		t.Fatalf("health = %+v, want unhealthy for the edge", h)
+	if h.Healthy || !strings.Contains(h.Reason, "forward") {
+		t.Fatalf("health = %+v, want unhealthy for the forward target", h)
 	}
-	if d.EdgePlayLagMillis.Samples != 0 || d.OriginLagMillis.Samples == 0 || d.EdgePublishLagMillis.Samples == 0 {
+	if d.ForwardLagMillis.Samples != 0 || d.OriginLagMillis.Samples == 0 {
 		t.Fatalf("delays = %+v", d)
 	}
 }
@@ -307,7 +296,6 @@ func TestDelayProbeUnhealthyWithoutPauseNotify(t *testing.T) {
 	probe := delayProbe{
 		origin:        hub.listen(t, 0, false),
 		forward:       hub.listen(t, 0, false),
-		edge:          hub.listen(t, 0, false),
 		settle:        500 * time.Millisecond,
 		window:        2 * time.Second,
 		notifyTimeout: 300 * time.Millisecond,
@@ -356,14 +344,13 @@ func TestDelayStatOf(t *testing.T) {
 	}
 }
 
-// The origin forwards every stream to the forward target, and the edge pulls
-// from the origin, each a second SRS in the SRS container's network namespace
-// on the ports the probe dials.
-func TestDelayEnvsForwardAndEdge(t *testing.T) {
+// The origin forwards every stream to the forward target, a second SRS in the
+// SRS container's network namespace on the port the probe dials. There is no
+// edge env: the edge moved to the proxy.
+func TestDelayEnvsForward(t *testing.T) {
 	envs := map[string][]string{
 		"delays.env":         {"SRS_RTMP_LISTEN=1935", "SRS_VHOST_FORWARD_ENABLED=on", "SRS_VHOST_FORWARD_DESTINATION=127.0.0.1:" + forwardPort},
 		"delays-forward.env": {"SRS_RTMP_LISTEN=" + forwardPort},
-		"delays-edge.env":    {"SRS_RTMP_LISTEN=" + edgePort, "SRS_VHOST_CLUSTER_MODE=remote", "SRS_VHOST_CLUSTER_ORIGIN=127.0.0.1:1935"},
 	}
 	for name, lines := range envs {
 		data, err := os.ReadFile(filepath.Join("env", name))
@@ -379,11 +366,14 @@ func TestDelayEnvsForwardAndEdge(t *testing.T) {
 	if forward, err := os.ReadFile(filepath.Join("env", "delays-forward.env")); err != nil || bytes.Contains(forward, []byte("FORWARD")) {
 		t.Fatalf("the forward target must not forward again: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join("env", "delays-edge.env")); !os.IsNotExist(err) {
+		t.Fatalf("delays-edge.env: %v, want none", err)
+	}
 	s, ok := scenarioByName("delays")
 	if !ok || s.Unit != "probes" || s.Publisher != "rtmp" || s.Player != "rtmp" {
 		t.Fatalf("delays scenario = %+v", s)
 	}
-	if srsDelayProbe.origin != "127.0.0.1:1935" || srsDelayProbe.forward != "127.0.0.1:"+forwardPort || srsDelayProbe.edge != "127.0.0.1:"+edgePort {
+	if srsDelayProbe.origin != "127.0.0.1:1935" || srsDelayProbe.forward != "127.0.0.1:"+forwardPort || delayClients != 3 {
 		t.Fatalf("probe = %+v", srsDelayProbe)
 	}
 }
@@ -394,15 +384,11 @@ func TestCompareDelayProbes(t *testing.T) {
 	probe := func(pause, forward float64) result {
 		value := comparisonResult("probe", "5", 0, 0)
 		value.Delays = &delays{
-			PauseMillis:            delayStat{Samples: 10, Mean: pause, SD: 50, Min: 10, Max: 350},
-			UnpauseMillis:          delayStat{Samples: 10, Mean: 100, SD: 20, Min: 50, Max: 150},
-			OriginLagMillis:        delayStat{Samples: 1500, Mean: 150, SD: 90},
-			ForwardLagMillis:       delayStat{Samples: 1500, Mean: 150 + forward, SD: 90},
-			EdgePlayLagMillis:      delayStat{Samples: 1500, Mean: 150, SD: 90},
-			EdgePublishLagMillis:   delayStat{Samples: 1500, Mean: 450, SD: 90},
-			ForwardAddedMillis:     forward,
-			EdgePlayAddedMillis:    0,
-			EdgePublishAddedMillis: 300,
+			PauseMillis:        delayStat{Samples: 10, Mean: pause, SD: 50, Min: 10, Max: 350},
+			UnpauseMillis:      delayStat{Samples: 10, Mean: 100, SD: 20, Min: 50, Max: 150},
+			OriginLagMillis:    delayStat{Samples: 1500, Mean: 150, SD: 90},
+			ForwardLagMillis:   delayStat{Samples: 1500, Mean: 150 + forward, SD: 90},
+			ForwardAddedMillis: forward,
 		}
 		return value
 	}
@@ -415,17 +401,13 @@ func TestCompareDelayProbes(t *testing.T) {
 		"unpause: 100 ± 20 (10) -> 100 ± 20 (10)\n" +
 		"origin lag: 150 ± 90 (1500) -> 150 ± 90 (1500)\n" +
 		"forward lag: 400 ± 90 (1500) -> 390 ± 90 (1500)\n" +
-		"edge play lag: 150 ± 90 (1500) -> 150 ± 90 (1500)\n" +
-		"edge publish lag: 450 ± 90 (1500) -> 450 ± 90 (1500)\n" +
 		"forward added: 250 -> 240\n" +
-		"edge play added: 0 -> 0\n" +
-		"edge publish added: 300 -> 300\n" +
 		"pause gain >= 10%\n"
 	if out.String() != want {
 		t.Fatalf("output\n%s\nwant\n%s", out.String(), want)
 	}
 	samples := []sample{{SRSCPUPercent: 3, Frames: 1}, {SRSCPUPercent: 4, Frames: 1}}
-	summary := summarizeResult(result{Steps: []step{{Mode: "probe", Clients: 5, SettleSeconds: 1, Samples: samples, Health: health{Healthy: true}, Validity: validity{Valid: true}}}}, "probe")
+	summary := summarizeResult(result{Steps: []step{{Mode: "probe", Clients: 3, SettleSeconds: 1, Samples: samples, Health: health{Healthy: true}, Validity: validity{Valid: true}}}}, "probe")
 	if summary.CPUPerClient != 0 || summary.Capacity != 0 || summary.Steps[0].Window == nil {
 		t.Fatalf("probe summary = %+v", summary)
 	}

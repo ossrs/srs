@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -164,6 +165,163 @@ func TestRTMPHooks_OnPublishAllowsAndOnUnpublish(t *testing.T) {
 	h.next(t, "on_publish", map[string]any{"type": "fmle-publish", "stream": "livestream"})
 	h.next(t, "on_unpublish", map[string]any{"stream": "livestream"})
 	h.none(t)
+}
+
+// Plays or publishes on the edge with a client the proxy refuses, so its
+// connect may fail anywhere, and returns the proxy connection's error.
+func (v *edgeRTMPFixture) connectRefused(t *testing.T, typ RTMPClientType, tcUrl, streamName string) error {
+	t.Helper()
+	server, conn := net.Pipe()
+	defer conn.Close()
+
+	served := make(chan error, 1)
+	rc := v.newConnection()
+	go func() { served <- rc.serve(context.Background(), server) }()
+
+	proxyServer := &lb.OriginServer{IP: "127.0.0.1", RTMP: []string{"1935"}}
+	client := newRTMPClientToBackend(func(c *rtmpClientToBackend) {
+		c.typ = typ
+		c.dial = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
+			return conn, nil
+		}
+	})
+
+	conn.SetDeadline(time.Now().Add(edgeTestTimeout))
+	if err := client.Connect(context.Background(), proxyServer, tcUrl, streamName); err == nil {
+		t.Fatalf("connect %v/%v passed, want the proxy to close it", tcUrl, streamName)
+	}
+
+	select {
+	case err := <-served:
+		if err == nil {
+			t.Fatal("proxy connection ended with nil, want an error")
+		}
+		return err
+	case <-time.After(edgeTestTimeout):
+		t.Fatal("proxy connection did not end")
+		return nil
+	}
+}
+
+// on_play refuses an RTMP viewer before it joins the edge: the edge pulls
+// nothing and sends no on_stop.
+func TestRTMPHooks_EdgeOnPlayRefusesViewer(t *testing.T) {
+	h := newProxyTestHooks(t, `{"code":403}`)
+	f := newEdgeRTMPFixture(t)
+	f.hooks = h.hooks()
+
+	if err := f.connectRefused(t, RTMPClientTypeViewer, "rtmp://127.0.0.1/live", "livestream?token=bad"); !strings.Contains(err.Error(), "refused by hook") {
+		t.Fatalf("connection ended with %+v, want refused", err)
+	}
+
+	h.next(t, "on_play", map[string]any{"type": "rtmp-play", "stream": "livestream", "param": "?token=bad"})
+	h.none(t)
+	f.dialer.none(t)
+}
+
+// on_publish refuses an RTMP publisher on the edge before it connects to the
+// origin.
+func TestRTMPHooks_EdgeOnPublishRefusesPublisher(t *testing.T) {
+	h := newProxyTestHooks(t, `{"code":403}`)
+	f := newEdgeRTMPFixture(t)
+	f.hooks = h.hooks()
+
+	if err := f.connectRefused(t, RTMPClientTypePublisher, "rtmp://127.0.0.1/live", "livestream"); !strings.Contains(err.Error(), "refused by hook") {
+		t.Fatalf("connection ended with %+v, want refused", err)
+	}
+
+	h.next(t, "on_publish", map[string]any{"type": "fmle-publish", "stream": "livestream"})
+	h.none(t)
+
+	if got := f.backendCalls.Load(); got != 0 {
+		t.Fatalf("a refused publisher opened %v backends, want 0", got)
+	}
+}
+
+// An RTMP viewer that on_play allows plays from the edge; on_stop comes when
+// it leaves.
+func TestRTMPHooks_EdgeOnPlayAllowsAndOnStop(t *testing.T) {
+	h := newProxyTestHooks(t, `{"code":0}`)
+	f := newEdgeRTMPFixture(t)
+	f.hooks = h.hooks()
+
+	a := f.play(t, RTMPClientTypeViewer, "rtmp://127.0.0.1/live", "livestream").start()
+	h.next(t, "on_play", nil)
+
+	d := f.dialer.next(t)
+	m := edgeTestAvcSequenceHeader(0)
+	d.upstream.messages <- m
+	edgeTestSameMessage(t, a.read(t), m)
+	h.none(t)
+
+	a.conn.Close()
+	if err := a.wait(t); err != nil {
+		t.Fatalf("player close ended the connection with %+v, want nil", err)
+	}
+	h.next(t, "on_stop", map[string]any{"stream": "livestream"})
+}
+
+// The vhost SRS gives an HTTP player: the vhost of the query, else its domain,
+// else the Host without its port.
+var httpPlayerVhosts = []struct{ host, query, vhost string }{
+	{"a.com:8080", "token=ok", "a.com"},
+	{"a.com", "token=ok", "a.com"},
+	{"a.com:8080", "token=ok&vhost=b.com", "b.com"},
+	{"a.com:8080", "token=ok&domain=b.com", "b.com"},
+	{"a.com:8080", "domain=c.com&vhost=b.com", "b.com"},
+	{"a.com:8080", "token=ok&vhost=__defaultVhost__", "__defaultVhost__"},
+}
+
+// on_play of an HTTP-FLV or HTTP-TS viewer names the stream of the origin the
+// proxy passes it to.
+func TestHTTPHooks_FlvAndTsHooksNameTheStreamOfTheOrigin(t *testing.T) {
+	for _, ext := range []string{"flv", "ts"} {
+		for _, c := range httpPlayerVhosts {
+			h := newProxyTestHooks(t, `{"code":0}`)
+			mux, _, lbFake := newHooksMux(t, h)
+
+			target := fmt.Sprintf("http://%v/live/s.%v?%v", c.host, ext, c.query)
+			mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
+
+			h.next(t, "on_play", map[string]any{"vhost": c.vhost, "app": "live", "stream": "s"})
+			if lbFake.PickCallCount() != 1 {
+				t.Fatalf("%v: picked %v origins, want 1", target, lbFake.PickCallCount())
+			}
+			if _, picked := lbFake.PickArgsForCall(0); picked != c.vhost+"/live/s" {
+				t.Fatalf("%v: picked the origin of %v, want %v/live/s that on_play allowed", target, picked, c.vhost)
+			}
+		}
+	}
+}
+
+// on_play and on_stop of an HTTP-FLV edge viewer name the stream the edge pulls
+// for it.
+func TestHTTPHooks_EdgeFlvHooksNameTheStreamItPlays(t *testing.T) {
+	for _, c := range httpPlayerVhosts {
+		h := newProxyTestHooks(t, `{"code":0}`)
+		f := newEdgeRTMPFixture(t)
+		mux, _, _ := newHooksMux(t, h, func(s *httpStreamProxyServer) {
+			s.edgeHubs = f.hubs
+		})
+
+		target := fmt.Sprintf("http://%v/live/s.flv?%v", c.host, c.query)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil).WithContext(ctx))
+		}()
+
+		want := map[string]any{"vhost": c.vhost, "app": "live", "stream": "s"}
+		h.next(t, "on_play", want)
+		if pulled, err := f.dialer.next(t).req.Key(); err != nil || pulled != c.vhost+"/live/s" {
+			t.Fatalf("%v: the edge pulled %v %v, want %v/live/s that on_play allowed", target, pulled, err, c.vhost)
+		}
+
+		cancel()
+		<-done
+		h.next(t, "on_stop", want)
+	}
 }
 
 func newHooksMux(t *testing.T, h *proxyTestHooks, opts ...func(*httpStreamProxyServer)) (*http.ServeMux, *httpStreamProxyServer, *lbfakes.FakeOriginLoadBalancer) {

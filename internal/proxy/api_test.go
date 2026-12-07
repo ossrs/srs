@@ -870,6 +870,7 @@ func validRegisterBody(t *testing.T) io.Reader {
 		"pid":       "12345",
 		"rtmp":      []string{"1935"},
 		"http":      []string{"8080"},
+		"https":     []string{"8088"},
 		"api":       []string{"1985"},
 		"srt":       []string{"10080"},
 		"rtc":       []string{"8000"},
@@ -915,6 +916,9 @@ func TestSystemAPI_Run_HandlerRegisterHappyPathCallsUpdate(t *testing.T) {
 	}
 	if got := server.HTTP; len(got) != 1 || got[0] != "8080" {
 		t.Errorf("HTTP = %v", got)
+	}
+	if got := server.HTTPS; len(got) != 1 || got[0] != "8088" {
+		t.Errorf("HTTPS = %v", got)
 	}
 	if got := server.API; len(got) != 1 || got[0] != "1985" {
 		t.Errorf("API = %v", got)

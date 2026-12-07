@@ -30,7 +30,7 @@
 #include <vector>
 
 class SrsUdpMuxSocket;
-class SrsLiveConsumer;
+class SrsRtmpConsumer;
 class SrsStunPacket;
 class SrsServer;
 class SrsRtcConnection;
@@ -64,7 +64,7 @@ class ISrsAppConfig;
 class ISrsStatistic;
 class ISrsExecRtcAsyncTask;
 class ISrsSrtSourceManager;
-class ISrsLiveSourceManager;
+class ISrsRtmpSourceManager;
 class SrsRtcPublisherNegotiator;
 class ISrsRtcPublisherNegotiator;
 class SrsRtcPlayerNegotiator;
@@ -514,7 +514,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
     ISrsStatistic *stat_;
     ISrsAppConfig *config_;
     ISrsRtcSourceManager *rtc_sources_;
-    ISrsLiveSourceManager *live_sources_;
+    ISrsRtmpSourceManager *rtmp_sources_;
     ISrsSrtSourceManager *srt_sources_;
     ISrsAppFactory *app_factory_;
 
@@ -750,6 +750,12 @@ public:
     virtual void simulate_nack_drop(int nn) = 0;
 };
 
+enum SrsRtcStreamsState {
+    SrsRtcStreamsInit,
+    SrsRtcStreamsStarting,
+    SrsRtcStreamsStarted,
+};
+
 // ISrsResource is not a virtual base, so a static_cast from it is allowed, see
 // https://stackoverflow.com/questions/3747066/c-cannot-convert-from-base-a-to-derived-type-b-via-virtual-base-a
 class SrsRtcConnection : public ISrsRtcConnection
@@ -775,6 +781,10 @@ SRS_DECLARE_PRIVATE: // clang-format on
 
 public:
     bool disposing_;
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    SrsRtcStreamsState streams_state_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on

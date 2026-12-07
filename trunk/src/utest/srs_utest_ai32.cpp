@@ -427,10 +427,10 @@ VOID TEST(PithyPrintStageTest, FactoriesAssembleThePrinter)
         {SrsPithyPrint::create_rtmp_play, 1},         {SrsPithyPrint::create_rtmp_publish, 2},
         {SrsPithyPrint::create_forwarder, 3},         {SrsPithyPrint::create_encoder, 4},
         {SrsPithyPrint::create_hls, 5},               {SrsPithyPrint::create_ingester, 6},
-        {SrsPithyPrint::create_edge, 7},              {SrsPithyPrint::create_caster, 8},
-        {SrsPithyPrint::create_http_stream, 9},       {SrsPithyPrint::create_http_stream_cache, 10},
-        {SrsPithyPrint::create_exec, 11},             {SrsPithyPrint::create_rtc_play, 12},
-        {SrsPithyPrint::create_srt_play, 15},         {SrsPithyPrint::create_srt_publish, 16},
+        {SrsPithyPrint::create_caster, 8},            {SrsPithyPrint::create_http_stream, 9},
+        {SrsPithyPrint::create_exec, 11},             {SrsPithyPrint::create_http_stream_cache, 10},
+        {SrsPithyPrint::create_rtc_play, 12},         {SrsPithyPrint::create_srt_play, 15},
+        {SrsPithyPrint::create_srt_publish, 16},
     };
 
     for (int i = 0; i < (int)(sizeof(factories) / sizeof(factories[0])); i++) {

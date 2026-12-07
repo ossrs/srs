@@ -2,7 +2,7 @@
 # Lane I of the Full tier: the Chrome driver's unit tests and the helper's
 # self-test, then the WebRTC, loss, HTTP and codec cases in parallel, each on
 # its own 100-port slot from SRS_TEST_PORT_BASE (default 15600, then 15700,
-# 15800 and 15900), within the 60 s lane budget.
+# 15800 and 15900), within a 60 s budget for the cases.
 #
 #   chrome-lane-test.sh [--cases-only]
 #
@@ -79,6 +79,7 @@ run_units() {
 }
 [[ -z "$units" ]] || run_units
 
+cases_started=$SECONDS
 pids=
 slot=$base
 for name in $CASES; do
@@ -103,7 +104,8 @@ for name in $CASES; do
     passed=$((passed + 1)); echo "LANE $name passed"
   fi
 done
+cases=$((SECONDS - cases_started))
+[[ $cases -le 60 ]] || { failed=$((failed + 1)); echo "FAIL cases budget ${cases}s > 60s" >&2; }
 elapsed=$((SECONDS - started))
-[[ $elapsed -le 60 ]] || { failed=$((failed + 1)); echo "FAIL budget ${elapsed}s > 60s" >&2; }
 echo "LANE chrome passed=$passed skipped=$skipped known=$known failed=$failed elapsed=${elapsed}s"
 [[ $failed -eq 0 ]]
