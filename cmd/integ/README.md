@@ -325,7 +325,7 @@ c.CheckNoError(r.CheckTimestamps(100*time.Millisecond), "timestamps")
 The media is made from one source, `doc/source.flv`, never committed.
 `make integ-prepare`, which `make integ` runs first, transcodes a 30s cut of
 it into `testdata/media/` with each recipe of `internal/media`, every video
-with a fixed 1s GOP at 25 fps:
+with a fixed 1s GOP at 25 fps, and H.264 and HEVC at most 300 kbps:
 
 | File | Video | Audio | For |
 |---|---|---|---|

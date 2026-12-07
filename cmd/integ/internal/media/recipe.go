@@ -84,11 +84,16 @@ type Recipe struct {
 var (
 	gopArgs = []string{"-r", "25", "-g", "25", "-keyint_min", "25", "-pix_fmt", "yuv420p"}
 
-	x264High     = Encoder{"libx264", join(gopArgs, "-sc_threshold", "0", "-preset", "veryfast", "-profile:v", "high", "-bf", "3")}
-	x264Baseline = Encoder{"libx264", join(gopArgs, "-sc_threshold", "0", "-preset", "veryfast", "-profile:v", "baseline")}
-	x264Slices   = Encoder{"libx264", join(gopArgs, "-sc_threshold", "0", "-preset", "veryfast", "-profile:v", "baseline", "-slices", "2")}
-	x265         = Encoder{"libx265", join(gopArgs, "-preset", "veryfast", "-x265-params", "keyint=25:min-keyint=25:scenecut=0:open-gop=0:log-level=error")}
-	x265NoB      = Encoder{"libx265", join(gopArgs, "-preset", "veryfast", "-x265-params", "keyint=25:min-keyint=25:scenecut=0:open-gop=0:bframes=0:log-level=error")}
+	// gosrt fails a write when its queue of 1024 packets is full, and a case
+	// sends up to 12.5s of a TS file over SRT at once: H.264 and HEVC are
+	// capped so such a burst fits.
+	rateArgs = join(gopArgs, "-maxrate", "300k", "-bufsize", "600k")
+
+	x264High     = Encoder{"libx264", join(rateArgs, "-sc_threshold", "0", "-preset", "veryfast", "-profile:v", "high", "-bf", "3")}
+	x264Baseline = Encoder{"libx264", join(rateArgs, "-sc_threshold", "0", "-preset", "veryfast", "-profile:v", "baseline")}
+	x264Slices   = Encoder{"libx264", join(rateArgs, "-sc_threshold", "0", "-preset", "veryfast", "-profile:v", "baseline", "-slices", "2")}
+	x265         = Encoder{"libx265", join(rateArgs, "-preset", "veryfast", "-x265-params", "keyint=25:min-keyint=25:scenecut=0:open-gop=0:log-level=error")}
+	x265NoB      = Encoder{"libx265", join(rateArgs, "-preset", "veryfast", "-x265-params", "keyint=25:min-keyint=25:scenecut=0:open-gop=0:bframes=0:log-level=error")}
 	// libvpx adds keyframes on scene changes at the realtime deadline, not at good.
 	vp9 = Encoder{"libvpx-vp9", join(gopArgs, "-deadline", "good", "-cpu-used", "8", "-lag-in-frames", "0", "-row-mt", "1", "-b:v", "1M")}
 	av1 = Encoder{"libsvtav1", join(gopArgs, "-preset", "10", "-svtav1-params", "scd=0")}
