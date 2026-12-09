@@ -18,10 +18,6 @@ using namespace std;
 
 #include <srt/srt.h>
 
-#include <arpa/inet.h>
-#include <netdb.h>
-#include <sys/socket.h>
-
 // TODO: FIXME: Protocol cannot include app's header file, so TAG_SRT is defined in this file.
 #define TAG_SRT "SRT"
 
