@@ -52,8 +52,14 @@ using namespace std;
 // returns, so SRS never sees that peer and libsrt's error line has no address. The listen callback runs on that same
 // thread just before the handshake is checked, so it remembers who is connecting and srs_srt_log_handler adds it to
 // the line that reports the rejection. @see https://github.com/Haivision/srt/blob/master/docs/API/API-functions.md#srt_listen_callback
-static __thread char srt_handshake_peer[NI_MAXHOST + NI_MAXSERV + 8];
-static __thread char srt_handshake_streamid[512 + 1];
+// MSVC has no __thread, and thread_local does not build with the C++98 default of SRS.
+#ifdef _WIN32
+#define SRS_SRT_THREAD_LOCAL __declspec(thread)
+#else
+#define SRS_SRT_THREAD_LOCAL __thread
+#endif
+static SRS_SRT_THREAD_LOCAL char srt_handshake_peer[NI_MAXHOST + NI_MAXSERV + 8];
+static SRS_SRT_THREAD_LOCAL char srt_handshake_streamid[512 + 1];
 
 static int srs_srt_on_listen_callback(void *opaque, SRTSOCKET ns, int hsversion, const struct sockaddr *peeraddr, const char *streamid)
 {
