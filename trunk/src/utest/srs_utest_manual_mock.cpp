@@ -1022,6 +1022,7 @@ MockRtcPacketReceiver::MockRtcPacketReceiver()
     send_rtcp_count_ = 0;
     send_rtcp_fb_pli_count_ = 0;
     check_send_nacks_count_ = 0;
+    timeout_nacks_ = 0;
 }
 
 MockRtcPacketReceiver::~MockRtcPacketReceiver()
@@ -1044,7 +1045,7 @@ void MockRtcPacketReceiver::check_send_nacks(SrsRtpNackForReceiver *nack, uint32
 {
     check_send_nacks_count_++;
     sent_nacks = 0;
-    timeout_nacks = 0;
+    timeout_nacks = timeout_nacks_;
 }
 
 srs_error_t MockRtcPacketReceiver::send_rtcp(char *data, int nb_data)

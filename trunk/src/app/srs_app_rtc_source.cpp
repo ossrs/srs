@@ -3457,6 +3457,7 @@ srs_error_t SrsRtcAudioRecvTrack::check_send_nacks()
 SrsRtcVideoRecvTrack::SrsRtcVideoRecvTrack(ISrsRtcPacketReceiver *receiver, SrsRtcTrackDescription *track_desc, bool init_rate_from_sdp)
     : SrsRtcRecvTrack(receiver, track_desc, false, init_rate_from_sdp)
 {
+    last_nack_pli_time_ = 0;
 }
 
 SrsRtcVideoRecvTrack::~SrsRtcVideoRecvTrack()
@@ -3540,8 +3541,21 @@ srs_error_t SrsRtcVideoRecvTrack::check_send_nacks()
         return err;
     }
 
+    // The packets were never recovered, so the players hold a hole they cannot fill. Request a
+    // keyframe from the publisher, at most once per interval, since NACKs time out in bursts.
+    srs_utime_t now = srs_time_now_realtime();
+    if (last_nack_pli_time_ > 0 && now - last_nack_pli_time_ < 500 * SRS_UTIME_MILLISECONDS) {
+        return err;
+    }
+    last_nack_pli_time_ = now;
+
     srs_trace2(TAG_MAYBE, "RTC: NACK timeout=%u, request PLI, track=%s, ssrc=%u", timeout_nacks,
                track_desc_->id_.c_str(), track_desc_->ssrc_);
+
+    if ((err = receiver_->send_rtcp_fb_pli(track_desc_->ssrc_, _srs_context->get_id())) != srs_success) {
+        srs_warn("RTC: NACK timeout, PLI err %s", srs_error_desc(err).c_str());
+        srs_freep(err);
+    }
 
     return err;
 }
@@ -3564,7 +3578,9 @@ uint32_t SrsRtcTsJitter::correct(uint32_t value)
 
 SrsRtcSeqJitter::SrsRtcSeqJitter(uint16_t base)
 {
-    jitter_ = new SrsRtcJitter<uint16_t, int16_t>(base, 128, srs_rtp_seq_distance);
+    // The window covers the RTP queue of a video track (1000 packets). A packet the publisher
+    // retransmits that late still belongs to the same stream, it is not a new one.
+    jitter_ = new SrsRtcJitter<uint16_t, int16_t>(base, 1000, srs_rtp_seq_distance);
 }
 
 SrsRtcSeqJitter::~SrsRtcSeqJitter()
