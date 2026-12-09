@@ -2008,32 +2008,22 @@ VOID TEST(KernelRTCTest, JitterTimestamp)
     EXPECT_EQ((uint32_t)1019, jitter.correct(20 + 90 * 3 * 1000));
     EXPECT_EQ((uint32_t)1020, jitter.correct(20 + 90 * 3 * 1000 + 1));
 
-    // Rollback the timestamp.
-    EXPECT_EQ((uint32_t)1020, jitter.correct(20));
-    EXPECT_EQ((uint32_t)1021, jitter.correct(20 + 1));
-    EXPECT_EQ((uint32_t)1021, jitter.correct(21));
+    // Rollback the timestamp, the numbering goes on from the highest value, never from a late one.
+    EXPECT_EQ((uint32_t)1021, jitter.correct(20));
+    EXPECT_EQ((uint32_t)1022, jitter.correct(20 + 1));
+    EXPECT_EQ((uint32_t)1022, jitter.correct(21));
 
     // Reset for jitter again.
-    EXPECT_EQ((uint32_t)1021, jitter.correct(21 + 90 * 3 * 1000 + 1));
-    EXPECT_EQ((uint32_t)1021, jitter.correct(21));
+    EXPECT_EQ((uint32_t)1022, jitter.correct(21 + 90 * 3 * 1000 + 1));
+    EXPECT_EQ((uint32_t)1022, jitter.correct(21));
 
     // No jitter at edge.
-    EXPECT_EQ((uint32_t)(1021 + 90 * 3 * 1000), jitter.correct(21 + 90 * 3 * 1000));
-    EXPECT_EQ((uint32_t)(1021 + 90 * 3 * 1000 + 1), jitter.correct(21 + 90 * 3 * 1000 + 1));
-    EXPECT_EQ((uint32_t)(1021 + 1), jitter.correct(21 + 1));
+    EXPECT_EQ((uint32_t)(1022 + 90 * 3 * 1000), jitter.correct(21 + 90 * 3 * 1000));
+    EXPECT_EQ((uint32_t)(1022 + 90 * 3 * 1000 + 1), jitter.correct(21 + 90 * 3 * 1000 + 1));
 
-    // Also safety to decrease the value.
-    EXPECT_EQ((uint32_t)1021, jitter.correct(21));
-    EXPECT_EQ((uint32_t)1010, jitter.correct(10));
-
-    // Try to reset to 0 base.
-    EXPECT_EQ((uint32_t)1010, jitter.correct(10 + 90 * 3 * 1000 + 1010));
-    EXPECT_EQ((uint32_t)0, jitter.correct(10 + 90 * 3 * 1000));
-    EXPECT_EQ((uint32_t)0, jitter.correct(0));
-
-    // Also safety to start from zero.
-    EXPECT_EQ((uint32_t)10, jitter.correct(10));
-    EXPECT_EQ((uint32_t)11, jitter.correct(11));
+    // A late value at the edge keeps its own place and does not move the last value back.
+    EXPECT_EQ((uint32_t)(1022 + 1), jitter.correct(21 + 1));
+    EXPECT_EQ((uint32_t)(1022 + 90 * 3 * 1000 + 2), jitter.correct(21 + 90 * 3 * 1000 + 2));
 }
 
 VOID TEST(KernelRTCTest, JitterSequence)
@@ -2050,37 +2040,54 @@ VOID TEST(KernelRTCTest, JitterSequence)
     EXPECT_EQ((uint32_t)103, jitter.correct(3));
     EXPECT_EQ((uint32_t)110, jitter.correct(10));
 
-    // Reset the base for jitter detected.
-    EXPECT_EQ((uint32_t)110, jitter.correct(10 + 128 + 1));
-    EXPECT_EQ((uint32_t)109, jitter.correct(10 + 128));
-    EXPECT_EQ((uint32_t)110, jitter.correct(10 + 128 + 1));
+    // A gap inside the window is kept as a gap, so the players see it and ask for the packets.
+    EXPECT_EQ((uint32_t)(110 + 1000), jitter.correct(10 + 1000));
 
-    // Rollback the timestamp.
-    EXPECT_EQ((uint32_t)110, jitter.correct(10));
-    EXPECT_EQ((uint32_t)111, jitter.correct(10 + 1));
-    EXPECT_EQ((uint32_t)111, jitter.correct(11));
+    // Reset the base for a jump beyond the window, a new stream continues the numbering.
+    EXPECT_EQ((uint32_t)(110 + 1000), jitter.correct(10 + 1000 + 1000 + 1));
+    EXPECT_EQ((uint32_t)(110 + 1000 + 1), jitter.correct(10 + 1000 + 1000 + 2));
 
-    // Reset for jitter again.
-    EXPECT_EQ((uint32_t)111, jitter.correct(11 + 128 + 1));
-    EXPECT_EQ((uint32_t)111, jitter.correct(11));
+    // Reset the base for a jump back beyond the window.
+    EXPECT_EQ((uint32_t)(110 + 1000 + 1), jitter.correct(10));
+    EXPECT_EQ((uint32_t)(110 + 1000 + 2), jitter.correct(11));
+}
 
-    // No jitter at edge.
-    EXPECT_EQ((uint32_t)(111 + 128), jitter.correct(11 + 128));
-    EXPECT_EQ((uint32_t)(111 + 128 + 1), jitter.correct(11 + 128 + 1));
-    EXPECT_EQ((uint32_t)(111 + 1), jitter.correct(11 + 1));
+VOID TEST(KernelRTCTest, JitterSequenceStartsFromBase)
+{
+    // The first packet gets the base, whatever its own sequence number is.
+    SrsRtcSeqJitter jitter(200);
+    EXPECT_EQ((uint32_t)200, jitter.correct(5000));
+    EXPECT_EQ((uint32_t)201, jitter.correct(5001));
+}
 
-    // Also safety to decrease the value.
-    EXPECT_EQ((uint32_t)111, jitter.correct(11));
-    EXPECT_EQ((uint32_t)110, jitter.correct(10));
+VOID TEST(KernelRTCTest, JitterSequenceLateRetransmit)
+{
+    SrsRtcSeqJitter jitter(200);
 
-    // Try to reset to 0 base.
-    EXPECT_EQ((uint32_t)110, jitter.correct(10 + 128 + 110));
-    EXPECT_EQ((uint32_t)0, jitter.correct(10 + 128));
-    EXPECT_EQ((uint32_t)0, jitter.correct(0));
+    EXPECT_EQ((uint32_t)200, jitter.correct(5000));
+    EXPECT_EQ((uint32_t)201, jitter.correct(5001));
+    // The packet 5002 is lost, and the publisher goes on, e.g. with a burst of padding packets.
+    EXPECT_EQ((uint32_t)203, jitter.correct(5003));
+    EXPECT_EQ((uint32_t)(200 + 300), jitter.correct(5300));
 
-    // Also safety to start from zero.
-    EXPECT_EQ((uint32_t)10, jitter.correct(10));
-    EXPECT_EQ((uint32_t)11, jitter.correct(11));
+    // The retransmitted 5002 arrives 298 packets late, it keeps its own number and fills the hole.
+    EXPECT_EQ((uint32_t)202, jitter.correct(5002));
+
+    // The packets after it go on in order, nothing is renumbered and nothing is duplicated.
+    EXPECT_EQ((uint32_t)(200 + 301), jitter.correct(5301));
+    EXPECT_EQ((uint32_t)(200 + 302), jitter.correct(5302));
+
+    // The same at the edge of the window.
+    EXPECT_EQ((uint32_t)(200 + 1302), jitter.correct(6302));
+    EXPECT_EQ((uint32_t)(200 + 302), jitter.correct(5302));
+    EXPECT_EQ((uint32_t)(200 + 1303), jitter.correct(6303));
+
+    // The same when the sequence number wraps.
+    SrsRtcSeqJitter wrap(65000);
+    EXPECT_EQ((uint32_t)65000, wrap.correct(65400));
+    EXPECT_EQ((uint32_t)(uint16_t)(65000 + 400), wrap.correct((uint16_t)(65400 + 400)));
+    EXPECT_EQ((uint32_t)65001, wrap.correct(65401));
+    EXPECT_EQ((uint32_t)(uint16_t)(65000 + 401), wrap.correct((uint16_t)(65400 + 401)));
 }
 
 VOID TEST(KernelRTCTest, H265SDPParsing)
