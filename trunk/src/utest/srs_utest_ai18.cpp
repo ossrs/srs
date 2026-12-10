@@ -3090,6 +3090,121 @@ VOID TEST(RtcServerTest, DiscoverCandidates_EipOverride)
     EXPECT_TRUE(candidates.find("192.168.1.100") != candidates.end());
 }
 
+VOID TEST(RtcServerTest, DiscoverCandidates_ExplicitMultipleCandidates)
+{
+    // Create mock utility with network interfaces
+    SrsUniquePtr<MockProtocolUtility> mock_utility(new MockProtocolUtility());
+    mock_utility->add_ip("192.168.1.100", "eth0", true, false, false);
+
+    // Create mock config with multiple explicit candidates
+    SrsUniquePtr<MockAppConfigForDiscoverCandidates> mock_config(new MockAppConfigForDiscoverCandidates());
+    mock_config->rtc_server_candidates_ = "203.0.113.10 2001:db8:1001::2";
+    mock_config->use_auto_detect_network_ip_ = true;
+
+    // Create RTC user config
+    SrsUniquePtr<SrsRtcUserConfig> ruc(new SrsRtcUserConfig());
+    ruc->req_->host_ = "example.com";
+
+    // Test: All explicit candidates should be returned, auto-detection skipped
+    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+
+    EXPECT_EQ(candidates.size(), 2);
+    EXPECT_TRUE(candidates.find("203.0.113.10") != candidates.end());
+    EXPECT_TRUE(candidates.find("2001:db8:1001::2") != candidates.end());
+    EXPECT_TRUE(candidates.find("192.168.1.100") == candidates.end());
+}
+
+VOID TEST(RtcServerTest, DiscoverCandidates_ExplicitIPv6WithBrackets)
+{
+    // Create mock utility with network interfaces
+    SrsUniquePtr<MockProtocolUtility> mock_utility(new MockProtocolUtility());
+    mock_utility->add_ip("192.168.1.100", "eth0", true, false, false);
+
+    // Create mock config with IPv6 candidate in brackets
+    SrsUniquePtr<MockAppConfigForDiscoverCandidates> mock_config(new MockAppConfigForDiscoverCandidates());
+    mock_config->rtc_server_candidates_ = "[2001:db8:1001::2]";
+    mock_config->use_auto_detect_network_ip_ = true;
+
+    // Create RTC user config
+    SrsUniquePtr<SrsRtcUserConfig> ruc(new SrsRtcUserConfig());
+    ruc->req_->host_ = "example.com";
+
+    // Test: The brackets of IPv6 candidate should be stripped
+    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+
+    EXPECT_EQ(candidates.size(), 1);
+    EXPECT_TRUE(candidates.find("2001:db8:1001::2") != candidates.end());
+}
+
+VOID TEST(RtcServerTest, DiscoverCandidates_MixedWildcardAndExplicit)
+{
+    // Create mock utility with network interfaces
+    SrsUniquePtr<MockProtocolUtility> mock_utility(new MockProtocolUtility());
+    mock_utility->add_ip("192.168.1.100", "eth0", true, false, false);
+
+    // Create mock config with wildcard and explicit candidate
+    SrsUniquePtr<MockAppConfigForDiscoverCandidates> mock_config(new MockAppConfigForDiscoverCandidates());
+    mock_config->rtc_server_candidates_ = "* 203.0.113.10";
+    mock_config->use_auto_detect_network_ip_ = true;
+
+    // Create RTC user config
+    SrsUniquePtr<SrsRtcUserConfig> ruc(new SrsRtcUserConfig());
+    ruc->req_->host_ = "example.com";
+
+    // Test: The explicit candidate wins, wildcard is ignored without auto-detection
+    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+
+    EXPECT_EQ(candidates.size(), 1);
+    EXPECT_TRUE(candidates.find("203.0.113.10") != candidates.end());
+    EXPECT_TRUE(candidates.find("192.168.1.100") == candidates.end());
+}
+
+VOID TEST(RtcServerTest, DiscoverCandidates_AllWildcardsFallBackToAutoDetect)
+{
+    // Create mock utility with network interfaces
+    SrsUniquePtr<MockProtocolUtility> mock_utility(new MockProtocolUtility());
+    mock_utility->add_ip("192.168.1.100", "eth0", true, false, false);
+
+    // Create mock config with wildcard candidates only
+    SrsUniquePtr<MockAppConfigForDiscoverCandidates> mock_config(new MockAppConfigForDiscoverCandidates());
+    mock_config->rtc_server_candidates_ = "0.0.0.0 *";
+    mock_config->use_auto_detect_network_ip_ = true;
+
+    // Create RTC user config
+    SrsUniquePtr<SrsRtcUserConfig> ruc(new SrsRtcUserConfig());
+    ruc->req_->host_ = "example.com";
+
+    // Test: No explicit candidate, so fall back to auto-detection
+    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+
+    EXPECT_EQ(candidates.size(), 1);
+    EXPECT_TRUE(candidates.find("192.168.1.100") != candidates.end());
+}
+
+VOID TEST(RtcServerTest, DiscoverCandidates_EmptyEntriesIgnored)
+{
+    // Create mock utility with network interfaces
+    SrsUniquePtr<MockProtocolUtility> mock_utility(new MockProtocolUtility());
+    mock_utility->add_ip("192.168.1.100", "eth0", true, false, false);
+
+    // Create mock config with an empty bracket pair, extra spaces and two candidates
+    SrsUniquePtr<MockAppConfigForDiscoverCandidates> mock_config(new MockAppConfigForDiscoverCandidates());
+    mock_config->rtc_server_candidates_ = "[]  203.0.113.10 198.51.100.20";
+    mock_config->use_auto_detect_network_ip_ = true;
+
+    // Create RTC user config
+    SrsUniquePtr<SrsRtcUserConfig> ruc(new SrsRtcUserConfig());
+    ruc->req_->host_ = "example.com";
+
+    // Test: The empty entries are ignored, the candidates are used without auto-detection
+    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+
+    EXPECT_EQ(candidates.size(), 2);
+    EXPECT_TRUE(candidates.find("203.0.113.10") != candidates.end());
+    EXPECT_TRUE(candidates.find("198.51.100.20") != candidates.end());
+    EXPECT_TRUE(candidates.find("192.168.1.100") == candidates.end());
+}
+
 // Mock ISrsStreamPublishTokenManager implementation
 MockStreamPublishTokenManager::MockStreamPublishTokenManager()
 {

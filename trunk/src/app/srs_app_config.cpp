@@ -3911,16 +3911,27 @@ std::string SrsConfig::get_rtc_server_candidates()
         return DEFAULT;
     }
 
-    string eip = srs_getenv(conf->arg0());
-    if (!eip.empty()) {
-        return eip;
+    // Support multiple candidates separated by space, for example:
+    //      candidate 192.168.1.10 2001:db8:1001::2;
+    string candidates;
+    for (int i = 0; i < (int)conf->args_.size(); i++) {
+        string arg = conf->args_.at(i);
+
+        string eip = srs_getenv(arg);
+        if (!eip.empty()) {
+            arg = eip;
+        } else if (srs_strings_starts_with(arg, "$")) {
+            // If configured as ENV, but no ENV set, use default value.
+            arg = DEFAULT;
+        }
+
+        if (!candidates.empty()) {
+            candidates += " ";
+        }
+        candidates += arg;
     }
 
-    if (srs_strings_starts_with(conf->arg0(), "$")) {
-        return DEFAULT;
-    }
-
-    return conf->arg0();
+    return candidates;
 }
 
 bool SrsConfig::get_api_as_candidates()
