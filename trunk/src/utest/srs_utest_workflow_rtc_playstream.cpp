@@ -99,8 +99,9 @@ VOID TEST(BasicWorkflowRtcPlayStreamTest, ManuallyVerify)
         // The packet should create a cached track for this ssrc.
         EXPECT_EQ(play_stream->cache_ssrc0_, track_factory.video_ssrc_);
         EXPECT_TRUE(play_stream->cache_track0_ != NULL);
-        // The packet should be in the nack ring buffer.
-        SrsRtpPacket *pkt = play_stream->cache_track0_->rtp_queue_->at(1000);
+        // The packet should be in the nack ring buffer. The track renumbers the packets from its
+        // base, which is 200 for video and 100 for audio.
+        SrsRtpPacket *pkt = play_stream->cache_track0_->rtp_queue_->at(200);
         EXPECT_TRUE(pkt != NULL);
         EXPECT_EQ(pkt->header_.get_ssrc(), track_factory.video_ssrc_);
     }
@@ -128,7 +129,7 @@ VOID TEST(BasicWorkflowRtcPlayStreamTest, ManuallyVerify)
         EXPECT_EQ(play_stream->cache_ssrc1_, track_factory.audio_ssrc_);
         EXPECT_TRUE(play_stream->cache_track1_ != NULL);
         // The packet should be in the nack ring buffer.
-        SrsRtpPacket *pkt = play_stream->cache_track1_->rtp_queue_->at(1000);
+        SrsRtpPacket *pkt = play_stream->cache_track1_->rtp_queue_->at(100);
         EXPECT_TRUE(pkt != NULL);
         EXPECT_EQ(pkt->header_.get_ssrc(), track_factory.audio_ssrc_);
     }
@@ -156,7 +157,7 @@ VOID TEST(BasicWorkflowRtcPlayStreamTest, ManuallyVerify)
         EXPECT_EQ(play_stream->cache_ssrc2_, track_factory.screen_ssrc_);
         EXPECT_TRUE(play_stream->cache_track2_ != NULL);
         // The packet should be in the nack ring buffer.
-        SrsRtpPacket *pkt = play_stream->cache_track2_->rtp_queue_->at(1000);
+        SrsRtpPacket *pkt = play_stream->cache_track2_->rtp_queue_->at(200);
         EXPECT_TRUE(pkt != NULL);
         EXPECT_EQ(pkt->header_.get_ssrc(), track_factory.screen_ssrc_);
     }
@@ -178,7 +179,7 @@ VOID TEST(BasicWorkflowRtcPlayStreamTest, ManuallyVerify)
         // Check sender should have received the packet
         EXPECT_EQ(mock_sender.send_packet_count_, 4);
         // Check NACK ring buffer.
-        SrsRtpPacket *pkt = play_stream->cache_track0_->rtp_queue_->at(1001);
+        SrsRtpPacket *pkt = play_stream->cache_track0_->rtp_queue_->at(201);
         EXPECT_TRUE(pkt != NULL);
         EXPECT_EQ(pkt->header_.get_ssrc(), track_factory.video_ssrc_);
     }
@@ -200,7 +201,7 @@ VOID TEST(BasicWorkflowRtcPlayStreamTest, ManuallyVerify)
         // Check sender should have received the packet
         EXPECT_EQ(mock_sender.send_packet_count_, 5);
         // Check NACK ring buffer.
-        SrsRtpPacket *pkt = play_stream->cache_track1_->rtp_queue_->at(1001);
+        SrsRtpPacket *pkt = play_stream->cache_track1_->rtp_queue_->at(101);
         EXPECT_TRUE(pkt != NULL);
         EXPECT_EQ(pkt->header_.get_ssrc(), track_factory.audio_ssrc_);
     }
@@ -222,7 +223,7 @@ VOID TEST(BasicWorkflowRtcPlayStreamTest, ManuallyVerify)
         // Check sender should have received the packet
         EXPECT_EQ(mock_sender.send_packet_count_, 6);
         // Check NACK ring buffer.
-        SrsRtpPacket *pkt = play_stream->cache_track2_->rtp_queue_->at(1001);
+        SrsRtpPacket *pkt = play_stream->cache_track2_->rtp_queue_->at(201);
         EXPECT_TRUE(pkt != NULL);
         EXPECT_EQ(pkt->header_.get_ssrc(), track_factory.screen_ssrc_);
     }

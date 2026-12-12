@@ -3033,6 +3033,45 @@ VOID TEST(SrsRtcVideoRecvTrackTest, CheckSendNacksWithMock)
     EXPECT_EQ(54321, track_desc->ssrc_);
 }
 
+// Test SrsRtcVideoRecvTrack::check_send_nacks requests a keyframe when NACKs time out
+VOID TEST(SrsRtcVideoRecvTrackTest, CheckSendNacksRequestsPliOnTimeout)
+{
+    srs_error_t err;
+
+    MockRtcPacketReceiver mock_receiver;
+    SrsUniquePtr<SrsRtcTrackDescription> track_desc(create_test_track_description("video", 54321));
+    SrsRtcVideoRecvTrack video_track(&mock_receiver, track_desc.get(), false);
+
+    // No NACK timed out, so no keyframe is requested.
+    HELPER_EXPECT_SUCCESS(video_track.check_send_nacks());
+    EXPECT_EQ(0, mock_receiver.send_rtcp_fb_pli_count_);
+
+    // The packets were never recovered, request a keyframe from the publisher.
+    mock_receiver.timeout_nacks_ = 3;
+    HELPER_EXPECT_SUCCESS(video_track.check_send_nacks());
+    EXPECT_EQ(1, mock_receiver.send_rtcp_fb_pli_count_);
+
+    // NACKs time out in bursts, the requests are limited to one per interval.
+    HELPER_EXPECT_SUCCESS(video_track.check_send_nacks());
+    HELPER_EXPECT_SUCCESS(video_track.check_send_nacks());
+    EXPECT_EQ(1, mock_receiver.send_rtcp_fb_pli_count_);
+}
+
+// Test SrsRtcVideoRecvTrack::check_send_nacks ignores the error of the keyframe request
+VOID TEST(SrsRtcVideoRecvTrackTest, CheckSendNacksIgnoresPliError)
+{
+    srs_error_t err;
+
+    MockRtcPacketReceiver mock_receiver;
+    SrsUniquePtr<SrsRtcTrackDescription> track_desc(create_test_track_description("video", 54321));
+    SrsRtcVideoRecvTrack video_track(&mock_receiver, track_desc.get(), false);
+
+    mock_receiver.timeout_nacks_ = 1;
+    mock_receiver.set_send_rtcp_fb_pli_error(srs_error_new(ERROR_RTC_RTCP, "mock pli error"));
+    HELPER_EXPECT_SUCCESS(video_track.check_send_nacks());
+    EXPECT_EQ(1, mock_receiver.send_rtcp_fb_pli_count_);
+}
+
 // Test SrsRtcRecvTrack::do_check_send_nacks functionality
 VOID TEST(SrsRtcRecvTrackTest, DoCheckSendNacksBasic)
 {

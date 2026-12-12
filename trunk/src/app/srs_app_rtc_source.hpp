@@ -903,6 +903,11 @@ public:
     virtual bool is_media_frame(SrsRtpPacket *pkt);
     virtual srs_error_t on_rtp(SrsSharedPtr<SrsRtcSource> &source, SrsRtpPacket *pkt);
     virtual srs_error_t check_send_nacks();
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    // When the last keyframe was requested for a NACK that timed out.
+    srs_utime_t last_nack_pli_time_;
 };
 
 // For a TS or sequence number, it only resets the base on a jump, and keeps the original order.
@@ -946,13 +951,20 @@ public:
     {
         if (!init_) {
             init_ = true;
-            correct_base_ = base_;
-            pkt_base_ = value;
+            correct_base_ = correct_last_ = base_;
+            pkt_base_ = pkt_last_ = value;
             srs_trace("RTC: Jitter init base=%u, value=%u", base_, value);
         }
 
         if (true) {
             ST distance = distance_(value, pkt_last_);
+            // A late value (reordered, or retransmitted by the publisher) inside the window keeps
+            // its own place in the current numbering and never moves the last value backwards,
+            // otherwise the next in-order value looks like a jump and the base is rebuilt.
+            // Note that the distance is last minus value, so a late value has a positive one.
+            if (distance > 0 && distance <= threshold_) {
+                return correct_base_ + value - pkt_base_;
+            }
             if (distance > threshold_ || distance < -1 * threshold_) {
                 srs_trace("RTC: Jitter rebase value=%u, last=%u, distance=%d, pkt-base=%u/%u, correct-base=%u/%u",
                           value, pkt_last_, distance, pkt_base_, value, correct_base_, correct_last_);

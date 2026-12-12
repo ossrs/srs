@@ -814,6 +814,8 @@ public:
     int send_rtcp_count_;
     int send_rtcp_fb_pli_count_;
     int check_send_nacks_count_;
+    // The number of timed out NACKs that check_send_nacks reports.
+    uint32_t timeout_nacks_;
 
 public:
     MockRtcPacketReceiver();
