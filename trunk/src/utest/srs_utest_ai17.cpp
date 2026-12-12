@@ -2966,7 +2966,6 @@ MockAppConfigForRtcPlay::MockAppConfigForRtcPlay()
     dtls_version_ = "auto";
     rtc_server_enabled_ = true;
     rtc_enabled_ = true;
-    vhost_is_edge_ = false;
     rtc_from_rtmp_ = false;
     http_hooks_enabled_ = false;
     on_play_directive_ = NULL;
@@ -2995,11 +2994,6 @@ bool MockAppConfigForRtcPlay::get_rtc_server_enabled()
 bool MockAppConfigForRtcPlay::get_rtc_enabled(std::string vhost)
 {
     return rtc_enabled_;
-}
-
-bool MockAppConfigForRtcPlay::get_vhost_is_edge(std::string vhost)
-{
-    return vhost_is_edge_;
 }
 
 bool MockAppConfigForRtcPlay::get_rtc_from_rtmp(std::string vhost)
@@ -3940,7 +3934,7 @@ VOID TEST(RtcApiNackTest, ServeHttpSuccess)
 // This test covers the complete RTC play flow:
 // 1. Check remote SDP is valid (BUNDLE policy, has media descriptions, rtcp-mux enabled)
 // 2. Configure local SDP with DTLS role and version from config
-// 3. Verify RTC server and vhost are enabled (not edge)
+// 3. Verify RTC server and vhost are enabled
 // 4. Check if RTC stream is active or RTMP-to-RTC is enabled
 // 5. Perform security check
 // 6. Call HTTP hooks on_play
@@ -3960,15 +3954,14 @@ VOID TEST(GoApiRtcPlayTest, ServeHttpSuccess)
     SrsUniquePtr<MockAppConfigForRtcPlay> mock_config(new MockAppConfigForRtcPlay());
     mock_config->rtc_server_enabled_ = true;
     mock_config->rtc_enabled_ = true;
-    mock_config->vhost_is_edge_ = false;
     mock_config->rtc_from_rtmp_ = false;
     mock_config->http_hooks_enabled_ = false;
 
     // Create mock RTC source manager
     SrsUniquePtr<MockRtcSourceManager> mock_rtc_sources(new MockRtcSourceManager());
 
-    // Create mock live source manager
-    SrsUniquePtr<MockLiveSourceManager> mock_live_sources(new MockLiveSourceManager());
+    // Create mock RTMP source manager
+    SrsUniquePtr<MockRtmpSourceManager> mock_rtmp_sources(new MockRtmpSourceManager());
 
     // Create mock HTTP hooks
     SrsUniquePtr<MockHttpHooksForRtcPlay> mock_hooks(new MockHttpHooksForRtcPlay());
@@ -3979,7 +3972,7 @@ VOID TEST(GoApiRtcPlayTest, ServeHttpSuccess)
     // Inject mocks into api
     api->config_ = mock_config.get();
     api->rtc_sources_ = mock_rtc_sources.get();
-    api->live_sources_ = mock_live_sources.get();
+    api->rtmp_sources_ = mock_rtmp_sources.get();
     api->hooks_ = mock_hooks.get();
     api->security_ = mock_security.get();
 
@@ -4048,7 +4041,7 @@ VOID TEST(GoApiRtcPlayTest, ServeHttpSuccess)
     // Clean up injected dependencies to avoid double-free
     api->config_ = NULL;
     api->rtc_sources_ = NULL;
-    api->live_sources_ = NULL;
+    api->rtmp_sources_ = NULL;
     api->hooks_ = NULL;
     api->security_ = NULL;
 }
@@ -4073,7 +4066,6 @@ VOID TEST(GoApiRtcPublishTest, ServeHttpSuccess)
     SrsUniquePtr<MockAppConfigForRtcPlay> mock_config(new MockAppConfigForRtcPlay());
     mock_config->rtc_server_enabled_ = true;
     mock_config->rtc_enabled_ = true;
-    mock_config->vhost_is_edge_ = false;
     mock_config->dtls_role_ = "passive";
     mock_config->dtls_version_ = "auto";
 

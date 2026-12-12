@@ -466,6 +466,19 @@ private:
     }
 };
 
+// The origin hubs outlive the RTMP sources that publish them, so drop the hubs a test made, for the next test to make
+// its own.
+class SrsUtestOriginHubsCleaner : public testing::EmptyTestEventListener
+{
+public:
+    virtual void OnTestEnd(const testing::TestInfo & /*info*/)
+    {
+        if (_srs_origin_hubs) {
+            _srs_origin_hubs->destroy();
+        }
+    }
+};
+
 #ifdef _WIN32
 static void srs_utest_invalid_parameter(const wchar_t *, const wchar_t *, const wchar_t *, unsigned int, uintptr_t)
 {
@@ -500,6 +513,7 @@ GTEST_API_ int main(int argc, char **argv)
 
     testing::InitGoogleTest(&argc, argv);
     testing::UnitTest::GetInstance()->listeners().Append(new SrsUtestDisposingHandlersChecker());
+    testing::UnitTest::GetInstance()->listeners().Append(new SrsUtestOriginHubsCleaner());
     int r0 = RUN_ALL_TESTS();
 
     // Stop libsrt and join its worker threads, before the process destroys the libsrt global objects.

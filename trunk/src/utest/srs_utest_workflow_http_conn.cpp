@@ -24,6 +24,7 @@
 #include <srs_utest_workflow_http_conn.hpp>
 
 #include <srs_app_http_conn.hpp>
+#include <srs_app_http_source.hpp>
 #include <srs_app_http_stream.hpp>
 #include <srs_protocol_conn.hpp>
 #include <srs_protocol_http_conn.hpp>
@@ -33,6 +34,7 @@
 #include <srs_utest_ai15.hpp>
 #include <srs_utest_ai16.hpp>
 #include <srs_utest_ai19.hpp>
+#include <srs_utest_ai54.hpp>
 #include <srs_utest_manual_http.hpp>
 #include <srs_utest_manual_mock.hpp>
 #include <srs_utest_manual_service.hpp>
@@ -174,11 +176,14 @@ VOID TEST(BasicWorkflowHttpConnTest, ManuallyVerifyForHttpStream)
     // Create SrsLiveStream object under test
     SrsUniquePtr<MockRequest> mock_request(new MockRequest("test.vhost", "live", "livestream"));
     SrsUniquePtr<MockBufferCache> mock_cache(new MockBufferCache());
-    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get()));
+    MockLiveStreamHandler handler;
+    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get(), &handler));
 
     // Create mock dependencies
     SrsUniquePtr<MockAppConfig> mock_config(new MockAppConfig());
-    SrsUniquePtr<MockLiveSourceManager> mock_live_sources(new MockLiveSourceManager());
+    SrsUniquePtr<MockRtmpSourceManager> mock_rtmp_sources(new MockRtmpSourceManager());
+    SrsHttpSourceManager http_sources;
+    MockHttpSourceHandler http_handler;
     SrsUniquePtr<MockAppStatistic> mock_stat(new MockAppStatistic());
     SrsUniquePtr<MockHttpHooks> mock_hooks(new MockHttpHooks());
     SrsUniquePtr<MockResponseWriter> mock_writer(new MockResponseWriter());
@@ -195,7 +200,7 @@ VOID TEST(BasicWorkflowHttpConnTest, ManuallyVerifyForHttpStream)
 
     // Inject mock dependencies into SrsLiveStream private fields
     live_stream->config_ = mock_config.get();
-    live_stream->live_sources_ = mock_live_sources.get();
+    live_stream->http_sources_ = &http_sources;
     live_stream->stat_ = mock_stat.get();
     live_stream->hooks_ = mock_hooks.get();
 
@@ -237,10 +242,22 @@ VOID TEST(BasicWorkflowHttpConnTest, ManuallyVerifyForHttpStream)
     // Wait for coroutine to start
     srs_usleep(1 * SRS_UTIME_MILLISECONDS);
 
-    // Verify that live source has a consumer
-    MockLiveSource *mock_source = dynamic_cast<MockLiveSource *>(mock_live_sources->mock_source_.get());
-    EXPECT_EQ(1, (int)mock_source->consumers_.size());
-    EXPECT_EQ(1, mock_source->on_dump_packets_count_);
+    // The player made the HTTP source of its stream. The RTMP source publishes and feeds it, as with http_remux on.
+    ASSERT_EQ(1, (int)http_sources.pool_.size());
+    SrsSharedPtr<SrsHttpSource> http_source = http_sources.pool_.begin()->second;
+    http_source->config_ = mock_config.get();
+    http_source->handler_ = &http_handler;
+    HELPER_EXPECT_SUCCESS(http_source->on_publish());
+    SrsSharedPtr<SrsRtmpSource> rtmp_source;
+    HELPER_EXPECT_SUCCESS(mock_rtmp_sources->fetch_or_create(mock_request.get(), rtmp_source));
+    MockRtmpSource *mock_source = dynamic_cast<MockRtmpSource *>(rtmp_source.get());
+    SrsRtmpBridge *bridge = new SrsRtmpBridge(NULL);
+    bridge->enable_rtmp2http(http_source);
+    mock_source->rtmp_bridge_ = bridge;
+
+    // Verify that the HTTP source has a consumer, which the RTMP source sees as a player through its bridge.
+    EXPECT_EQ(1, (int)http_source->consumers_.size());
+    EXPECT_TRUE(mock_source->has_players());
 
     // Feed SSL a message to cover the http recv thread.
     if (true) {
@@ -280,7 +297,7 @@ VOID TEST(BasicWorkflowHttpConnTest, ManuallyVerifyForHttpStream)
         }
 
         // Feed audio to source.
-        SrsLiveSource *source = mock_source;
+        SrsRtmpSource *source = mock_source;
         HELPER_EXPECT_SUCCESS(source->on_audio(msg));
 
         // Wait for consumer to process the message.
@@ -318,7 +335,7 @@ VOID TEST(BasicWorkflowHttpConnTest, ManuallyVerifyForHttpStream)
         }
 
         // Feed video to source.
-        SrsLiveSource *source = mock_source;
+        SrsRtmpSource *source = mock_source;
         HELPER_EXPECT_SUCCESS(source->on_video(msg));
 
         // Wait for consumer to process the message.
@@ -346,10 +363,11 @@ VOID TEST(ReproduceIssue4621, PreserveForwardedIpForHttpFlvClient)
 {
     SrsUniquePtr<MockRequest> mock_request(new MockRequest("test.vhost", "live", "livestream"));
     SrsUniquePtr<MockBufferCache> mock_cache(new MockBufferCache());
-    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get()));
+    MockLiveStreamHandler handler;
+    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get(), &handler));
 
     SrsUniquePtr<MockAppConfig> mock_config(new MockAppConfig());
-    SrsUniquePtr<MockLiveSourceManager> mock_live_sources(new MockLiveSourceManager());
+    SrsHttpSourceManager http_sources;
     SrsUniquePtr<MockIssue4621Statistic> mock_stat(new MockIssue4621Statistic());
     SrsUniquePtr<MockHttpHooks> mock_hooks(new MockHttpHooks());
     SrsUniquePtr<MockResponseWriter> mock_writer(new MockResponseWriter());
@@ -363,7 +381,7 @@ VOID TEST(ReproduceIssue4621, PreserveForwardedIpForHttpFlvClient)
     conn->assemble();
 
     live_stream->config_ = mock_config.get();
-    live_stream->live_sources_ = mock_live_sources.get();
+    live_stream->http_sources_ = &http_sources;
     live_stream->stat_ = mock_stat.get();
     live_stream->hooks_ = mock_hooks.get();
     mock_entry->enabled = true;

@@ -103,6 +103,37 @@ func BuildStreamURL(r string) (string, error) {
 	return fmt.Sprintf("%v%v", u.Hostname(), u.Path), nil
 }
 
+// Builds the stream URL of an RTMP client's tcUrl and stream name, such as
+// a.com/live/livestream. Like SRS, a vhost or domain in the query of the tcUrl
+// or the stream names the vhost, such as rtmp://ip/live?vhost=a.com with the
+// stream livestream, or rtmp://ip/live with livestream?vhost=a.com.
+func BuildRTMPStreamURL(tcUrl, streamName string) (string, error) {
+	tcUrlBase, tcUrlQuery, _ := strings.Cut(tcUrl, "?")
+	name, streamQuery, _ := strings.Cut(streamName, "?")
+
+	u, err := url.Parse(fmt.Sprintf("%v/%v", tcUrlBase, name))
+	if err != nil {
+		return "", errors.Wrapf(err, "parse url %v/%v", tcUrl, streamName)
+	}
+
+	// A bad escape in an unrelated parameter, such as a token, does not refuse
+	// the client, so the parse errors are ignored.
+	query, _ := url.ParseQuery(tcUrlQuery)
+	streamValues, _ := url.ParseQuery(streamQuery)
+	for key, values := range streamValues {
+		query[key] = append(query[key], values...)
+	}
+
+	vhost := query.Get("vhost")
+	if vhost == "" {
+		vhost = query.Get("domain")
+	}
+	if vhost == "" || vhost == "__defaultVhost__" {
+		return BuildStreamURL(u.String())
+	}
+	return fmt.Sprintf("%v%v", vhost, u.Path), nil
+}
+
 func IsPeerClosedError(err error) bool {
 	causeErr := errors.Cause(err)
 
@@ -145,16 +176,14 @@ func ConvertURLToStreamURL(r *http.Request) (unifiedURL, fullURL string) {
 		scheme = "https"
 	}
 
-	hostname := "__defaultVhost__"
-	if strings.Contains(r.Host, ":") {
-		if v, _, err := net.SplitHostPort(r.Host); err == nil {
-			hostname = v
-		}
+	q := r.URL.Query()
+	hostname := vhostOfHTTP(r.Host, q)
+	if strings.Contains(hostname, ":") {
+		hostname = "[" + hostname + "]"
 	}
 
 	var appStream, streamExt string
 
-	q := r.URL.Query()
 	if app := q.Get("app"); app != "" {
 		appStream = "/" + app
 	}
@@ -172,6 +201,31 @@ func ConvertURLToStreamURL(r *http.Request) (unifiedURL, fullURL string) {
 	return
 }
 
+// The vhost of an HTTP request, as SRS's SrsHttpMessage::host gives it for
+// HTTP-FLV, HTTP-TS, HLS, WHIP and WHEP: the vhost of the query, else its domain,
+// else the host without its port.
+func vhostOfHTTP(host string, query url.Values) string {
+	if vhost := query.Get("vhost"); vhost != "" {
+		return vhost
+	}
+	if domain := query.Get("domain"); domain != "" {
+		return domain
+	}
+
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	} else if strings.Contains(host, ":") {
+		host = ""
+	}
+
+	if host == "" {
+		return "__defaultVhost__"
+	}
+	return host
+}
+
 func RtcIsSTUN(data []byte) bool {
 	return len(data) > 0 && (data[0] == 0 || data[0] == 1)
 }
@@ -182,6 +236,12 @@ func RtcIsRTPOrRTCP(data []byte) bool {
 
 func SrtIsHandshake(data []byte) bool {
 	return len(data) >= 4 && binary.BigEndian.Uint32(data) == 0x80000000
+}
+
+// A shutdown control packet, control type 5, with which a peer ends the
+// connection.
+func SrtIsShutdown(data []byte) bool {
+	return len(data) >= 4 && data[0]&0x80 != 0 && binary.BigEndian.Uint16(data)&0x7FFF == 5
 }
 
 func SrtParseSocketID(data []byte) uint32 {

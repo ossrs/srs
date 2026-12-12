@@ -80,11 +80,11 @@ integ-prepare: bin/srs-integ
 # The SRT timer cases run after the others, as their own process: each starts
 # its own SRS and loads it with impaired and many clients, which on a CI runner
 # makes the other cases' timers late.
-integ-timer:
+integ-timer: bin/srs-proxy
 	go -C cmd/integ/cases test -count=1 -run '^TestTimer_' -skip '^TestTimer_Srt_' -parallel 256 -args -integ.timer -integ.settle=2s $(INTEG_ARGS)
 	go -C cmd/integ/cases test -count=1 -run '^TestTimer_Srt_' -parallel 256 -args -integ.timer -integ.settle=2s $(INTEG_ARGS)
 
-integ-main:
+integ-main: bin/srs-proxy
 	go -C cmd/integ/cases test -count=1 -skip '^TestTimer_' -parallel 24 -args $(INTEG_ARGS)
 
 # The unit tests of the suite's own packages, every test outside the cases

@@ -37,6 +37,16 @@ type FakeProxyEnvironment struct {
 	defaultBackendHttpReturnsOnCall map[int]struct {
 		result1 string
 	}
+	DefaultBackendHttpsStub        func() string
+	defaultBackendHttpsMutex       sync.RWMutex
+	defaultBackendHttpsArgsForCall []struct {
+	}
+	defaultBackendHttpsReturns struct {
+		result1 string
+	}
+	defaultBackendHttpsReturnsOnCall map[int]struct {
+		result1 string
+	}
 	DefaultBackendIPStub        func() string
 	defaultBackendIPMutex       sync.RWMutex
 	defaultBackendIPArgsForCall []struct {
@@ -77,6 +87,66 @@ type FakeProxyEnvironment struct {
 	defaultBackendSRTReturnsOnCall map[int]struct {
 		result1 string
 	}
+	EdgeStub        func() string
+	edgeMutex       sync.RWMutex
+	edgeArgsForCall []struct {
+	}
+	edgeReturns struct {
+		result1 string
+	}
+	edgeReturnsOnCall map[int]struct {
+		result1 string
+	}
+	EdgeFollowClientStub        func() string
+	edgeFollowClientMutex       sync.RWMutex
+	edgeFollowClientArgsForCall []struct {
+	}
+	edgeFollowClientReturns struct {
+		result1 string
+	}
+	edgeFollowClientReturnsOnCall map[int]struct {
+		result1 string
+	}
+	EdgeGopCacheStub        func() string
+	edgeGopCacheMutex       sync.RWMutex
+	edgeGopCacheArgsForCall []struct {
+	}
+	edgeGopCacheReturns struct {
+		result1 string
+	}
+	edgeGopCacheReturnsOnCall map[int]struct {
+		result1 string
+	}
+	EdgeLingerStub        func() string
+	edgeLingerMutex       sync.RWMutex
+	edgeLingerArgsForCall []struct {
+	}
+	edgeLingerReturns struct {
+		result1 string
+	}
+	edgeLingerReturnsOnCall map[int]struct {
+		result1 string
+	}
+	EdgeProtocolStub        func() string
+	edgeProtocolMutex       sync.RWMutex
+	edgeProtocolArgsForCall []struct {
+	}
+	edgeProtocolReturns struct {
+		result1 string
+	}
+	edgeProtocolReturnsOnCall map[int]struct {
+		result1 string
+	}
+	EdgeVhostStub        func() string
+	edgeVhostMutex       sync.RWMutex
+	edgeVhostArgsForCall []struct {
+	}
+	edgeVhostReturns struct {
+		result1 string
+	}
+	edgeVhostReturnsOnCall map[int]struct {
+		result1 string
+	}
 	ForceQuitTimeoutStub        func() string
 	forceQuitTimeoutMutex       sync.RWMutex
 	forceQuitTimeoutArgsForCall []struct {
@@ -105,6 +175,56 @@ type FakeProxyEnvironment struct {
 		result1 string
 	}
 	graceQuitTimeoutReturnsOnCall map[int]struct {
+		result1 string
+	}
+	HLSSessionTTLStub        func() string
+	hLSSessionTTLMutex       sync.RWMutex
+	hLSSessionTTLArgsForCall []struct {
+	}
+	hLSSessionTTLReturns struct {
+		result1 string
+	}
+	hLSSessionTTLReturnsOnCall map[int]struct {
+		result1 string
+	}
+	HooksOnPlayStub        func() string
+	hooksOnPlayMutex       sync.RWMutex
+	hooksOnPlayArgsForCall []struct {
+	}
+	hooksOnPlayReturns struct {
+		result1 string
+	}
+	hooksOnPlayReturnsOnCall map[int]struct {
+		result1 string
+	}
+	HooksOnPublishStub        func() string
+	hooksOnPublishMutex       sync.RWMutex
+	hooksOnPublishArgsForCall []struct {
+	}
+	hooksOnPublishReturns struct {
+		result1 string
+	}
+	hooksOnPublishReturnsOnCall map[int]struct {
+		result1 string
+	}
+	HooksOnStopStub        func() string
+	hooksOnStopMutex       sync.RWMutex
+	hooksOnStopArgsForCall []struct {
+	}
+	hooksOnStopReturns struct {
+		result1 string
+	}
+	hooksOnStopReturnsOnCall map[int]struct {
+		result1 string
+	}
+	HooksOnUnpublishStub        func() string
+	hooksOnUnpublishMutex       sync.RWMutex
+	hooksOnUnpublishArgsForCall []struct {
+	}
+	hooksOnUnpublishReturns struct {
+		result1 string
+	}
+	hooksOnUnpublishReturnsOnCall map[int]struct {
 		result1 string
 	}
 	HttpAPIStub        func() string
@@ -450,6 +570,59 @@ func (fake *FakeProxyEnvironment) DefaultBackendHttpReturnsOnCall(i int, result1
 	}{result1}
 }
 
+func (fake *FakeProxyEnvironment) DefaultBackendHttps() string {
+	fake.defaultBackendHttpsMutex.Lock()
+	ret, specificReturn := fake.defaultBackendHttpsReturnsOnCall[len(fake.defaultBackendHttpsArgsForCall)]
+	fake.defaultBackendHttpsArgsForCall = append(fake.defaultBackendHttpsArgsForCall, struct {
+	}{})
+	stub := fake.DefaultBackendHttpsStub
+	fakeReturns := fake.defaultBackendHttpsReturns
+	fake.recordInvocation("DefaultBackendHttps", []interface{}{})
+	fake.defaultBackendHttpsMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) DefaultBackendHttpsCallCount() int {
+	fake.defaultBackendHttpsMutex.RLock()
+	defer fake.defaultBackendHttpsMutex.RUnlock()
+	return len(fake.defaultBackendHttpsArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) DefaultBackendHttpsCalls(stub func() string) {
+	fake.defaultBackendHttpsMutex.Lock()
+	defer fake.defaultBackendHttpsMutex.Unlock()
+	fake.DefaultBackendHttpsStub = stub
+}
+
+func (fake *FakeProxyEnvironment) DefaultBackendHttpsReturns(result1 string) {
+	fake.defaultBackendHttpsMutex.Lock()
+	defer fake.defaultBackendHttpsMutex.Unlock()
+	fake.DefaultBackendHttpsStub = nil
+	fake.defaultBackendHttpsReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) DefaultBackendHttpsReturnsOnCall(i int, result1 string) {
+	fake.defaultBackendHttpsMutex.Lock()
+	defer fake.defaultBackendHttpsMutex.Unlock()
+	fake.DefaultBackendHttpsStub = nil
+	if fake.defaultBackendHttpsReturnsOnCall == nil {
+		fake.defaultBackendHttpsReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.defaultBackendHttpsReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
 func (fake *FakeProxyEnvironment) DefaultBackendIP() string {
 	fake.defaultBackendIPMutex.Lock()
 	ret, specificReturn := fake.defaultBackendIPReturnsOnCall[len(fake.defaultBackendIPArgsForCall)]
@@ -662,6 +835,324 @@ func (fake *FakeProxyEnvironment) DefaultBackendSRTReturnsOnCall(i int, result1 
 	}{result1}
 }
 
+func (fake *FakeProxyEnvironment) Edge() string {
+	fake.edgeMutex.Lock()
+	ret, specificReturn := fake.edgeReturnsOnCall[len(fake.edgeArgsForCall)]
+	fake.edgeArgsForCall = append(fake.edgeArgsForCall, struct {
+	}{})
+	stub := fake.EdgeStub
+	fakeReturns := fake.edgeReturns
+	fake.recordInvocation("Edge", []interface{}{})
+	fake.edgeMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) EdgeCallCount() int {
+	fake.edgeMutex.RLock()
+	defer fake.edgeMutex.RUnlock()
+	return len(fake.edgeArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) EdgeCalls(stub func() string) {
+	fake.edgeMutex.Lock()
+	defer fake.edgeMutex.Unlock()
+	fake.EdgeStub = stub
+}
+
+func (fake *FakeProxyEnvironment) EdgeReturns(result1 string) {
+	fake.edgeMutex.Lock()
+	defer fake.edgeMutex.Unlock()
+	fake.EdgeStub = nil
+	fake.edgeReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeReturnsOnCall(i int, result1 string) {
+	fake.edgeMutex.Lock()
+	defer fake.edgeMutex.Unlock()
+	fake.EdgeStub = nil
+	if fake.edgeReturnsOnCall == nil {
+		fake.edgeReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.edgeReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeFollowClient() string {
+	fake.edgeFollowClientMutex.Lock()
+	ret, specificReturn := fake.edgeFollowClientReturnsOnCall[len(fake.edgeFollowClientArgsForCall)]
+	fake.edgeFollowClientArgsForCall = append(fake.edgeFollowClientArgsForCall, struct {
+	}{})
+	stub := fake.EdgeFollowClientStub
+	fakeReturns := fake.edgeFollowClientReturns
+	fake.recordInvocation("EdgeFollowClient", []interface{}{})
+	fake.edgeFollowClientMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) EdgeFollowClientCallCount() int {
+	fake.edgeFollowClientMutex.RLock()
+	defer fake.edgeFollowClientMutex.RUnlock()
+	return len(fake.edgeFollowClientArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) EdgeFollowClientCalls(stub func() string) {
+	fake.edgeFollowClientMutex.Lock()
+	defer fake.edgeFollowClientMutex.Unlock()
+	fake.EdgeFollowClientStub = stub
+}
+
+func (fake *FakeProxyEnvironment) EdgeFollowClientReturns(result1 string) {
+	fake.edgeFollowClientMutex.Lock()
+	defer fake.edgeFollowClientMutex.Unlock()
+	fake.EdgeFollowClientStub = nil
+	fake.edgeFollowClientReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeFollowClientReturnsOnCall(i int, result1 string) {
+	fake.edgeFollowClientMutex.Lock()
+	defer fake.edgeFollowClientMutex.Unlock()
+	fake.EdgeFollowClientStub = nil
+	if fake.edgeFollowClientReturnsOnCall == nil {
+		fake.edgeFollowClientReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.edgeFollowClientReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeGopCache() string {
+	fake.edgeGopCacheMutex.Lock()
+	ret, specificReturn := fake.edgeGopCacheReturnsOnCall[len(fake.edgeGopCacheArgsForCall)]
+	fake.edgeGopCacheArgsForCall = append(fake.edgeGopCacheArgsForCall, struct {
+	}{})
+	stub := fake.EdgeGopCacheStub
+	fakeReturns := fake.edgeGopCacheReturns
+	fake.recordInvocation("EdgeGopCache", []interface{}{})
+	fake.edgeGopCacheMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) EdgeGopCacheCallCount() int {
+	fake.edgeGopCacheMutex.RLock()
+	defer fake.edgeGopCacheMutex.RUnlock()
+	return len(fake.edgeGopCacheArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) EdgeGopCacheCalls(stub func() string) {
+	fake.edgeGopCacheMutex.Lock()
+	defer fake.edgeGopCacheMutex.Unlock()
+	fake.EdgeGopCacheStub = stub
+}
+
+func (fake *FakeProxyEnvironment) EdgeGopCacheReturns(result1 string) {
+	fake.edgeGopCacheMutex.Lock()
+	defer fake.edgeGopCacheMutex.Unlock()
+	fake.EdgeGopCacheStub = nil
+	fake.edgeGopCacheReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeGopCacheReturnsOnCall(i int, result1 string) {
+	fake.edgeGopCacheMutex.Lock()
+	defer fake.edgeGopCacheMutex.Unlock()
+	fake.EdgeGopCacheStub = nil
+	if fake.edgeGopCacheReturnsOnCall == nil {
+		fake.edgeGopCacheReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.edgeGopCacheReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeLinger() string {
+	fake.edgeLingerMutex.Lock()
+	ret, specificReturn := fake.edgeLingerReturnsOnCall[len(fake.edgeLingerArgsForCall)]
+	fake.edgeLingerArgsForCall = append(fake.edgeLingerArgsForCall, struct {
+	}{})
+	stub := fake.EdgeLingerStub
+	fakeReturns := fake.edgeLingerReturns
+	fake.recordInvocation("EdgeLinger", []interface{}{})
+	fake.edgeLingerMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) EdgeLingerCallCount() int {
+	fake.edgeLingerMutex.RLock()
+	defer fake.edgeLingerMutex.RUnlock()
+	return len(fake.edgeLingerArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) EdgeLingerCalls(stub func() string) {
+	fake.edgeLingerMutex.Lock()
+	defer fake.edgeLingerMutex.Unlock()
+	fake.EdgeLingerStub = stub
+}
+
+func (fake *FakeProxyEnvironment) EdgeLingerReturns(result1 string) {
+	fake.edgeLingerMutex.Lock()
+	defer fake.edgeLingerMutex.Unlock()
+	fake.EdgeLingerStub = nil
+	fake.edgeLingerReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeLingerReturnsOnCall(i int, result1 string) {
+	fake.edgeLingerMutex.Lock()
+	defer fake.edgeLingerMutex.Unlock()
+	fake.EdgeLingerStub = nil
+	if fake.edgeLingerReturnsOnCall == nil {
+		fake.edgeLingerReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.edgeLingerReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeProtocol() string {
+	fake.edgeProtocolMutex.Lock()
+	ret, specificReturn := fake.edgeProtocolReturnsOnCall[len(fake.edgeProtocolArgsForCall)]
+	fake.edgeProtocolArgsForCall = append(fake.edgeProtocolArgsForCall, struct {
+	}{})
+	stub := fake.EdgeProtocolStub
+	fakeReturns := fake.edgeProtocolReturns
+	fake.recordInvocation("EdgeProtocol", []interface{}{})
+	fake.edgeProtocolMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) EdgeProtocolCallCount() int {
+	fake.edgeProtocolMutex.RLock()
+	defer fake.edgeProtocolMutex.RUnlock()
+	return len(fake.edgeProtocolArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) EdgeProtocolCalls(stub func() string) {
+	fake.edgeProtocolMutex.Lock()
+	defer fake.edgeProtocolMutex.Unlock()
+	fake.EdgeProtocolStub = stub
+}
+
+func (fake *FakeProxyEnvironment) EdgeProtocolReturns(result1 string) {
+	fake.edgeProtocolMutex.Lock()
+	defer fake.edgeProtocolMutex.Unlock()
+	fake.EdgeProtocolStub = nil
+	fake.edgeProtocolReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeProtocolReturnsOnCall(i int, result1 string) {
+	fake.edgeProtocolMutex.Lock()
+	defer fake.edgeProtocolMutex.Unlock()
+	fake.EdgeProtocolStub = nil
+	if fake.edgeProtocolReturnsOnCall == nil {
+		fake.edgeProtocolReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.edgeProtocolReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeVhost() string {
+	fake.edgeVhostMutex.Lock()
+	ret, specificReturn := fake.edgeVhostReturnsOnCall[len(fake.edgeVhostArgsForCall)]
+	fake.edgeVhostArgsForCall = append(fake.edgeVhostArgsForCall, struct {
+	}{})
+	stub := fake.EdgeVhostStub
+	fakeReturns := fake.edgeVhostReturns
+	fake.recordInvocation("EdgeVhost", []interface{}{})
+	fake.edgeVhostMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) EdgeVhostCallCount() int {
+	fake.edgeVhostMutex.RLock()
+	defer fake.edgeVhostMutex.RUnlock()
+	return len(fake.edgeVhostArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) EdgeVhostCalls(stub func() string) {
+	fake.edgeVhostMutex.Lock()
+	defer fake.edgeVhostMutex.Unlock()
+	fake.EdgeVhostStub = stub
+}
+
+func (fake *FakeProxyEnvironment) EdgeVhostReturns(result1 string) {
+	fake.edgeVhostMutex.Lock()
+	defer fake.edgeVhostMutex.Unlock()
+	fake.EdgeVhostStub = nil
+	fake.edgeVhostReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) EdgeVhostReturnsOnCall(i int, result1 string) {
+	fake.edgeVhostMutex.Lock()
+	defer fake.edgeVhostMutex.Unlock()
+	fake.EdgeVhostStub = nil
+	if fake.edgeVhostReturnsOnCall == nil {
+		fake.edgeVhostReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.edgeVhostReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
 func (fake *FakeProxyEnvironment) ForceQuitTimeout() string {
 	fake.forceQuitTimeoutMutex.Lock()
 	ret, specificReturn := fake.forceQuitTimeoutReturnsOnCall[len(fake.forceQuitTimeoutArgsForCall)]
@@ -817,6 +1308,271 @@ func (fake *FakeProxyEnvironment) GraceQuitTimeoutReturnsOnCall(i int, result1 s
 		})
 	}
 	fake.graceQuitTimeoutReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HLSSessionTTL() string {
+	fake.hLSSessionTTLMutex.Lock()
+	ret, specificReturn := fake.hLSSessionTTLReturnsOnCall[len(fake.hLSSessionTTLArgsForCall)]
+	fake.hLSSessionTTLArgsForCall = append(fake.hLSSessionTTLArgsForCall, struct {
+	}{})
+	stub := fake.HLSSessionTTLStub
+	fakeReturns := fake.hLSSessionTTLReturns
+	fake.recordInvocation("HLSSessionTTL", []interface{}{})
+	fake.hLSSessionTTLMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) HLSSessionTTLCallCount() int {
+	fake.hLSSessionTTLMutex.RLock()
+	defer fake.hLSSessionTTLMutex.RUnlock()
+	return len(fake.hLSSessionTTLArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) HLSSessionTTLCalls(stub func() string) {
+	fake.hLSSessionTTLMutex.Lock()
+	defer fake.hLSSessionTTLMutex.Unlock()
+	fake.HLSSessionTTLStub = stub
+}
+
+func (fake *FakeProxyEnvironment) HLSSessionTTLReturns(result1 string) {
+	fake.hLSSessionTTLMutex.Lock()
+	defer fake.hLSSessionTTLMutex.Unlock()
+	fake.HLSSessionTTLStub = nil
+	fake.hLSSessionTTLReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HLSSessionTTLReturnsOnCall(i int, result1 string) {
+	fake.hLSSessionTTLMutex.Lock()
+	defer fake.hLSSessionTTLMutex.Unlock()
+	fake.HLSSessionTTLStub = nil
+	if fake.hLSSessionTTLReturnsOnCall == nil {
+		fake.hLSSessionTTLReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.hLSSessionTTLReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPlay() string {
+	fake.hooksOnPlayMutex.Lock()
+	ret, specificReturn := fake.hooksOnPlayReturnsOnCall[len(fake.hooksOnPlayArgsForCall)]
+	fake.hooksOnPlayArgsForCall = append(fake.hooksOnPlayArgsForCall, struct {
+	}{})
+	stub := fake.HooksOnPlayStub
+	fakeReturns := fake.hooksOnPlayReturns
+	fake.recordInvocation("HooksOnPlay", []interface{}{})
+	fake.hooksOnPlayMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPlayCallCount() int {
+	fake.hooksOnPlayMutex.RLock()
+	defer fake.hooksOnPlayMutex.RUnlock()
+	return len(fake.hooksOnPlayArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPlayCalls(stub func() string) {
+	fake.hooksOnPlayMutex.Lock()
+	defer fake.hooksOnPlayMutex.Unlock()
+	fake.HooksOnPlayStub = stub
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPlayReturns(result1 string) {
+	fake.hooksOnPlayMutex.Lock()
+	defer fake.hooksOnPlayMutex.Unlock()
+	fake.HooksOnPlayStub = nil
+	fake.hooksOnPlayReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPlayReturnsOnCall(i int, result1 string) {
+	fake.hooksOnPlayMutex.Lock()
+	defer fake.hooksOnPlayMutex.Unlock()
+	fake.HooksOnPlayStub = nil
+	if fake.hooksOnPlayReturnsOnCall == nil {
+		fake.hooksOnPlayReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.hooksOnPlayReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPublish() string {
+	fake.hooksOnPublishMutex.Lock()
+	ret, specificReturn := fake.hooksOnPublishReturnsOnCall[len(fake.hooksOnPublishArgsForCall)]
+	fake.hooksOnPublishArgsForCall = append(fake.hooksOnPublishArgsForCall, struct {
+	}{})
+	stub := fake.HooksOnPublishStub
+	fakeReturns := fake.hooksOnPublishReturns
+	fake.recordInvocation("HooksOnPublish", []interface{}{})
+	fake.hooksOnPublishMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPublishCallCount() int {
+	fake.hooksOnPublishMutex.RLock()
+	defer fake.hooksOnPublishMutex.RUnlock()
+	return len(fake.hooksOnPublishArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPublishCalls(stub func() string) {
+	fake.hooksOnPublishMutex.Lock()
+	defer fake.hooksOnPublishMutex.Unlock()
+	fake.HooksOnPublishStub = stub
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPublishReturns(result1 string) {
+	fake.hooksOnPublishMutex.Lock()
+	defer fake.hooksOnPublishMutex.Unlock()
+	fake.HooksOnPublishStub = nil
+	fake.hooksOnPublishReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnPublishReturnsOnCall(i int, result1 string) {
+	fake.hooksOnPublishMutex.Lock()
+	defer fake.hooksOnPublishMutex.Unlock()
+	fake.HooksOnPublishStub = nil
+	if fake.hooksOnPublishReturnsOnCall == nil {
+		fake.hooksOnPublishReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.hooksOnPublishReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnStop() string {
+	fake.hooksOnStopMutex.Lock()
+	ret, specificReturn := fake.hooksOnStopReturnsOnCall[len(fake.hooksOnStopArgsForCall)]
+	fake.hooksOnStopArgsForCall = append(fake.hooksOnStopArgsForCall, struct {
+	}{})
+	stub := fake.HooksOnStopStub
+	fakeReturns := fake.hooksOnStopReturns
+	fake.recordInvocation("HooksOnStop", []interface{}{})
+	fake.hooksOnStopMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) HooksOnStopCallCount() int {
+	fake.hooksOnStopMutex.RLock()
+	defer fake.hooksOnStopMutex.RUnlock()
+	return len(fake.hooksOnStopArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) HooksOnStopCalls(stub func() string) {
+	fake.hooksOnStopMutex.Lock()
+	defer fake.hooksOnStopMutex.Unlock()
+	fake.HooksOnStopStub = stub
+}
+
+func (fake *FakeProxyEnvironment) HooksOnStopReturns(result1 string) {
+	fake.hooksOnStopMutex.Lock()
+	defer fake.hooksOnStopMutex.Unlock()
+	fake.HooksOnStopStub = nil
+	fake.hooksOnStopReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnStopReturnsOnCall(i int, result1 string) {
+	fake.hooksOnStopMutex.Lock()
+	defer fake.hooksOnStopMutex.Unlock()
+	fake.HooksOnStopStub = nil
+	if fake.hooksOnStopReturnsOnCall == nil {
+		fake.hooksOnStopReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.hooksOnStopReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnUnpublish() string {
+	fake.hooksOnUnpublishMutex.Lock()
+	ret, specificReturn := fake.hooksOnUnpublishReturnsOnCall[len(fake.hooksOnUnpublishArgsForCall)]
+	fake.hooksOnUnpublishArgsForCall = append(fake.hooksOnUnpublishArgsForCall, struct {
+	}{})
+	stub := fake.HooksOnUnpublishStub
+	fakeReturns := fake.hooksOnUnpublishReturns
+	fake.recordInvocation("HooksOnUnpublish", []interface{}{})
+	fake.hooksOnUnpublishMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeProxyEnvironment) HooksOnUnpublishCallCount() int {
+	fake.hooksOnUnpublishMutex.RLock()
+	defer fake.hooksOnUnpublishMutex.RUnlock()
+	return len(fake.hooksOnUnpublishArgsForCall)
+}
+
+func (fake *FakeProxyEnvironment) HooksOnUnpublishCalls(stub func() string) {
+	fake.hooksOnUnpublishMutex.Lock()
+	defer fake.hooksOnUnpublishMutex.Unlock()
+	fake.HooksOnUnpublishStub = stub
+}
+
+func (fake *FakeProxyEnvironment) HooksOnUnpublishReturns(result1 string) {
+	fake.hooksOnUnpublishMutex.Lock()
+	defer fake.hooksOnUnpublishMutex.Unlock()
+	fake.HooksOnUnpublishStub = nil
+	fake.hooksOnUnpublishReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeProxyEnvironment) HooksOnUnpublishReturnsOnCall(i int, result1 string) {
+	fake.hooksOnUnpublishMutex.Lock()
+	defer fake.hooksOnUnpublishMutex.Unlock()
+	fake.HooksOnUnpublishStub = nil
+	if fake.hooksOnUnpublishReturnsOnCall == nil {
+		fake.hooksOnUnpublishReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.hooksOnUnpublishReturnsOnCall[i] = struct {
 		result1 string
 	}{result1}
 }

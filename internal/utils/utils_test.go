@@ -234,11 +234,44 @@ func TestConvertURLToStreamURL_HostWithoutPort(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/a/b.m3u8", nil)
 	req.Host = "example.com"
 	unified, full := ConvertURLToStreamURL(req)
-	if unified != "http://__defaultVhost__/a/b" {
+	if unified != "http://example.com/a/b" {
 		t.Fatalf("unified = %q", unified)
 	}
-	if full != "http://__defaultVhost__/a/b.m3u8" {
+	if full != "http://example.com/a/b.m3u8" {
 		t.Fatalf("full = %q", full)
+	}
+}
+
+// The vhost of an HTTP request is the one SRS gives it in SrsHttpMessage::host,
+// for HTTP-FLV, HTTP-TS, HLS, WHIP and WHEP alike: the vhost of the query, else
+// its domain, else the host without its port.
+func TestConvertURLToStreamURL_VhostAsSRS(t *testing.T) {
+	for _, c := range []struct {
+		host, target string
+		unified      string
+	}{
+		{"winlin.cn", "/live/show.flv", "http://winlin.cn/live/show"},
+		{"winlin.cn:19351", "/live/show.flv", "http://winlin.cn/live/show"},
+		{"127.0.0.1:19351", "/live/show.flv", "http://127.0.0.1/live/show"},
+		{"127.0.0.1:19351", "/live/show.flv?vhost=demo&token=abc", "http://demo/live/show"},
+		{"winlin.cn", "/live/show.flv?key=abc&&vhost=demo.com", "http://demo.com/live/show"},
+		{"winlin.cn", "/live/show.flv?key=abc&&domain=demo.com", "http://demo.com/live/show"},
+		{"ip:8888", "/app/stream.ts?k=v&domain=ossrs.io&k2=v2", "http://ossrs.io/app/stream"},
+		{"ip", "/app/app2/stream.m3u8?k=v&vhost=ossrs.io&k2=v2", "http://ossrs.io/app/app2/stream"},
+		{"ip", "/app/app2/stream.flv?k=v&k2=v2", "http://ip/app/app2/stream"},
+		{"winlin.cn", "/live/show.flv?domain=a.io&vhost=b.io", "http://b.io/live/show"},
+		{"winlin.cn", "/live/show.flv?vhost=&domain=demo.com", "http://demo.com/live/show"},
+		{"winlin.cn", "/live/show.flv?vhost=__defaultVhost__", "http://__defaultVhost__/live/show"},
+		{"winlin.cn:8080", "/?app=live&stream=show&vhost=demo.com", "http://demo.com/live/show"},
+		{"[::1]:8080", "/live/show.flv", "http://[::1]/live/show"},
+		{"[::1]", "/live/show.flv", "http://[::1]/live/show"},
+		{"", "/live/show.flv", "http://__defaultVhost__/live/show"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://example.com"+c.target, nil)
+		req.Host = c.host
+		if unified, _ := ConvertURLToStreamURL(req); unified != c.unified {
+			t.Fatalf("%v%v: unified %q, want %q", c.host, c.target, unified, c.unified)
+		}
 	}
 }
 
@@ -443,5 +476,37 @@ func TestParseListenEndpoint(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBuildRTMPStreamURL(t *testing.T) {
+	cases := []struct {
+		tcUrl, stream, want string
+	}{
+		{"rtmp://127.0.0.1/live", "livestream", "__defaultVhost__/live/livestream"},
+		{"rtmp://a.com:1935/live", "livestream?token=abc", "a.com/live/livestream"},
+		{"rtmp://127.0.0.1/live?vhost=a.com", "s1", "a.com/live/s1"},
+		{"rtmp://127.0.0.1/live?vhost=a.com", "s2?token=abc", "a.com/live/s2"},
+		{"rtmp://127.0.0.1/live?domain=a.com", "s1", "a.com/live/s1"},
+		{"rtmp://127.0.0.1/live", "livestream?vhost=b.com", "b.com/live/livestream"},
+		{"rtmp://127.0.0.1/live", "livestream?token=abc&domain=b.com", "b.com/live/livestream"},
+		{"rtmp://x.com/live?vhost=a.com", "livestream", "a.com/live/livestream"},
+		{"rtmp://x.com/live?vhost=__defaultVhost__", "livestream", "x.com/live/livestream"},
+		{"rtmp://127.0.0.1/live", "livestream?token=%zz&vhost=a.com", "a.com/live/livestream"},
+	}
+	for _, c := range cases {
+		got, err := BuildRTMPStreamURL(c.tcUrl, c.stream)
+		if err != nil {
+			t.Fatalf("%v %v: err = %v", c.tcUrl, c.stream, err)
+		}
+		if got != c.want {
+			t.Fatalf("%v %v: got %q want %q", c.tcUrl, c.stream, got, c.want)
+		}
+	}
+}
+
+func TestBuildRTMPStreamURL_ParseError(t *testing.T) {
+	if _, err := BuildRTMPStreamURL("rtmp://%zz/live", "livestream"); err == nil {
+		t.Fatal("want error")
 	}
 }

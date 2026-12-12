@@ -194,7 +194,7 @@ fi
 echo "SRS started: API :$HTTP_API_PORT, WebRTC udp :$RTC_PORT"
 
 echo "=== Step 3: Publishing over WHIP with FFmpeg ==="
-# WebRTC needs H.264 baseline + Opus; source.flv is H.264 High + AAC. The debug
+# WebRTC needs H.264 baseline + Opus; source.flv is H.264 Main + AAC. The debug
 # log level is needed to see FFmpeg answer a NACK ("Found RTP history packet for RTX").
 "$FFMPEG_BIN" -hide_banner -loglevel debug -stream_loop -1 -re -i "$SOURCE_FLV" \
   -c:v libx264 -profile:v baseline -level 3.1 -pix_fmt yuv420p \

@@ -175,9 +175,9 @@ void MockRtmpClientForForwarder::feed_live()
         SrsMediaPacket *pkt = pkts[i];
         srs_error_t err = srs_success;
         if (live_hub_ && pkt->is_audio()) {
-            err = live_hub_->on_audio(pkt);
+            err = live_hub_->on_audio(pkt, &live_format_);
         } else if (live_hub_ && pkt->is_video()) {
-            err = live_hub_->on_video(pkt, SrsFlvVideo::sh(pkt->payload(), pkt->size()));
+            err = live_hub_->on_video(pkt, &live_format_, SrsFlvVideo::sh(pkt->payload(), pkt->size()));
         } else if (live_forwarder_ && pkt->is_audio()) {
             err = live_forwarder_->on_audio(pkt);
         } else if (live_forwarder_ && pkt->is_video()) {
@@ -1656,9 +1656,9 @@ srs_error_t MockForwarderForFanOut::record(SrsMediaPacket *pkt, srs_error_t err)
     return srs_error_copy(err);
 }
 
-// An origin hub with mock HLS, DASH, DVR, encoder and exec, on the given source, request,
-// config and hooks, so only its forward parts do real work.
-SrsOriginHub *utest_forward_hub(MockLiveSourceForOriginHub *source, ISrsRequest *req, ISrsAppConfig *config, ISrsHttpHooks *hooks)
+// An origin hub with mock HLS, DASH, DVR, encoder and exec, with the cache of the given source,
+// and the request, config and hooks, so only its forward parts do real work.
+SrsOriginHub *utest_forward_hub(MockRtmpSourceForOriginHub *source, ISrsRequest *req, ISrsAppConfig *config, ISrsHttpHooks *hooks)
 {
     SrsOriginHub *hub = new SrsOriginHub();
 
@@ -1673,10 +1673,21 @@ SrsOriginHub *utest_forward_hub(MockLiveSourceForOriginHub *source, ISrsRequest 
     srs_freep(hub->ng_exec_);
     hub->ng_exec_ = new MockNgExecForOriginHub();
 
-    hub->source_ = source;
-    hub->req_ = req;
+    hub->req_ = req->copy();
     hub->config_ = config;
     hub->hooks_ = hooks;
+
+    // The hub has cached the metadata and sequence headers the RTMP source passed it.
+    SrsMetaCache *cache = source->meta();
+    if (cache->data()) {
+        hub->meta_->meta_ = cache->data()->copy();
+    }
+    if (cache->vsh()) {
+        hub->meta_->video_ = cache->vsh()->copy();
+    }
+    if (cache->ash()) {
+        hub->meta_->audio_ = cache->ash()->copy();
+    }
     return hub;
 }
 
@@ -1699,7 +1710,7 @@ VOID TEST(OriginHubForwardTest, ForwardOffCreatesNoForwarders)
 
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     config->forward_enabled_ = false;
@@ -1724,7 +1735,7 @@ VOID TEST(OriginHubForwardTest, DestinationCreatesOneForwarderPerEntry)
 
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("test.vhost", "live", "livestream"));
     req->param_ = "?token=abc";
 
@@ -1765,7 +1776,7 @@ VOID TEST(OriginHubForwardTest, RtmpsDestinationFailsCreate)
 
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     std::vector<std::string> destinations;
@@ -1796,7 +1807,7 @@ VOID TEST(OriginHubForwardTest, BackendIgnoresDestination)
 
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     config->queue_length_ = 9 * SRS_UTIME_SECONDS;
@@ -1814,7 +1825,7 @@ VOID TEST(OriginHubForwardTest, BackendIgnoresDestination)
 
     EXPECT_EQ(1, hooks->count_);
     EXPECT_STREQ("http://127.0.0.1:8085/api/v1/forward", hooks->url_.c_str());
-    EXPECT_TRUE(hooks->req_ == req.get());
+    EXPECT_EQ(req->get_stream_url(), hooks->req_->get_stream_url());
 
     ASSERT_EQ(2, (int)hub->forwarders_.size());
     EXPECT_STREQ("192.168.1.10:1935", utest_forward_at(hub.get(), 0)->ep_forward_.c_str());
@@ -1834,7 +1845,7 @@ VOID TEST(OriginHubForwardTest, BackendWithNoUrlsIgnoresDestination)
 
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     std::vector<std::string> destinations;
@@ -1856,7 +1867,7 @@ VOID TEST(OriginHubForwardTest, BackendErrorFailsCreate)
 
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     std::vector<std::string> destinations;
@@ -1884,7 +1895,7 @@ VOID TEST(OriginHubForwardTest, EmptyBackendArgUsesDestination)
     for (int nb_args = 0; nb_args < 2; nb_args++) {
         SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
         SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-        SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+        SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
         SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
         std::vector<std::string> destinations;
@@ -1920,7 +1931,7 @@ VOID TEST(OriginHubForwardTest, BackendUrlDecidesEndpointAndRequest)
 
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("test.vhost", "live", "livestream"));
     req->param_ = "?pub=1";
     SrsUniquePtr<MockAppFactoryForForwarderCycle> factory(new MockAppFactoryForForwarderCycle());
@@ -1984,7 +1995,7 @@ VOID TEST(OriginHubForwardTest, FanOutReachesEveryForwarderInOrder)
     srs_error_t err;
 
     std::vector<std::string> log;
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
     SrsUniquePtr<SrsMediaPacket> metadata(utest_forward_metadata(0, 'M'));
     SrsUniquePtr<SrsMediaPacket> audio(utest_forward_audio_raw(10, 'A'));
@@ -1997,9 +2008,9 @@ VOID TEST(OriginHubForwardTest, FanOutReachesEveryForwarderInOrder)
     hub->forwarders_.push_back(f1);
     hub->forwarders_.push_back(f2);
 
-    HELPER_EXPECT_SUCCESS(hub->on_meta_data(metadata.get(), packet.get()));
-    HELPER_EXPECT_SUCCESS(hub->on_audio(audio.get()));
-    HELPER_EXPECT_SUCCESS(hub->on_video(video.get(), false));
+    HELPER_EXPECT_SUCCESS(hub->on_meta_data(metadata.get()));
+    HELPER_EXPECT_SUCCESS(hub->on_audio(audio.get(), source->format()));
+    HELPER_EXPECT_SUCCESS(hub->on_video(video.get(), source->format(), false));
 
     const char *expected[] = {"f1:M", "f2:M", "f1:A", "f2:A", "f1:K", "f2:K"};
     ASSERT_EQ(6, (int)log.size());
@@ -2022,7 +2033,7 @@ VOID TEST(OriginHubForwardTest, FanOutStopsAtFirstForwarderError)
     srs_error_t err;
 
     std::vector<std::string> log;
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
     SrsUniquePtr<SrsMediaPacket> metadata(utest_forward_metadata(0, 'M'));
     SrsUniquePtr<SrsMediaPacket> audio(utest_forward_audio_raw(10, 'A'));
@@ -2041,17 +2052,17 @@ VOID TEST(OriginHubForwardTest, FanOutStopsAtFirstForwarderError)
     hub->forwarders_.push_back(f2);
     hub->forwarders_.push_back(f3);
 
-    err = hub->on_meta_data(metadata.get(), packet.get());
+    err = hub->on_meta_data(metadata.get());
     EXPECT_EQ(ERROR_SOCKET_WRITE, srs_error_code(err));
     srs_freep(err);
     EXPECT_EQ(0, dvr->on_meta_data_count_);
 
-    err = hub->on_audio(audio.get());
+    err = hub->on_audio(audio.get(), source->format());
     EXPECT_EQ(ERROR_SOCKET_READ, srs_error_code(err));
     srs_freep(err);
     EXPECT_EQ(1, dvr->on_audio_count_);
 
-    err = hub->on_video(video.get(), false);
+    err = hub->on_video(video.get(), source->format(), false);
     EXPECT_EQ(ERROR_SOCKET_TIMEOUT, srs_error_code(err));
     srs_freep(err);
     EXPECT_EQ(1, dvr->on_video_count_);
@@ -2073,7 +2084,7 @@ VOID TEST(OriginHubForwardTest, OnForwarderStartFeedsCachedMetadataAndHeaders)
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     if (true) {
-        SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+        SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
         source->meta()->meta_ = utest_forward_metadata(0, 'M');
         source->meta()->video_ = utest_forward_video_sh(0, 'W');
         source->meta()->audio_ = utest_forward_audio_sh(0, 'B');
@@ -2101,7 +2112,7 @@ VOID TEST(OriginHubForwardTest, OnForwarderStartFeedsCachedMetadataAndHeaders)
     }
 
     if (true) {
-        SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+        SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
         SrsUniquePtr<SrsOriginHub> hub(utest_forward_hub(source.get(), req.get(), _srs_config, _srs_hooks));
         SrsUniquePtr<SrsForwarder> forwarder(new SrsForwarder(hub.get(), req.get()));
 
@@ -2121,7 +2132,7 @@ VOID TEST(OriginHubForwardTest, UnpublishFreesForwardersAndRepublishCreatesThem)
     std::vector<std::string> log;
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     std::vector<std::string> destinations;
@@ -2136,7 +2147,7 @@ VOID TEST(OriginHubForwardTest, UnpublishFreesForwardersAndRepublishCreatesThem)
         hub->forwarders_.push_back(new MockForwarderForFanOut("f2", &log));
 
         hub->on_unpublish();
-        EXPECT_FALSE(hub->active());
+        EXPECT_FALSE(hub->is_active_);
         EXPECT_EQ(0, (int)hub->forwarders_.size());
 
         const char *expected[] = {"f1:unpublish", "f1:freed", "f2:unpublish", "f2:freed"};
@@ -2149,7 +2160,7 @@ VOID TEST(OriginHubForwardTest, UnpublishFreesForwardersAndRepublishCreatesThem)
     // Publish, unpublish and publish again: each publish creates and starts both forwarders.
     for (int round = 0; round < 2; round++) {
         HELPER_EXPECT_SUCCESS(hub->on_publish());
-        EXPECT_TRUE(hub->active());
+        EXPECT_TRUE(hub->is_active_);
         ASSERT_EQ(2, (int)hub->forwarders_.size()) << "round " << round;
         for (int i = 0; i < 2; i++) {
             EXPECT_STREQ(destinations[i].c_str(), utest_forward_at(hub.get(), i)->ep_forward_.c_str()) << "round " << round;
@@ -2157,7 +2168,7 @@ VOID TEST(OriginHubForwardTest, UnpublishFreesForwardersAndRepublishCreatesThem)
         }
 
         hub->on_unpublish();
-        EXPECT_FALSE(hub->active());
+        EXPECT_FALSE(hub->is_active_);
         EXPECT_EQ(0, (int)hub->forwarders_.size()) << "round " << round;
     }
 }

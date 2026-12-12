@@ -149,12 +149,13 @@ func placeStreams(n int, prefix string, publish func(name string) (placedStream,
 }
 
 // startStepStreams publishes a player step's streams: one, named stream, on
-// SRS, or one on each origin behind the proxy, named <stream>-<try>.
-func startStepStreams(kind, stream, media string, tags []rtmpMessage, origins []originAPI) ([]placedStream, error) {
+// SRS, or one on each origin behind the proxy, named <stream>-<try>. A
+// non-empty addr is where an RTMP publisher publishes instead of SRS.
+func startStepStreams(kind, addr, stream, media string, tags []rtmpMessage, origins []originAPI) ([]placedStream, error) {
 	publish := func(name string) (placedStream, error) {
 		clock := &mediaClock{}
 		stop := make(chan struct{})
-		done, err := startPublisher(kind, name, media, tags, clock, stop)
+		done, err := startPublisher(kind, addr, name, media, tags, clock, stop)
 		if err != nil {
 			close(stop)
 			return placedStream{}, err

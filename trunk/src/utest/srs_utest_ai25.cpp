@@ -84,7 +84,8 @@ VOID TEST(HookRejectionTest, HttpFlvRejectedViewerReceivesHookStatus)
     MockHttpHooksForLiveStream hooks;
     hooks.on_play_error_ = srs_error_new(ERROR_RESPONSE_CODE, "http: response object code %d", MOCK_HOOK_REJECT_STATUS);
 
-    SrsLiveStream stream(&request, &cache);
+    MockLiveStreamHandler handler;
+    SrsLiveStream stream(&request, &cache, &handler);
     stream.stat_ = &stat;
     srs_freep(stream.security_);
     stream.security_ = &security;
@@ -135,7 +136,8 @@ VOID TEST(HookRejectionTest, HttpFlvDeniedViewerReceivesForbidden)
         MockSecurity security;
         security.check_error_ = srs_error_new(code, "deny by rule<127.0.0.1>");
 
-        SrsLiveStream stream(&request, &cache);
+        MockLiveStreamHandler handler;
+        SrsLiveStream stream(&request, &cache, &handler);
         stream.stat_ = &stat;
         srs_freep(stream.security_);
         stream.security_ = &security;
@@ -1548,7 +1550,7 @@ VOID TEST(HookRejectionTest, SrtRejectedViewerIsRefusedWithoutStatusChannel)
     conn->stat_ = NULL;
     conn->stream_publish_tokens_ = NULL;
     conn->srt_sources_ = NULL;
-    conn->live_sources_ = NULL;
+    conn->rtmp_sources_ = NULL;
     conn->rtc_sources_ = NULL;
 }
 
@@ -1844,13 +1846,13 @@ static srs_error_t mock_whep_play_with_hook(SrsStatistic *stat, MockRtcApiServer
     config.on_play_directive_->args_.push_back("http://127.0.0.1:8085/api/v1/sessions");
 
     MockRtcSourceManager rtc_sources;
-    MockLiveSourceManager live_sources;
+    MockRtmpSourceManager rtmp_sources;
 
     SrsUniquePtr<SrsGoApiRtcPlay> api(new SrsGoApiRtcPlay(server));
     api->config_ = &config;
     api->stat_ = stat;
     api->rtc_sources_ = &rtc_sources;
-    api->live_sources_ = &live_sources;
+    api->rtmp_sources_ = &rtmp_sources;
     api->hooks_ = hooks;
     srs_freep(api->security_);
     api->security_ = new MockSecurity();
@@ -1870,7 +1872,7 @@ static srs_error_t mock_whep_play_with_hook(SrsStatistic *stat, MockRtcApiServer
     api->config_ = NULL;
     api->stat_ = NULL;
     api->rtc_sources_ = NULL;
-    api->live_sources_ = NULL;
+    api->rtmp_sources_ = NULL;
     api->hooks_ = NULL;
     return err;
 }
@@ -2198,15 +2200,12 @@ VOID TEST(RtmpPublishFrameStatsTest, FirstFramesReportedAtOnce)
 
     SrsUniquePtr<MockAppConfig> mock_config(new MockAppConfig());
     SrsUniquePtr<MockConnectionManager> mock_manager(new MockConnectionManager());
-    SrsUniquePtr<MockLiveSourceManager> mock_sources(new MockLiveSourceManager());
+    SrsUniquePtr<MockRtmpSourceManager> mock_sources(new MockRtmpSourceManager());
     SrsUniquePtr<MockStreamPublishTokenManager> mock_tokens(new MockStreamPublishTokenManager());
     SrsUniquePtr<MockAppStatisticForFrames> mock_stat(new MockAppStatisticForFrames());
     SrsUniquePtr<MockHttpHooks> mock_hooks(new MockHttpHooks());
     SrsUniquePtr<MockRtcSourceManager> mock_rtc_sources(new MockRtcSourceManager());
     SrsUniquePtr<MockSrtSourceManager> mock_srt_sources(new MockSrtSourceManager());
-#ifdef SRS_RTSP
-    SrsUniquePtr<MockRtspSourceManager> mock_rtsp_sources(new MockRtspSourceManager());
-#endif
     MockRtmpServer *mock_rtmp_server = new MockRtmpServer();
     MockSecurity *mock_security = new MockSecurity();
 
@@ -2223,15 +2222,12 @@ VOID TEST(RtmpPublishFrameStatsTest, FirstFramesReportedAtOnce)
 
     conn->config_ = mock_config.get();
     conn->manager_ = mock_manager.get();
-    conn->live_sources_ = mock_sources.get();
+    conn->rtmp_sources_ = mock_sources.get();
     conn->stream_publish_tokens_ = mock_tokens.get();
     conn->stat_ = mock_stat.get();
     conn->hooks_ = mock_hooks.get();
     conn->rtc_sources_ = mock_rtc_sources.get();
     conn->srt_sources_ = mock_srt_sources.get();
-#ifdef SRS_RTSP
-    conn->rtsp_sources_ = mock_rtsp_sources.get();
-#endif
     conn->assemble();
 
     srs_freep(conn->rtmp_);
@@ -2310,15 +2306,12 @@ VOID TEST(RtmpPublishFrameStatsTest, PauseAfterBurstKeepsPublisher)
 
     SrsUniquePtr<MockAppConfigForPublishTimeout> mock_config(new MockAppConfigForPublishTimeout());
     SrsUniquePtr<MockConnectionManager> mock_manager(new MockConnectionManager());
-    SrsUniquePtr<MockLiveSourceManager> mock_sources(new MockLiveSourceManager());
+    SrsUniquePtr<MockRtmpSourceManager> mock_sources(new MockRtmpSourceManager());
     SrsUniquePtr<MockStreamPublishTokenManager> mock_tokens(new MockStreamPublishTokenManager());
     SrsUniquePtr<MockAppStatisticForPublishTimeout> mock_stat(new MockAppStatisticForPublishTimeout());
     SrsUniquePtr<MockHttpHooks> mock_hooks(new MockHttpHooks());
     SrsUniquePtr<MockRtcSourceManager> mock_rtc_sources(new MockRtcSourceManager());
     SrsUniquePtr<MockSrtSourceManager> mock_srt_sources(new MockSrtSourceManager());
-#ifdef SRS_RTSP
-    SrsUniquePtr<MockRtspSourceManager> mock_rtsp_sources(new MockRtspSourceManager());
-#endif
     MockRtmpServer *mock_rtmp_server = new MockRtmpServer();
     MockSecurity *mock_security = new MockSecurity();
 
@@ -2335,15 +2328,12 @@ VOID TEST(RtmpPublishFrameStatsTest, PauseAfterBurstKeepsPublisher)
 
     conn->config_ = mock_config.get();
     conn->manager_ = mock_manager.get();
-    conn->live_sources_ = mock_sources.get();
+    conn->rtmp_sources_ = mock_sources.get();
     conn->stream_publish_tokens_ = mock_tokens.get();
     conn->stat_ = mock_stat.get();
     conn->hooks_ = mock_hooks.get();
     conn->rtc_sources_ = mock_rtc_sources.get();
     conn->srt_sources_ = mock_srt_sources.get();
-#ifdef SRS_RTSP
-    conn->rtsp_sources_ = mock_rtsp_sources.get();
-#endif
     conn->assemble();
 
     srs_freep(conn->rtmp_);

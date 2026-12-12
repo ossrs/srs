@@ -186,6 +186,9 @@ func startFakeServer(t *testing.T, s *testStream) *fakeServer {
 	f.server = &gortsplib.Server{
 		Handler:     f,
 		RTSPAddress: "127.0.0.1:0",
+		// OnPlay writes the whole test stream at once, more packets than the
+		// default queue of 256 holds.
+		WriteQueueSize: 4096,
 		Listen: func(network, address string) (net.Listener, error) {
 			l, err := net.Listen(network, address)
 			if err == nil {
@@ -297,8 +300,8 @@ func checkTestReport(t *testing.T, r *report.Report, vcodec, profile string) {
 		t.Fatalf("no video or audio: %v", r)
 	}
 	v, a := r.Video, r.Audio
-	if v.Codec != vcodec || v.Profile != profile || v.Width != 768 || v.Height != 320 {
-		t.Errorf("video %v %v %vx%v, want %v %v 768x320", v.Codec, v.Profile, v.Width, v.Height, vcodec, profile)
+	if v.Codec != vcodec || v.Profile != profile || v.Width != 854 || v.Height != 480 {
+		t.Errorf("video %v %v %vx%v, want %v %v 854x480", v.Codec, v.Profile, v.Width, v.Height, vcodec, profile)
 	}
 	if v.SequenceHeaders != 1 || v.Keyframes != 2 || v.Frames != 50 || v.LeadingFrames != 0 {
 		t.Errorf("video: %v sequence headers, %v keyframes, %v frames, %v before a keyframe; want 1, 2, 50, 0", v.SequenceHeaders, v.Keyframes, v.Frames, v.LeadingFrames)

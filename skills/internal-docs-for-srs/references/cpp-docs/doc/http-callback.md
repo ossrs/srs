@@ -225,8 +225,10 @@ Description about some fields:
 > that connects and closes without publishing or playing gets neither.
 
 > Note: Edge token traverse, where an edge checked each client by a connect to its origin, is removed, and
-> `token_traverse` or `SRS_VHOST_CLUSTER_TOKEN_TRAVERSE` makes SRS refuse to start. Check the clients of an
-> edge by its own HTTP hooks, `on_connect`, `on_publish` and `on_play`, and its security rules.
+> `token_traverse` or `SRS_VHOST_CLUSTER_TOKEN_TRAVERSE` makes SRS refuse to start. Since SRS 8 the edge is
+> the Go proxy: the origin's `on_play` fires once for the edge's pull of a stream, with the params of the
+> first viewer. Check each viewer with the proxy's `PROXY_HOOKS_ON_PLAY` and `PROXY_HOOKS_ON_STOP`, see
+> [HTTP Hooks of the edge](./edge.md#http-hooks).
 
 > Note: You can refer to the hooks.callback.vhost.com example in the conf/full.conf configuration file.
 
@@ -461,6 +463,10 @@ cd srs/trunk/research/api-server && go run server.go 8085
 ```
 
 And you will finger out what's the `right` response.
+
+> Note: SRS waits 5 seconds for the callback server, to connect and then for each read of the response.
+> A callback that times out fails, so `on_publish` and `on_play` refuse the client. The same timeout
+> applies to `forward.backend` and the heartbeat. Before SRS 8, the timeout was 30 seconds.
 
 ## Snapshot
 

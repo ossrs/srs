@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks the flat CBR source in srs-perf:local: the image carries it with a flat
-# flatness record, and the check rejects a VBR file and a CBR encode with a
-# large buffer.
+# flatness record, and the check rejects CBR encodes with a larger buffer:
+# doc/source.flv and a 200k-buffer encode.
 set -euo pipefail
 
 cd "$(dirname "$0")/../../.."
@@ -53,11 +53,11 @@ else
     fail "the check passes the image's source"
 fi
 
-vbr=$(in_image bash /perf-scripts/perf-source-check.sh /doc/source.flv 200 || true)
-if jq -e '.flat == false and (.reason | length > 0)' <<<"$vbr" >/dev/null 2>&1; then
-    pass "the check fails doc/source.flv (VBR)"
+demo=$(in_image bash /perf-scripts/perf-source-check.sh /doc/source.flv 800 || true)
+if jq -e '.flat == false and (.reason | length > 0)' <<<"$demo" >/dev/null 2>&1; then
+    pass "the check fails doc/source.flv (CBR 800 kbps with a 128k buffer)"
 else
-    fail "the check fails doc/source.flv (VBR): $vbr"
+    fail "the check fails doc/source.flv (CBR 800 kbps with a 128k buffer): $demo"
 fi
 
 if in_image bash /perf-scripts/perf-source.sh -bufsize 200k /tmp/cbr-200k.flv >/dev/null 2>&1; then

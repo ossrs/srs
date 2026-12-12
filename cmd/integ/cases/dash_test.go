@@ -180,7 +180,7 @@ func TestDash_Options(t *testing.T) {
 			switch rep.ID {
 			case "video":
 				c.Check(strings.HasPrefix(rep.Codecs, "avc1."), "video codecs %q, want avc1", rep.Codecs)
-				c.CheckEqual(fmt.Sprint(rep.Width, "x", rep.Height), "768x320", "video size")
+				c.CheckEqual(fmt.Sprint(rep.Width, "x", rep.Height), "854x480", "video size")
 			case "audio":
 				c.CheckEqual(rep.Codecs, "mp4a.40.2", "audio codecs, AAC LC")
 			}
@@ -224,7 +224,7 @@ func TestDash_Options(t *testing.T) {
 			tr := init.Tracks[0]
 			c.CheckEqual(len(tr.Samples), 0, s.Kind+" init samples")
 			if s.Kind == "video" {
-				c.CheckEqual(fmt.Sprint(tr.Handler, ":", tr.Codec, " ", tr.Width, "x", tr.Height), "vide:avc1 768x320", "video track")
+				c.CheckEqual(fmt.Sprint(tr.Handler, ":", tr.Codec, " ", tr.Width, "x", tr.Height), "vide:avc1 854x480", "video track")
 			} else {
 				c.CheckEqual(fmt.Sprint(tr.Handler, ":", tr.Codec, " ", tr.SampleRate, "Hz ", tr.Channels, "ch"), "soun:mp4a 44100Hz 2ch", "audio track")
 			}

@@ -22,7 +22,7 @@ func TestProbeFile(t *testing.T) {
 	if code := run([]string{"probe", "-duration", "0", file}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code %v, stderr %q", code, stderr.String())
 	}
-	for _, want := range []string{"h264 High 768x320", "30 keyframes", "750 frames", "aac 44100Hz 2ch"} {
+	for _, want := range []string{"h264 High 854x480", "30 keyframes", "750 frames", "aac 44100Hz 2ch"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout %q, want it to contain %q", stdout.String(), want)
 		}
@@ -45,7 +45,7 @@ func TestProbeTSAndAudioFiles(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"Ts", media.Remux(t, media.H264HighAAC, "mpegts"), []string{"h264 High 768x320", "30 keyframes", "750 frames", "aac 44100Hz 2ch"}},
+		{"Ts", media.Remux(t, media.H264HighAAC, "mpegts"), []string{"h264 High 854x480", "30 keyframes", "750 frames", "aac 44100Hz 2ch"}},
 		{"Aac", media.Remux(t, media.AACOnly, "adts"), []string{"no video", "aac 44100Hz 2ch: 1 sequence header"}},
 		{"Mp3", media.Remux(t, media.H264HighMP3, "mp3", "-vn", "-write_xing", "0"), []string{"no video", "mp3 44100Hz 2ch"}},
 	}
@@ -67,7 +67,7 @@ func TestProbeTSAndAudioFiles(t *testing.T) {
 // TestProbeSegments probes the test media as HLS with TS and fmp4 segments,
 // as DASH, served over HTTP, and as an MP4 file, to the end.
 func TestProbeSegments(t *testing.T) {
-	whole := []string{"h264 High 768x320", "30 keyframes", "750 frames", "aac 44100Hz 2ch"}
+	whole := []string{"h264 High 854x480", "30 keyframes", "750 frames", "aac 44100Hz 2ch"}
 	serve := func(dir string) string {
 		s := httptest.NewServer(http.FileServer(http.Dir(dir)))
 		t.Cleanup(s.Close)

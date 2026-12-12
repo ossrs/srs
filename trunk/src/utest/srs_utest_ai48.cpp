@@ -87,6 +87,7 @@ SrtUtestUdpRelay::SrtUtestUdpRelay(string target_ip, int target_port, uint32_t s
         blackholed_[i] = 0;
     }
     blackhole_ = 0;
+    rounds_ = 0;
     stop_ = 0;
     started_ = false;
 }
@@ -187,6 +188,11 @@ void SrtUtestUdpRelay::set_loss(Direction dir, int percent)
 void SrtUtestUdpRelay::blackhole()
 {
     srt_utest_atomic_store(&blackhole_, 1);
+
+    int round = srt_utest_atomic_load(&rounds_);
+    while (srt_utest_atomic_load(&rounds_) == round) {
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    }
 }
 
 void SrtUtestUdpRelay::restore()
@@ -239,6 +245,8 @@ void SrtUtestUdpRelay::cycle()
 
     char buf[2048];
     while (!srt_utest_atomic_load(&stop_)) {
+        srt_utest_atomic_increase(&rounds_);
+
         fd_set fds;
         FD_ZERO(&fds);
         FD_SET(client_fd_, &fds);

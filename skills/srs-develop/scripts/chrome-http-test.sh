@@ -52,8 +52,8 @@ played='[.samples[]? | .media.currentTime | select(. != null and . > 0)] | (last
 for job in flv ts hls; do
   label=$(echo "$job" | tr '[:lower:]' '[:upper:]')
   chrome_test_job_assert http "$job" "($played) >= 3" "$label played 3s or more"
-  chrome_test_job_assert http "$job" 'latest(.media.videoWidth) == 768 and latest(.media.videoHeight) == 320' \
-    "$label 768x320"
+  chrome_test_job_assert http "$job" 'latest(.media.videoWidth) == 854 and latest(.media.videoHeight) == 480' \
+    "$label 854x480"
   chrome_test_job_assert http "$job" 'latest(.media.totalVideoFrames) > 0
     and latest(.media.droppedVideoFrames) / latest(.media.totalVideoFrames) < 0.1' "$label dropped frames under 10%"
   chrome_test_job_assert http "$job" 'rise(.media.audioDecodedBytes) > 0' "$label audio decoded"

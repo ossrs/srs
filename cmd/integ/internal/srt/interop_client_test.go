@@ -119,8 +119,8 @@ func TestLiveTransmitPublishPlay(t *testing.T) {
 					t.Fatalf("%v: %v", err, r)
 				}
 				v, a := r.Video, r.Audio
-				if v == nil || a == nil || v.Codec != "h264" || a.Codec != "aac" || v.Width != 768 || a.SampleRate != 44100 {
-					t.Errorf("report %v, want h264 768x320 and aac 44100Hz", r)
+				if v == nil || a == nil || v.Codec != "h264" || a.Codec != "aac" || v.Width != 854 || a.SampleRate != 44100 {
+					t.Errorf("report %v, want h264 854x480 and aac 44100Hz", r)
 				}
 				if got, want := ids.Load().(string), "#!::r=live/s,m=request #!::r=live/s,m=publish "; got != want {
 					t.Errorf("stream IDs %q, want %q", got, want)

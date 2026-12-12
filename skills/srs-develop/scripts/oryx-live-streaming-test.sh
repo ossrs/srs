@@ -317,7 +317,7 @@ echo "=== Step 5: Publish via WHIP, verify RTMP/HTTP-FLV/HLS playback ==="
 STREAM_WHIP="livetest-whip-$(date +%s)"
 WHIP_URL="$ENDPOINT/rtc/v1/whip/?app=$APP&stream=$STREAM_WHIP&secret=$PUBLISH_SECRET"
 echo "Publish URL: $WHIP_URL"
-# WebRTC requires H.264 (baseline-friendly) + Opus. source.flv is H.264 High
+# WebRTC requires H.264 (baseline-friendly) + Opus. source.flv is H.264 Main
 # profile + AAC, so transcode video to baseline and audio to Opus.
 "$FFMPEG_BIN" -stream_loop -1 -re -i "$SOURCE_FLV" \
   -c:v libx264 -profile:v baseline -level 3.1 -pix_fmt yuv420p \

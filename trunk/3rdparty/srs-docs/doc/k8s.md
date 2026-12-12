@@ -24,7 +24,7 @@ This tutorial highlights how to build SRS cluster for a variety of scenarios in 
 1. [Deploy to Cloud Platforms](./k8s.md#deploy-to-cloud-platforms): Clone template project and use actions to deploy.
 2. [Quick Start](./k8s.md#quick-start): Deployment an SRS origin server in ACK.
 3. [SRS Shares Volume with Nginx](./k8s.md#srs-shares-volume-with-nginx): SRS is able to deliver simple HTTP content, or work with Nginx, SRS delivers RTMP/HTTP-FLV and write HLS to a share volume, then Nginx reads and delivers HLS.
-4. [SRS Edge Cluster for High Concurrency Streaming](./k8s.md#srs-edge-cluster-with-slb): SRS edge cluster, which is configured and updated automatically, to provide services for huge players.
+4. [SRS Edge Cluster for High Concurrency Streaming](./k8s.md#srs-edge-cluster-for-high-concurrency-streaming): SRS edge cluster, which is configured and updated automatically, to provide services for huge players.
 5. [SRS Origin Cluster for a Large Number of Streams](./k8s.md#srs-origin-cluster-for-a-large-number-of-streams): SRS origin cluster is designed to serve a large number of streams.
 6. [SRS Cluster Update, Rollback, Gray Release with Zero Downtime](./k8s.md#srs-cluster-update-rollback-gray-release-with-zero-downtime): K8S allows deployment update, rollback and gray release with zero downtime.
 7. [Useful Tips](./k8s.md#useful-tips)
@@ -333,7 +333,7 @@ spec:
         emptyDir: {}
       containers:
       - name: srs
-        image: ossrs/srs:3
+        image: ossrs/srs:8
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 1935
@@ -353,7 +353,7 @@ spec:
           mountPath: /usr/share/nginx/html
           readOnly: true
       - name: srs-cp-files
-        image: ossrs/srs:3
+        image: ossrs/srs:8
         imagePullPolicy: IfNotPresent
         volumeMounts:
         - name: cache-volume
@@ -416,45 +416,43 @@ EOF
 
 > Note: Here we choose ACK to create SLB and EIP automatically, or you can specify SLB manually, refer to [Use One SLB and EIP for All Streaming Service](./k8s.md#ack-srs-buy-slb-eip)
 
-Step 2: Create Deployment and Service for SRS edge.
+Step 2: Build an image of the edge.
 
-* srs-edge-config: create a k8s [ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/), which stores configuration of SRS Edge Server.
+Since SRS 8, the edge is the Go proxy with `PROXY_EDGE=on`, see [Edge](./edge.md). The `ossrs/srs:8` image has no `srs-proxy`, so build an image from the SRS source. Save this as `Dockerfile.proxy` in the root of the source:
 
-* sts-edge-deploy: create a [k8s deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/), which will deploy a stateless application,  and running multi replicas of SRS Edge Server.
+```dockerfile
+FROM golang:1.25 AS build
+WORKDIR /srs
+COPY go.mod go.sum ./
+COPY cmd/proxy cmd/proxy
+COPY internal internal
+RUN CGO_ENABLED=0 go build -o bin/srs-proxy ./cmd/proxy
+
+FROM ubuntu:24.04
+WORKDIR /srs
+COPY --from=build /srs/bin/srs-proxy bin/srs-proxy
+COPY trunk/research trunk/research
+CMD ["./bin/srs-proxy"]
+```
+
+> Note: The proxy serves its static files from `./trunk/research` by default, `PROXY_STATIC_FILES`, and refuses to start without them, so the image copies them.
+
+Build the image and push it to a registry of your cluster, here `registry.example.com`:
+
+```bash
+git clone https://github.com/ossrs/srs.git && cd srs
+docker build -t registry.example.com/srs-proxy:8 -f Dockerfile.proxy .
+docker push registry.example.com/srs-proxy:8
+```
+
+Step 3: Create Deployment and Service for the edge.
+
+* srs-edge-deploy: create a [k8s deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/), which will deploy a stateless application, and running multi replicas of the edge.
 
 * srs-edge-service: create a [k8s Service](https://kubernetes.io/docs/concepts/services-networking/service/), using SLB to provide external streaming service
 
 ```
 cat <<EOF | kubectl apply -f -
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: srs-edge-config
-data:
-  srs.conf: |-
-    listen              1935;
-    max_connections     1000;
-    daemon              off;
-    http_api {
-        enabled         on;
-        listen          1985;
-    }
-    http_server {
-        enabled         on;
-        listen          8080;
-    }
-    vhost __defaultVhost__ {
-        cluster {
-            mode            remote;
-            origin          srs-origin-service;
-        }
-        http_remux {
-            enabled     on;
-        }
-    }
-
----
-
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -471,21 +469,26 @@ spec:
       labels:
         app: srs-edge
     spec:
-      volumes:
-      - name: config-volume
-        configMap:
-          name: srs-edge-config
       containers:
-      - name: srs
-        image: ossrs/srs:3
+      - name: proxy
+        image: registry.example.com/srs-proxy:8
         imagePullPolicy: IfNotPresent
+        env:
+        - name: PROXY_EDGE
+          value: "on"
+        - name: PROXY_RTMP_SERVER
+          value: "1935"
+        - name: PROXY_HTTP_SERVER
+          value: "8080"
+        - name: PROXY_DEFAULT_BACKEND_ENABLED
+          value: "on"
+        - name: PROXY_DEFAULT_BACKEND_IP
+          value: "srs-origin-service"
+        - name: PROXY_DEFAULT_BACKEND_RTMP
+          value: "1935"
         ports:
         - containerPort: 1935
-        - containerPort: 1985
         - containerPort: 8080
-        volumeMounts:
-        - name: config-volume
-          mountPath: /usr/local/srs/conf
 
 ---
 
@@ -509,15 +512,15 @@ spec:
 EOF
 ```
 
-Note: The Edge Server’s configuration is stored in [ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/) of srs-edge-config, and [mount](https://kubernetes.io/docs/concepts/storage/volumes/#configmap) it to the /usr/local/srs/conf path, the srs.conf will appear in the directory.
+Note: The edge is configured by env, not by a config file, see [Edge](./edge.md#config). It pulls from the Origin Server at the domain srs-origin-service, its default backend.
 
-Note: The Edge Server has been configured to work in cluster mode:remote, it will connect to the Origin Server through domain:srs-origin-service.
+Note: Each edge Pod pulls a stream once from the origin, so with 3 replicas the origin sees up to 3 plays of a stream. The default backend is one origin, with no failover; for several origins, see [Origins](./edge.md#origins).
 
-Note: The srs-edge-service provide RTMP service with SRS’s 1935 port exported, and provide HTTP-FLV service with SRS’s 80 port.
+Note: The srs-edge-service provide RTMP service with the edge’s 1935 port exported, and provide HTTP-FLV service with its 8080 port.
 
 Note: we choose ACK to create SLB and EIP automatically, or you can specify SLB manually, refer to [Use One SLB and EIP for All Streaming Service](./k8s.md#ack-srs-buy-slb-eip).
 
-Step 3: Now, you made it. you can push retmp stream to the edge, and pull hls stream from Nginx, pull RTMP, HTTP-FLV from SRS.
+Step 4: Now, you made it. you can push retmp stream to the edge, and pull hls stream from Nginx, pull RTMP, HTTP-FLV from SRS.
 
 * Publish RTMP to rtmp://28.170.32.118/live/livestream or [Publish Demo Streams to SRS](./k8s.md#ack-srs-publish-demo-stream-to-edge).
 

@@ -215,10 +215,6 @@ VOID TEST(PithyPrintTest, SrsPithyPrintStaticCreators)
         EXPECT_TRUE(ingester != NULL);
         srs_freep(ingester);
 
-        SrsPithyPrint *edge = SrsPithyPrint::create_edge();
-        EXPECT_TRUE(edge != NULL);
-        srs_freep(edge);
-
         SrsPithyPrint *caster = SrsPithyPrint::create_caster();
         EXPECT_TRUE(caster != NULL);
         srs_freep(caster);

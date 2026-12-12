@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	stdErrors "errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"srsx/internal/clock"
 	"srsx/internal/env"
 	"srsx/internal/errors"
+	"srsx/internal/hooks"
 	"srsx/internal/lb"
 	"srsx/internal/logger"
 	"srsx/internal/sync"
@@ -40,6 +42,7 @@ type WebRTCProxyServer interface {
 type webRTCProxyServer struct {
 	environment  env.ProxyEnvironment
 	loadBalancer lb.OriginLoadBalancer
+	hooks        *hooks.Hooks
 	// An interface, so a test listenUDP can return a fake.
 	listener net.PacketConn
 
@@ -67,6 +70,7 @@ func NewWebRTCProxyServer(environment env.ProxyEnvironment, loadBalancer lb.Orig
 		environment:  environment,
 		loadBalancer: loadBalancer,
 		sessionTTL:   lb.DefaultRTCSessionTTL,
+		hooks:        hooks.NewFromEnv(environment),
 		usernames:    sync.NewMap[string, *rtcConnection](),
 		addresses:    sync.NewMap[string, *rtcConnection](),
 	}
@@ -143,12 +147,31 @@ func (v *webRTCProxyServer) HandleApiForWHIP(ctx context.Context, w http.Respons
 		return errors.Wrapf(err, "build stream url %v", unifiedURL)
 	}
 
+	// A DELETE ends a session, which its start already checked.
+	var hookClient *hooks.Client
+	if r.Method != http.MethodDelete {
+		client, err := newHTTPHookClient(ctx, r, "rtc-publish")
+		if err != nil {
+			return errors.Wrapf(err, "hook client of %v", fullURL)
+		}
+
+		if err = v.hooks.OnPublish(ctx, client); err != nil {
+			logger.Warn(ctx, "WebRTC WHIP of %v refused by hook, %+v", streamURL, err)
+			http.Error(w, "refused by hook", http.StatusForbidden)
+			return nil
+		}
+
+		hookClient = client
+	}
+
 	backend, err := v.loadBalancer.Pick(ctx, streamURL)
 	if err != nil {
+		v.hooks.OnUnpublish(ctx, hookClient)
 		return errors.Wrapf(err, "pick backend for %v", streamURL)
 	}
 
-	if err = v.proxyApiToBackend(ctx, w, r, backend, string(remoteSDPOffer), streamURL); err != nil {
+	if err = v.proxyApiToBackend(ctx, w, r, backend, string(remoteSDPOffer), streamURL, hookClient); err != nil {
+		v.hooks.OnUnpublish(ctx, hookClient)
 		return errors.Wrapf(err, "serve %v with %v by backend %+v", fullURL, streamURL, backend)
 	}
 
@@ -176,12 +199,31 @@ func (v *webRTCProxyServer) HandleApiForWHEP(ctx context.Context, w http.Respons
 		return errors.Wrapf(err, "build stream url %v", unifiedURL)
 	}
 
+	// A DELETE ends a session, which its start already checked.
+	var hookClient *hooks.Client
+	if r.Method != http.MethodDelete {
+		client, err := newHTTPHookClient(ctx, r, "rtc-play")
+		if err != nil {
+			return errors.Wrapf(err, "hook client of %v", fullURL)
+		}
+
+		if err = v.hooks.OnPlay(ctx, client); err != nil {
+			logger.Warn(ctx, "WebRTC WHEP of %v refused by hook, %+v", streamURL, err)
+			http.Error(w, "refused by hook", http.StatusForbidden)
+			return nil
+		}
+
+		hookClient = client
+	}
+
 	backend, err := v.loadBalancer.Pick(ctx, streamURL)
 	if err != nil {
+		v.hooks.OnStop(ctx, hookClient)
 		return errors.Wrapf(err, "pick backend for %v", streamURL)
 	}
 
-	if err = v.proxyApiToBackend(ctx, w, r, backend, string(remoteSDPOffer), streamURL); err != nil {
+	if err = v.proxyApiToBackend(ctx, w, r, backend, string(remoteSDPOffer), streamURL, hookClient); err != nil {
+		v.hooks.OnStop(ctx, hookClient)
 		return errors.Wrapf(err, "serve %v with %v by backend %+v", fullURL, streamURL, backend)
 	}
 
@@ -190,7 +232,7 @@ func (v *webRTCProxyServer) HandleApiForWHEP(ctx context.Context, w http.Respons
 
 func (v *webRTCProxyServer) proxyApiToBackend(
 	ctx context.Context, w http.ResponseWriter, r *http.Request, backend *lb.OriginServer,
-	remoteSDPOffer string, streamURL string,
+	remoteSDPOffer string, streamURL string, hookClient *hooks.Client,
 ) error {
 	backendURL, err := v.backendURL(backend, r)
 	if err != nil {
@@ -219,8 +261,8 @@ func (v *webRTCProxyServer) proxyApiToBackend(
 		// client's STUN binding requests carry. It answers 200 to a DELETE of a
 		// session it does not hold, without checking the token.
 		q := r.URL.Query()
-		if c, ok := v.usernames.Load(q.Get("session")); ok && c.deleteToken != "" && c.deleteToken == q.Get("token") {
-			v.closeConnection(ctx, c)
+		if err := v.deleteSession(ctx, q.Get("session"), q.Get("token")); err != nil {
+			logger.Warn(ctx, "end WebRTC session %v failed, %+v", q.Get("session"), err)
 		}
 
 		copyBackendResponseHeaders(w.Header(), resp.Header)
@@ -264,21 +306,23 @@ func (v *webRTCProxyServer) proxyApiToBackend(
 		RemoteICEUfrag: remoteICEUfrag, RemoteICEPwd: remoteICEPwd,
 		LocalICEUfrag: localICEUfrag, LocalICEPwd: localICEPwd,
 	}
+
 	location, err := url.Parse(resp.Header.Get("Location"))
 	if err != nil {
 		return errors.Wrapf(err, "parse location %v", resp.Header.Get("Location"))
 	}
-	if err := v.loadBalancer.StoreWebRTC(ctx, streamURL, newRTCConnection(func(c *rtcConnection) {
-		c.loadBalancer = v.loadBalancer
-		c.StreamURL, c.Ufrag = streamURL, icePair.Ufrag()
-		c.deleteToken = location.Query().Get("token")
-		c.dialBackendUDP = v.dialBackendUDP
-		c.Initialize(ctx, v.listener)
 
-		c.cacheBy(v.usernames, c.Ufrag)
-	})); err != nil {
-		return errors.Wrapf(err, "load or store webrtc %v", streamURL)
+	session := &lb.RTCSession{
+		Ufrag: icePair.Ufrag(), StreamURL: streamURL, DeleteToken: location.Query().Get("token"),
+		Client: hookClient, UpdatedAt: clock.Now(),
 	}
+	if err := v.loadBalancer.CreateRTC(ctx, session); err != nil {
+		return errors.Wrapf(err, "store WebRTC session of %v", streamURL)
+	}
+
+	c := v.newConnection(ctx, session)
+	c.hookClient = hookClient
+	c.cacheBy(v.usernames, c.Ufrag)
 
 	// net/http does not send headers changed after WriteHeader, and a WHIP
 	// client needs the backend's Location to delete its session.
@@ -380,22 +424,15 @@ func (v *webRTCProxyServer) handleClientUDP(ctx context.Context, addr net.Addr, 
 			return errors.Wrapf(err, "unmarshal stun packet")
 		}
 
-		if s, ok := v.usernames.Load(pkt.Username); ok {
-			connection = s
-			return nil
-		}
-
-		if s, err := v.loadBalancer.LoadWebRTCByUfrag(ctx, pkt.Username); err != nil {
+		c, err := v.loadConnection(ctx, pkt.Username)
+		if err != nil {
 			return errors.Wrapf(err, "load webrtc by ufrag %v", pkt.Username)
-		} else {
-			connection = s.(*rtcConnection).Initialize(ctx, v.listener)
-			connection.loadBalancer = v.loadBalancer
-			logger.Debug(ctx, "Create WebRTC connection by ufrag=%v, stream=%v", pkt.Username, connection.StreamURL)
+		}
+		if c == nil {
+			return errors.Errorf("no WebRTC session of ufrag %v", pkt.Username)
 		}
 
-		if connection != nil {
-			connection.cacheBy(v.usernames, pkt.Username)
-		}
+		connection = c
 		return nil
 	}(); err != nil {
 		return err
@@ -424,17 +461,21 @@ func (v *webRTCProxyServer) handleClientUDP(ctx context.Context, addr net.Addr, 
 	return nil
 }
 
-// Unlike RTMP or HTTP-FLV/TS, the client's requests do not carry the session, so the
-// proxy servers share it by the ufrag. A client that moves to another UDP address may
-// reach another proxy, which finds the session by the ufrag of the STUN binding request.
+// The session of a WebRTC client on this proxy. The load balancer holds the
+// session for every proxy, by the ufrag of the client's STUN binding
+// requests: the client's media may reach another proxy than its WHIP or WHEP
+// request, which serves it by a copy of its own.
 type rtcConnection struct {
 	ctx          context.Context
 	loadBalancer lb.OriginLoadBalancer
 
-	StreamURL string `json:"stream_url"`
-	Ufrag     string `json:"ufrag"`
+	StreamURL string
+	Ufrag     string
 	// From the Location of the answer, which only the client holds.
 	deleteToken string
+	// The client that the hook allowed, which gets on_unpublish or on_stop when
+	// the session ends.
+	hookClient *hooks.Client
 
 	// An interface, so tests can inject a fake.
 	listenerUDP net.PacketConn
@@ -455,6 +496,8 @@ type rtcConnection struct {
 	clientUDP    net.Addr
 	closed       bool
 	lastPacketAt time.Time
+	// The time of the last packet that the load balancer has.
+	storedAt time.Time
 	// A client may send from more than one address, such as the backup pairs
 	// that ICE keeps checking.
 	cached []rtcCacheEntry
@@ -494,8 +537,18 @@ func (v *rtcConnection) Initialize(ctx context.Context, listener net.PacketConn)
 	return v
 }
 
-func (v *rtcConnection) GetUfrag() string {
-	return v.Ufrag
+// The session for the load balancer, with the time of the last packet here,
+// and whether that packet came after the time the load balancer has.
+func (v *rtcConnection) stored() (*lb.RTCSession, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	changed := v.lastPacketAt.After(v.storedAt)
+	v.storedAt = v.lastPacketAt
+	return &lb.RTCSession{
+		Ufrag: v.Ufrag, StreamURL: v.StreamURL, DeleteToken: v.deleteToken,
+		Client: v.hookClient, UpdatedAt: v.lastPacketAt,
+	}, changed
 }
 
 func (v *rtcConnection) cacheBy(index sync.Map[string, *rtcConnection], key string) {
@@ -638,23 +691,111 @@ func (v *rtcConnection) connectBackend(ctx context.Context) error {
 	return nil
 }
 
-func (v *webRTCProxyServer) closeConnection(ctx context.Context, c *rtcConnection) {
-	if !c.Close() {
-		return
+func (v *webRTCProxyServer) newConnection(ctx context.Context, session *lb.RTCSession) *rtcConnection {
+	return newRTCConnection(func(c *rtcConnection) {
+		c.loadBalancer = v.loadBalancer
+		c.StreamURL, c.Ufrag, c.deleteToken = session.StreamURL, session.Ufrag, session.DeleteToken
+		c.lastPacketAt, c.storedAt = session.UpdatedAt, session.UpdatedAt
+		c.dialBackendUDP = v.dialBackendUDP
+		c.Initialize(ctx, v.listener)
+	})
+}
+
+// The session of an ICE username on this proxy, else a copy of the one that
+// another proxy answered, from the load balancer. Nil when no proxy has it.
+func (v *webRTCProxyServer) loadConnection(ctx context.Context, ufrag string) (*rtcConnection, error) {
+	if c, ok := v.usernames.Load(ufrag); ok {
+		return c, nil
 	}
 
-	if err := v.loadBalancer.DeleteWebRTC(ctx, c.StreamURL, c); err != nil {
-		logger.Warn(ctx, "delete WebRTC %v of %v failed, err=%v", c.Ufrag, c.StreamURL, err)
+	session, err := v.loadBalancer.LoadRTC(ctx, ufrag)
+	if err != nil || session == nil {
+		return nil, err
+	}
+
+	c := v.newConnection(ctx, session)
+	c.hookClient = session.Client
+	c.cacheBy(v.usernames, ufrag)
+	logger.Debug(ctx, "Create WebRTC connection by ufrag=%v, stream=%v", ufrag, c.StreamURL)
+	return c, nil
+}
+
+// Ends the session of a DELETE that carries its token, which another proxy
+// may have answered.
+func (v *webRTCProxyServer) deleteSession(ctx context.Context, ufrag, token string) error {
+	if c, ok := v.usernames.Load(ufrag); ok {
+		if c.deleteToken != "" && c.deleteToken == token {
+			v.closeConnection(ctx, c)
+		}
+		return nil
+	}
+
+	session, err := v.loadBalancer.LoadRTC(ctx, ufrag)
+	if err != nil {
+		return errors.Wrapf(err, "load WebRTC session %v", ufrag)
+	}
+	if session != nil && session.DeleteToken != "" && session.DeleteToken == token && v.forgetSession(ctx, ufrag) {
+		v.endHook(ctx, session.Client)
+	}
+	return nil
+}
+
+// The load balancer forgets the session before it closes here, so a packet
+// that comes meanwhile does not load it again.
+func (v *webRTCProxyServer) closeConnection(ctx context.Context, c *rtcConnection) {
+	first := v.forgetSession(ctx, c.Ufrag)
+	if c.Close() && first {
+		v.endHook(ctx, c.hookClient)
+	}
+}
+
+// Deletes a session from the load balancer, and returns whether this proxy is
+// the first that ends it, which sends the end hook.
+func (v *webRTCProxyServer) forgetSession(ctx context.Context, ufrag string) bool {
+	first, err := v.loadBalancer.DeleteRTC(ctx, ufrag)
+	if err != nil {
+		logger.Warn(ctx, "delete WebRTC session %v failed, err=%v", ufrag, err)
+		return true
+	}
+	return first
+}
+
+func (v *webRTCProxyServer) endHook(ctx context.Context, client *hooks.Client) {
+	if client != nil && client.IsPublisher() {
+		v.hooks.OnUnpublish(ctx, client)
+	} else {
+		v.hooks.OnStop(ctx, client)
 	}
 }
 
 // A live client sends a STUN consent check every few seconds (RFC 7675), while
-// the backend's media to a client that left is no sign of life.
+// the backend's media to a client that left is no sign of life. A session that
+// is idle here lives on while another proxy gets the client's packets, which
+// that proxy writes to the load balancer, and one that is gone from the load
+// balancer has ended.
 func (v *webRTCProxyServer) expireIdleConnections(now time.Time) {
 	v.usernames.Range(func(_ string, c *rtcConnection) bool {
-		if c.idleSince(now) >= v.sessionTTL {
-			v.closeConnection(context.Background(), c)
+		ctx := c.ctx
+
+		if c.idleSince(now) < v.sessionTTL {
+			if session, changed := c.stored(); changed {
+				if err := v.loadBalancer.UpdateRTC(ctx, session); stdErrors.Is(err, lb.ErrNoRTCSession) {
+					v.closeConnection(ctx, c)
+				} else if err != nil {
+					logger.Warn(ctx, "update WebRTC session %v failed, err=%v", c.Ufrag, err)
+				}
+			}
+			return true
 		}
+
+		session, err := v.loadBalancer.LoadRTC(ctx, c.Ufrag)
+		if err != nil {
+			logger.Warn(ctx, "load WebRTC session %v failed, err=%v", c.Ufrag, err)
+		} else if session != nil && now.Sub(session.UpdatedAt) < v.sessionTTL {
+			return true
+		}
+
+		v.closeConnection(ctx, c)
 		return true
 	})
 }

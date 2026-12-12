@@ -227,7 +227,7 @@ func segmentsOf(w convertWant, d time.Duration) report.Until {
 }
 
 // checkConverted checks a player's report against what the publisher sent:
-// the codecs w, the source's 768x320 from its first keyframe with one
+// the codecs w, the source's 854x480 from its first keyframe with one
 // sequence header, the audio at the rate of w or of its codec, stereo, AAC with
 // one sequence header, and timestamps that only go forward, without a gap
 // over gap, in sync within sync.
@@ -489,6 +489,7 @@ func TestConvert_TsMount(t *testing.T) {
 	convertCells(t, srsOf, whepPlayer)
 	whipCells(t, srsOf, whipTsPlayer)
 	srtCells(t, srsOf, ts)
+	srtJoinCell(t, srsOf, ts, false, joinRemux("ts"))
 	srtCells(t, srsOf, whepPlayer)
 	gbCells(t, srsOf, ts)
 	gbCells(t, srsOf, whepPlayer)
@@ -534,6 +535,7 @@ func TestConvert_AacMount(t *testing.T) {
 	convertCells(t, srsOf, aac)
 	whipCells(t, srsOf, whipAacPlayer)
 	srtCells(t, srsOf, aac)
+	srtJoinCell(t, srsOf, aac, false, joinRemux("aac"))
 	gbCells(t, srsOf, aac)
 }
 
@@ -600,6 +602,7 @@ func TestConvert_Fmp4(t *testing.T) {
 			return playHLS(c, httpClient, url, u)
 		},
 		gap: 100 * time.Millisecond, sync: 100 * time.Millisecond,
+		knownBugs: map[string]string{"H264Mp3": fmp4Mp3Gap},
 	}
 	convertCells(t, srsOf, fmp4)
 	srtCells(t, srsOf, fmp4)

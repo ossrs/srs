@@ -5,6 +5,7 @@
 package cases
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,6 +65,17 @@ func rtmpMedia(t *testing.T) {
 		checkAudio(c, r, "mp3", 0)
 		c.CheckNoError(r.CheckTimestamps(100*time.Millisecond), "timestamps")
 		c.Check(r.AVSync <= 100*time.Millisecond, "A/V sync %v, want at most 100ms", r.AVSync)
+	})
+
+	// NaluLengthLikeStartCode publishes from a frame whose first NALU is 256 to
+	// 511 bytes: its 4-byte length, 00 00 01 xx, is also an AnnexB start code.
+	check.Case(t, "NaluLengthLikeStartCode", check.Normal, func(c *check.C) {
+		srs := server.Common(c)
+		url := rtmpURL(srs, "live/"+streamName(c))
+		at := startCodeLikeFrame(c, media.H264HighAAC)
+		publishTags(c, url, midGOPTags(c, media.H264HighAAC, at, at+2500*time.Millisecond))
+		r := playUntil(c, url, report.Until{VideoHeader: true, Keyframes: 1})
+		checkVideo(c, r, "h264")
 	})
 }
 
@@ -452,6 +464,23 @@ func readTags(c *check.C, file string, from, to time.Duration) []*media.FLVTag {
 			tags = append(tags, tag)
 		}
 	}
+}
+
+// startCodeLikeFrame returns the time of the first H.264 frame of a test file
+// whose first NALU length starts with 00 00 01.
+func startCodeLikeFrame(c *check.C, file string) time.Duration {
+	c.Helper()
+	for _, tag := range readTags(c, file, 0, media.Duration*time.Second) {
+		if tag.Type != media.TagVideo {
+			continue
+		}
+		v, err := media.ParseVideo(tag.Data)
+		if err == nil && !v.SequenceHeader && bytes.HasPrefix(v.Payload, []byte{0, 0, 1}) {
+			return time.Duration(tag.Timestamp) * time.Millisecond
+		}
+	}
+	c.Fatalf("no frame of %v has a NALU of 256 to 511 bytes first", file)
+	return 0
 }
 
 // headerTags returns the first video and audio sequence headers of a test

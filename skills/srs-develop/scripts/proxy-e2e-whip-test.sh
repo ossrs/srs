@@ -163,7 +163,7 @@ wait_for_hls_playlist() {
 
   echo "Waiting for HLS playlist to be generated (up to ${deadline}s): $url"
   for ((i = 1; i <= deadline; i++)); do
-    if curl -fsS "$url" 2>/dev/null | grep -q "#EXTM3U"; then
+    if curl -fsSL "$url" 2>/dev/null | grep -q "#EXTM3U"; then
       echo "HLS playlist is ready."
       return
     fi
@@ -179,7 +179,7 @@ wait_for_hls_playlist() {
 first_hls_segment() {
   local url="$1"
 
-  curl -fsS "$url" 2>/dev/null | awk '
+  curl -fsSL "$url" 2>/dev/null | awk '
     /^[[:space:]]*$/ { next }
     /^#/ { next }
     { print; exit }
@@ -194,7 +194,7 @@ wait_for_hls_to_skip_first_segment() {
   first_segment="$(first_hls_segment "$url")"
   if [[ -z "$first_segment" ]]; then
     echo "FAIL: HLS playlist has no media segment: $url" >&2
-    curl -fsS "$url" 2>&1 || true
+    curl -fsSL "$url" 2>&1 || true
     exit 1
   fi
 
@@ -213,7 +213,7 @@ wait_for_hls_to_skip_first_segment() {
 
   echo "FAIL: HLS did not skip the first segment and expose audio/video in ${deadline}s." >&2
   echo "Last HLS response:" >&2
-  curl -fsS "$url" 2>&1 || true
+  curl -fsSL "$url" 2>&1 || true
   echo "Last ffprobe output:" >&2
   echo "$output" >&2
   exit 1
@@ -366,7 +366,7 @@ fi
 echo "SRS origin started and registered."
 
 # --- Step 5: Publish WHIP stream ---
-# WebRTC requires H.264 (baseline-friendly) + Opus. source.flv is H.264 High
+# WebRTC requires H.264 (baseline-friendly) + Opus. source.flv is H.264 Main
 # profile + AAC, so transcode video to baseline and audio to Opus. Use
 # zerolatency/ultrafast so the encoder keeps up with -re.
 # Use a 1s GOP with the origin's 2s HLS fragments, so the first HLS segment

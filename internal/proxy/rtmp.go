@@ -11,9 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	"srsx/internal/edge"
 	"srsx/internal/env"
 	"srsx/internal/errors"
+	"srsx/internal/hooks"
 	"srsx/internal/lb"
 	"srsx/internal/logger"
 	"srsx/internal/rtmp"
@@ -30,16 +33,22 @@ type RTMPProxyServer interface {
 type rtmpProxyServer struct {
 	environment  env.ProxyEnvironment
 	loadBalancer lb.OriginLoadBalancer
+	hooks        *hooks.Hooks
+
 	// An interface, so a test listen can return a fake.
 	listener net.Listener
 	wg       sync.WaitGroup
+
+	// Nil with the edge off.
+	edgeHubs *edge.Hubs
+
 	// Tests replace listen and newConnection.
 	listen        func(ctx context.Context, addr string) (net.Listener, error)
 	newConnection func() *rtmpConnection
 }
 
 func NewRTMPProxyServer(environment env.ProxyEnvironment, loadBalancer lb.OriginLoadBalancer, opts ...func(*rtmpProxyServer)) RTMPProxyServer {
-	v := &rtmpProxyServer{environment: environment, loadBalancer: loadBalancer}
+	v := &rtmpProxyServer{environment: environment, loadBalancer: loadBalancer, hooks: hooks.NewFromEnv(environment)}
 
 	// ctx bounds only the setup, such as address resolution; Close, not ctx,
 	// stops the listener.
@@ -50,6 +59,8 @@ func NewRTMPProxyServer(environment env.ProxyEnvironment, loadBalancer lb.Origin
 	v.newConnection = func() *rtmpConnection {
 		return newRTMPConnection(func(c *rtmpConnection) {
 			c.loadBalancer = v.loadBalancer
+			c.hooks = v.hooks
+			c.edgeHubs = v.edgeHubs
 		})
 	}
 
@@ -62,6 +73,9 @@ func NewRTMPProxyServer(environment env.ProxyEnvironment, loadBalancer lb.Origin
 func (v *rtmpProxyServer) Close() error {
 	if v.listener != nil {
 		v.listener.Close()
+	}
+	if v.edgeHubs != nil {
+		v.edgeHubs.Close()
 	}
 
 	v.wg.Wait()
@@ -80,6 +94,24 @@ func (v *rtmpProxyServer) Run(ctx context.Context) error {
 	}
 	v.listener = listener
 	logger.Debug(ctx, "RTMP server listen at %v", listener.Addr())
+
+	if v.environment.Edge() == "on" {
+		linger, err := time.ParseDuration(v.environment.EdgeLinger())
+		if err != nil {
+			return errors.Wrapf(err, "parse PROXY_EDGE_LINGER=%v", v.environment.EdgeLinger())
+		}
+
+		config := edge.Config{
+			GopCache:     v.environment.EdgeGopCache() == "on",
+			Protocol:     v.environment.EdgeProtocol(),
+			FollowClient: v.environment.EdgeFollowClient() == "on",
+			Vhost:        v.environment.EdgeVhost(),
+			Linger:       linger,
+		}
+		v.edgeHubs = edge.NewHubs(ctx, v.loadBalancer, edge.WithConfig(config), edge.WithRTMPDial(dialEdgeRTMPOrigin))
+		logger.Debug(ctx, "RTMP edge on, gop cache=%v, protocol=%v, follow client=%v, vhost=%v, linger=%v",
+			config.GopCache, config.Protocol, config.FollowClient, config.Vhost, config.Linger)
+	}
 
 	v.wg.Add(1)
 	go func() {
@@ -126,6 +158,12 @@ func (v *rtmpProxyServer) Run(ctx context.Context) error {
 // The publish or play request holds all the state, so nothing is shared between proxy servers.
 type rtmpConnection struct {
 	loadBalancer lb.OriginLoadBalancer
+	hooks        *hooks.Hooks
+
+	// Nil with the edge off.
+	edgeHubs         *edge.Hubs
+	edgeWriteTimeout time.Duration
+
 	// Tests replace these funcs.
 	newHandshake func() rtmp.Handshake
 	newProtocol  func(rw io.ReadWriter) rtmp.Protocol
@@ -133,14 +171,13 @@ type rtmpConnection struct {
 }
 
 func newRTMPConnection(opts ...func(*rtmpConnection)) *rtmpConnection {
-	v := &rtmpConnection{}
+	v := &rtmpConnection{hooks: hooks.New("", "", "", ""), edgeWriteTimeout: edgeViewerWriteTimeout}
 
 	v.newHandshake = rtmp.NewHandshake
 	v.newProtocol = rtmp.NewProtocol
 	v.newBackend = func(clientType RTMPClientType) *rtmpClientToBackend {
 		return newRTMPClientToBackend(func(client *rtmpClientToBackend) {
 			client.typ = clientType
-			client.loadBalancer = v.loadBalancer
 		})
 	}
 
@@ -306,10 +343,75 @@ func (v *rtmpConnection) serve(ctx context.Context, conn net.Conn) error {
 	logger.Debug(ctx, "RTMP identify tcUrl=%v, stream=%v, id=%v, type=%v",
 		tcUrl, streamName, currentStreamID, clientType)
 
+	hookType := "rtmp-play"
+	if clientType == RTMPClientTypePublisher {
+		hookType = "fmle-publish"
+	}
+
+	hookClient, err := hooks.NewRTMPClient(ctx, conn.RemoteAddr().String(), hookType, tcUrl, streamName)
+	if err != nil {
+		return errors.Wrapf(err, "hook client, tcUrl=%v, stream=%v", tcUrl, streamName)
+	}
+
+	if clientType == RTMPClientTypePublisher {
+		if err = v.hooks.OnPublish(ctx, hookClient); err != nil {
+			return errors.Wrapf(err, "refused by hook, tcUrl=%v, stream=%v", tcUrl, streamName)
+		}
+		defer v.hooks.OnUnpublish(ctx, hookClient)
+	} else {
+		if err = v.hooks.OnPlay(ctx, hookClient); err != nil {
+			return errors.Wrapf(err, "refused by hook, tcUrl=%v, stream=%v", tcUrl, streamName)
+		}
+		defer v.hooks.OnStop(ctx, hookClient)
+	}
+
+	if clientType == RTMPClientTypeViewer && v.edgeHubs != nil {
+		return v.serveEdgeViewer(ctx, conn, client, tcUrl, streamName, currentStreamID)
+	}
+
+	// A publisher on the edge reaches the origin on the vhost the hub pulls, so
+	// it picks the origin of the hub and its viewers play it.
+	if v.edgeHubs != nil {
+		req, err := (&edge.PlayRequest{TcUrl: tcUrl, StreamName: streamName}).WithVhost(v.edgeHubs.Config().Vhost)
+		if err != nil {
+			return errors.Wrapf(err, "edge publish, tcUrl=%v, stream=%v", tcUrl, streamName)
+		}
+		if req.TcUrl != tcUrl || req.StreamName != streamName {
+			logger.Debug(ctx, "RTMP edge publish %v/%v to %v/%v", tcUrl, streamName, req.TcUrl, req.StreamName)
+		}
+		tcUrl, streamName = req.TcUrl, req.StreamName
+	}
+
 	backend = v.newBackend(clientType)
 	defer backend.Close()
 
-	if err := backend.Connect(ctx, tcUrl, streamName); err != nil {
+	streamURL, err := utils.BuildRTMPStreamURL(tcUrl, streamName)
+	if err != nil {
+		return errors.Wrapf(err, "build stream url %v/%v", tcUrl, streamName)
+	}
+
+	origin, err := v.loadBalancer.Pick(ctx, streamURL)
+	if err != nil {
+		return errors.Wrapf(err, "pick backend for %v", streamURL)
+	}
+
+	// A publisher on the edge fails over to another origin, as the pull of its
+	// viewers does. An origin that answers and refuses keeps its pick: another
+	// origin would take a second publisher of the stream.
+	err = backend.Connect(ctx, origin, tcUrl, streamName)
+	failed := []*lb.OriginServer{origin}
+	for v.edgeHubs != nil && errors.Is(err, lb.ErrOriginUnreachable) {
+		other, repickErr := v.loadBalancer.Repick(ctx, streamURL, failed)
+		if repickErr != nil {
+			err = errors.Wrapf(err, "no other origin, %v", repickErr)
+			break
+		}
+		logger.Warn(ctx, "backend %v unreachable, err %v, connects %v", failed[len(failed)-1], err, other)
+
+		err = backend.Connect(ctx, other, tcUrl, streamName)
+		failed = append(failed, other)
+	}
+	if err != nil {
 		return errors.Wrapf(err, "connect backend, tcUrl=%v, stream=%v", tcUrl, streamName)
 	}
 
@@ -331,20 +433,7 @@ func (v *rtmpConnection) serve(ctx context.Context, conn net.Conn) error {
 			return errors.Wrapf(err, "start publish")
 		}
 	case RTMPClientTypeViewer:
-		identifyRes := rtmp.NewCallPacket()
-
-		identifyRes.CommandName = "onStatus"
-		identifyRes.CommandObject = rtmp.NewAmf0Null()
-
-		data := rtmp.NewAmf0Object()
-		data.Set("level", rtmp.NewAmf0String("status"))
-		data.Set("code", rtmp.NewAmf0String("NetStream.Play.Start"))
-		data.Set("description", rtmp.NewAmf0String("Started playing stream."))
-		data.Set("details", rtmp.NewAmf0String("stream"))
-		data.Set("clientid", rtmp.NewAmf0String("ASAICiss"))
-		identifyRes.Args = data
-
-		if err := client.WritePacket(ctx, identifyRes, currentStreamID); err != nil {
+		if err := client.WritePacket(ctx, newPlayStartPacket(), currentStreamID); err != nil {
 			return errors.Wrapf(err, "start play")
 		}
 	}
@@ -417,6 +506,23 @@ func (v *rtmpConnection) serve(ctx context.Context, conn net.Conn) error {
 	return parentCtx.Err()
 }
 
+func newPlayStartPacket() *rtmp.CallPacket {
+	pkt := rtmp.NewCallPacket()
+
+	pkt.CommandName = "onStatus"
+	pkt.CommandObject = rtmp.NewAmf0Null()
+
+	data := rtmp.NewAmf0Object()
+	data.Set("level", rtmp.NewAmf0String("status"))
+	data.Set("code", rtmp.NewAmf0String("NetStream.Play.Start"))
+	data.Set("description", rtmp.NewAmf0String("Started playing stream."))
+	data.Set("details", rtmp.NewAmf0String("stream"))
+	data.Set("clientid", rtmp.NewAmf0String("ASAICiss"))
+	pkt.Args = data
+
+	return pkt
+}
+
 type RTMPClientType string
 
 const (
@@ -426,10 +532,10 @@ const (
 
 type rtmpClientToBackend struct {
 	// An interface, so a test dial can return a fake.
-	tcpConn      io.ReadWriteCloser
-	client       rtmp.Protocol
-	typ          RTMPClientType
-	loadBalancer lb.OriginLoadBalancer
+	tcpConn io.ReadWriteCloser
+	client  rtmp.Protocol
+	typ     RTMPClientType
+
 	// Tests replace these funcs.
 	dial         func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error)
 	newHandshake func() rtmp.Handshake
@@ -460,19 +566,13 @@ func (v *rtmpClientToBackend) Close() error {
 	return nil
 }
 
-func (v *rtmpClientToBackend) Connect(ctx context.Context, tcUrl, streamName string) error {
-	streamURL, err := utils.BuildStreamURL(fmt.Sprintf("%v/%v", tcUrl, streamName))
-	if err != nil {
-		return errors.Wrapf(err, "build stream url %v/%v", tcUrl, streamName)
-	}
+func (v *rtmpClientToBackend) ReadMessage(ctx context.Context) (rtmp.Message, error) {
+	return v.client.ReadMessage(ctx)
+}
 
-	backend, err := v.loadBalancer.Pick(ctx, streamURL)
-	if err != nil {
-		return errors.Wrapf(err, "pick backend for %v", streamURL)
-	}
-
+func (v *rtmpClientToBackend) Connect(ctx context.Context, backend *lb.OriginServer, tcUrl, streamName string) error {
 	if len(backend.RTMP) == 0 {
-		return errors.Errorf("no rtmp server %+v for %v", backend, streamURL)
+		return errors.Errorf("no rtmp server %+v for %v/%v", backend, tcUrl, streamName)
 	}
 
 	var rtmpPort int
@@ -484,7 +584,7 @@ func (v *rtmpClientToBackend) Connect(ctx context.Context, tcUrl, streamName str
 
 	c, err := v.dial(ctx, backend.IP, rtmpPort)
 	if err != nil {
-		return errors.Wrapf(err, "dial backend ip=%v, port=%v, srs=%v", backend.IP, rtmpPort, backend)
+		return errors.Wrapf(fmt.Errorf("%w: %w", lb.ErrOriginUnreachable, err), "dial backend ip=%v, port=%v, srs=%v", backend.IP, rtmpPort, backend)
 	}
 	v.tcpConn = c
 

@@ -157,6 +157,20 @@ func (p *remuxPlayer) readNothing(d time.Duration) error {
 	return nil
 }
 
+// staysOpen reads until nothing comes for d, and fails when the stream ends
+// instead.
+func (p *remuxPlayer) staysOpen(d time.Duration) error {
+	defer p.SetDeadline(time.Time{})
+	for {
+		p.SetDeadline(time.Now().Add(d))
+		if err := p.next(); isTimeout(err) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("the stream ended: %w, after %v", err, p.Report)
+		}
+	}
+}
+
 // untilEnds reads until the stream ends, for at most d.
 func (p *remuxPlayer) untilEnds(d time.Duration) error {
 	p.SetDeadline(time.Now().Add(d))
@@ -340,13 +354,17 @@ func remuxCases(t *testing.T, srs *server.Server, m remuxMount) {
 		c.CheckEqual(streamClients(c, srs, streamPath), 1, "stream clients after the player closed")
 	})
 
-	// UnpublishEndsStream closes the publisher: the stream of a player ends,
-	// and on_stop comes.
-	check.Case(t, "UnpublishEndsStream", check.Normal, func(c *check.C) {
+	// UnpublishKeepsPlayer closes the publisher: the stream of a player stays
+	// open, with nothing to read and no on_stop, until the player closes.
+	check.Case(t, "UnpublishKeepsPlayer", check.Normal, func(c *check.C) {
 		name, stream, pub := publish(c, "live")
 		p := remuxPlay(c, srs, stream+ext, nil, m)
 		pub.Close()
-		c.CheckNoError(p.untilEnds(time.Second), "the player after the unpublish")
+		waitHook(c, srs, "on_unpublish", name)
+		c.CheckNoError(p.staysOpen(100*time.Millisecond), "the player after the unpublish")
+		c.CheckEqual(len(srs.Hooks.Requests(mock.Match{Action: "on_stop", Stream: name})), 0, "on_stop before the player closes")
+
+		p.close()
 		waitHook(c, srs, "on_stop", name)
 	})
 

@@ -106,8 +106,8 @@ func checkKeySample(t *testing.T, codec string, s Sample) {
 		if s.Key != !h.NonKeyFrame {
 			t.Fatalf("frame at %v: key %v, header says %v", s.DTS, s.Key, !h.NonKeyFrame)
 		}
-		if s.Key && (h.Width() != 768 || h.Height() != 320) {
-			t.Fatalf("keyframe at %v is %vx%v, want 768x320", s.DTS, h.Width(), h.Height())
+		if s.Key && (h.Width() != 854 || h.Height() != 480) {
+			t.Fatalf("keyframe at %v is %vx%v, want 854x480", s.DTS, h.Width(), h.Height())
 		}
 	case "av1":
 		h, err := obu.ParseOBUHeader(s.Data)
@@ -216,8 +216,8 @@ func checkCodecReport(t *testing.T, codec, profile string, rate, channels int, r
 		return
 	}
 	v := r.Video
-	if v == nil || v.Codec != codec || v.Profile != profile || v.Width != 768 || v.Height != 320 || v.SequenceHeaders != 1 {
-		t.Fatalf("report %v, want %v %v 768x320 with 1 sequence header", r, codec, profile)
+	if v == nil || v.Codec != codec || v.Profile != profile || v.Width != 854 || v.Height != 480 || v.SequenceHeaders != 1 {
+		t.Fatalf("report %v, want %v %v 854x480 with 1 sequence header", r, codec, profile)
 	}
 	if v.Keyframes != 2 || v.Frames != 50 || v.LeadingFrames != 0 || v.FirstDTS != 0 || v.LastDTS != 1960*time.Millisecond {
 		t.Errorf("report %v, want 2 keyframes, 50 frames from 0 to 1.96s", r)

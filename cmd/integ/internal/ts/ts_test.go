@@ -338,8 +338,8 @@ func TestAnalyzeGenerated(t *testing.T) {
 			if v == nil || a == nil {
 				t.Fatalf("report %v, want video and audio", r)
 			}
-			if v.Codec != tc.video || v.Profile != tc.profile || v.Width != 768 || v.Height != 320 || v.SequenceHeaders != 1 {
-				t.Errorf("video %v %v %vx%v with %v sequence headers, want %v %v 768x320 with 1",
+			if v.Codec != tc.video || v.Profile != tc.profile || v.Width != 854 || v.Height != 480 || v.SequenceHeaders != 1 {
+				t.Errorf("video %v %v %vx%v with %v sequence headers, want %v %v 854x480 with 1",
 					v.Codec, v.Profile, v.Width, v.Height, v.SequenceHeaders, tc.video, tc.profile)
 			}
 			if v.Frames != info.Video.Frames || v.Keyframes != len(info.Video.Keyframes) {
@@ -518,8 +518,8 @@ func TestGeneratedTS(t *testing.T) {
 				t.Fatalf("report %v, want video %q and audio %q", r, tc.video, tc.audio)
 			}
 			if v != nil {
-				if v.Codec != tc.video || v.Profile != tc.profile || v.Width != 768 || v.Height != 320 || v.SequenceHeaders != 1 {
-					t.Errorf("video %v %v %vx%v with %v sequence headers, want %v %v 768x320 with 1",
+				if v.Codec != tc.video || v.Profile != tc.profile || v.Width != 854 || v.Height != 480 || v.SequenceHeaders != 1 {
+					t.Errorf("video %v %v %vx%v with %v sequence headers, want %v %v 854x480 with 1",
 						v.Codec, v.Profile, v.Width, v.Height, v.SequenceHeaders, tc.video, tc.profile)
 				}
 				if v.Frames != media.Duration*media.FPS || v.Keyframes != media.Duration || v.LeadingFrames != 0 {

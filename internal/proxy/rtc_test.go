@@ -228,13 +228,6 @@ func TestRtcConnection_Initialize(t *testing.T) {
 	})
 }
 
-func TestRtcConnection_GetUfrag(t *testing.T) {
-	c := newRTCConnection(func(c *rtcConnection) { c.Ufrag = "abc:def" })
-	if got := c.GetUfrag(); got != "abc:def" {
-		t.Fatalf("GetUfrag()=%q", got)
-	}
-}
-
 // rtcConnFixture wires an rtcConnection with fakes for the load balancer,
 // listener, and backend dial seam.
 type rtcConnFixture struct {
@@ -522,6 +515,7 @@ func newWebRTCFixture() *webRTCFixture {
 		listener: newBlockingUDPListener(),
 	}
 	f.env.WebRTCServerReturns("18000")
+	withRTCStore(f.lb)
 
 	srv := NewWebRTCProxyServer(f.env, f.lb, func(v *webRTCProxyServer) {
 		v.listenUDP = func(ctx context.Context, endpoint string) (net.PacketConn, error) {
@@ -840,7 +834,7 @@ func TestWebRTCProxyServer_HandleApiForWHEP_PickError(t *testing.T) {
 
 func TestWebRTCProxyServer_HandleApiForWHIP_HappyPath(t *testing.T) {
 	// Drive a full WHIP exchange: the proxy forwards the offer to an httptest
-	// backend, rewrites the UDP port in the answer, and calls StoreWebRTC.
+	// backend, rewrites the UDP port in the answer, and stores the session.
 	f := newWebRTCFixture()
 	f.env.WebRTCServerReturns("19000")
 
@@ -882,14 +876,15 @@ func TestWebRTCProxyServer_HandleApiForWHIP_HappyPath(t *testing.T) {
 	if strings.Contains(body, " "+backendRTCPort+" typ host") {
 		t.Fatalf("answer still contains original backend port; got %q", body)
 	}
-	if f.lb.StoreWebRTCCallCount() != 1 {
-		t.Fatalf("StoreWebRTC called %d times, want 1", f.lb.StoreWebRTCCallCount())
+	if f.lb.CreateRTCCallCount() != 1 {
+		t.Fatalf("CreateRTC called %d times, want 1", f.lb.CreateRTCCallCount())
 	}
-	_, streamURL, stored := f.lb.StoreWebRTCArgsForCall(0)
+	_, stored := f.lb.CreateRTCArgsForCall(0)
+	streamURL := stored.StreamURL
 	if !strings.HasSuffix(streamURL, "/live/demo") {
-		t.Fatalf("StoreWebRTC streamURL=%q, want suffix /live/demo", streamURL)
+		t.Fatalf("CreateRTC streamURL=%q, want suffix /live/demo", streamURL)
 	}
-	if got := stored.GetUfrag(); got != "local-ufrag:remote-ufrag" {
+	if got := stored.Ufrag; got != "local-ufrag:remote-ufrag" {
 		t.Fatalf("stored ufrag=%q, want local-ufrag:remote-ufrag", got)
 	}
 }
@@ -1029,8 +1024,8 @@ func TestWebRTCProxyServer_HandleApi_DeletePassesThrough(t *testing.T) {
 			if resp := rec.Result(); resp.StatusCode != http.StatusOK {
 				t.Fatalf("client status=%d, want 200", resp.StatusCode)
 			}
-			if f.lb.StoreWebRTCCallCount() != 0 {
-				t.Fatalf("StoreWebRTC called %d times for a DELETE, want 0", f.lb.StoreWebRTCCallCount())
+			if f.lb.CreateRTCCallCount() != 0 {
+				t.Fatalf("CreateRTC called %d times for a DELETE, want 0", f.lb.CreateRTCCallCount())
 			}
 		})
 	}
@@ -1058,8 +1053,8 @@ func TestWebRTCProxyServer_HandleApiForWHEP_HappyPath(t *testing.T) {
 	if err := f.server.HandleApiForWHEP(context.Background(), rec, req); err != nil {
 		t.Fatalf("WHEP: %v", err)
 	}
-	if f.lb.StoreWebRTCCallCount() != 1 {
-		t.Fatalf("StoreWebRTC called %d times, want 1", f.lb.StoreWebRTCCallCount())
+	if f.lb.CreateRTCCallCount() != 1 {
+		t.Fatalf("CreateRTC called %d times, want 1", f.lb.CreateRTCCallCount())
 	}
 }
 
@@ -1093,11 +1088,11 @@ func TestWebRTCProxyServer_HandleApiForWHEP_LegacyJSONEnvelope(t *testing.T) {
 	if err := f.server.HandleApiForWHEP(context.Background(), rec, req); err != nil {
 		t.Fatalf("WHEP: %v", err)
 	}
-	if f.lb.StoreWebRTCCallCount() != 1 {
-		t.Fatalf("StoreWebRTC called %d times, want 1", f.lb.StoreWebRTCCallCount())
+	if f.lb.CreateRTCCallCount() != 1 {
+		t.Fatalf("CreateRTC called %d times, want 1", f.lb.CreateRTCCallCount())
 	}
-	_, _, stored := f.lb.StoreWebRTCArgsForCall(0)
-	if got, want := stored.GetUfrag(), "local-ufrag:remote-ufrag"; got != want {
+	_, stored := f.lb.CreateRTCArgsForCall(0)
+	if got, want := stored.Ufrag, "local-ufrag:remote-ufrag"; got != want {
 		t.Fatalf("stored ufrag=%q, want %q", got, want)
 	}
 	// The response forwarded to the client should still be the JSON envelope
@@ -1196,7 +1191,7 @@ func TestWebRTCProxyServer_ProxyApiToBackend_BackendNon200(t *testing.T) {
 func TestWebRTCProxyServer_ProxyApiToBackend_BadAnswerNoIceUfrag(t *testing.T) {
 	// Backend returns an answer missing the ice-ufrag/pwd attributes; the
 	// proxy must surface the ParseIceUfragPwd error rather than calling
-	// StoreWebRTC.
+	// CreateRTC.
 	f := newWebRTCFixture()
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -1216,8 +1211,8 @@ func TestWebRTCProxyServer_ProxyApiToBackend_BadAnswerNoIceUfrag(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "parse local sdp answer") {
 		t.Fatalf("expected parse-answer error, got %v", err)
 	}
-	if f.lb.StoreWebRTCCallCount() != 0 {
-		t.Fatal("StoreWebRTC should not be called when answer is malformed")
+	if f.lb.CreateRTCCallCount() != 0 {
+		t.Fatal("CreateRTC should not be called when answer is malformed")
 	}
 }
 
@@ -1234,8 +1229,8 @@ func TestWebRTCProxyServer_HandleClientUDP_NonStunIgnored(t *testing.T) {
 	if err := f.server.handleClientUDP(context.Background(), addr, fakeNonStunPacket()); err != nil {
 		t.Fatalf("handleClientUDP: %v", err)
 	}
-	if f.lb.LoadWebRTCByUfragCallCount() != 0 {
-		t.Fatal("LB.LoadWebRTCByUfrag should not be called for non-STUN packet")
+	if f.lb.LoadRTCCallCount() != 0 {
+		t.Fatal("LB.LoadRTC should not be called for non-STUN packet")
 	}
 }
 
@@ -1248,8 +1243,8 @@ func TestWebRTCProxyServer_HandleClientUDP_RTPLikeIgnored(t *testing.T) {
 	if err := f.server.handleClientUDP(context.Background(), addr, fakeRTPPacket()); err != nil {
 		t.Fatalf("handleClientUDP: %v", err)
 	}
-	if f.lb.LoadWebRTCByUfragCallCount() != 0 {
-		t.Fatal("LB.LoadWebRTCByUfrag should not be called for RTP-like packet")
+	if f.lb.LoadRTCCallCount() != 0 {
+		t.Fatal("LB.LoadRTC should not be called for RTP-like packet")
 	}
 }
 
@@ -1282,8 +1277,8 @@ func TestWebRTCProxyServer_HandleClientUDP_StunLastAttributeWithoutPadding(t *te
 			t.Fatalf("padding=%v: expected error for missing padding", padding)
 		}
 	}
-	if f.lb.LoadWebRTCByUfragCallCount() != 0 {
-		t.Fatal("LB.LoadWebRTCByUfrag should not be called for a bad STUN packet")
+	if f.lb.LoadRTCCallCount() != 0 {
+		t.Fatal("LB.LoadRTC should not be called for a bad STUN packet")
 	}
 }
 
@@ -1301,8 +1296,8 @@ func TestWebRTCProxyServer_HandleClientUDP_StunTruncatedAttributeHeader(t *testi
 			t.Fatalf("extra=%v: expected error for truncated attribute header", extra)
 		}
 	}
-	if f.lb.LoadWebRTCByUfragCallCount() != 0 {
-		t.Fatal("LB.LoadWebRTCByUfrag should not be called for a bad STUN packet")
+	if f.lb.LoadRTCCallCount() != 0 {
+		t.Fatal("LB.LoadRTC should not be called for a bad STUN packet")
 	}
 }
 
@@ -1332,47 +1327,41 @@ func TestWebRTCProxyServer_HandleClientUDP_StunCachedUsername(t *testing.T) {
 	if _, ok := f.server.addresses.Load(addr.String()); !ok {
 		t.Fatal("expected addr to be cached after routing via username")
 	}
-	if f.lb.LoadWebRTCByUfragCallCount() != 0 {
-		t.Fatal("LB.LoadWebRTCByUfrag should not be called when cached")
+	if f.lb.LoadRTCCallCount() != 0 {
+		t.Fatal("LB.LoadRTC should not be called when cached")
 	}
 }
 
 func TestWebRTCProxyServer_HandleClientUDP_StunLoadsFromLB(t *testing.T) {
 	// STUN packet whose USERNAME is not in the cache: the proxy must consult
-	// the load balancer, cache the returned connection by username, and then
-	// dispatch to it. handleClientUDP rewires the loaded connection's
-	// loadBalancer to the server's LB, so we make f.lb.Pick fail to keep the
+	// the load balancer, cache a connection of the returned session by username, and then
+	// dispatch to it. The connection uses the server's LB, so we make f.lb.Pick fail to keep the
 	// HandlePacket call deterministic.
 	f := newWebRTCFixture()
 	f.lb.PickReturns(nil, errors.New("test terminate"))
 
-	loaded := newRTCConnection(func(c *rtcConnection) {
-		c.StreamURL = "vhost/app/stream"
-		c.Ufrag = "L:R"
-	})
-	f.lb.LoadWebRTCByUfragReturns(loaded, nil)
+	f.lb.LoadRTCReturns(&lb.RTCSession{StreamURL: "vhost/app/stream", Ufrag: "L:R"}, nil)
 
 	addr := &net.UDPAddr{IP: net.ParseIP("1.2.3.4"), Port: 7004}
 	err := f.server.handleClientUDP(context.Background(), addr, newStunBindingRequest("L:R"))
 	if err == nil || !strings.Contains(err.Error(), "test terminate") {
 		t.Fatalf("expected terminate err, got %v", err)
 	}
-	if got := f.lb.LoadWebRTCByUfragCallCount(); got != 1 {
-		t.Fatalf("LoadWebRTCByUfrag called %d times, want 1", got)
+	if got := f.lb.LoadRTCCallCount(); got != 1 {
+		t.Fatalf("LoadRTC called %d times, want 1", got)
 	}
 	if _, ok := f.server.usernames.Load("L:R"); !ok {
 		t.Fatal("expected username to be cached after LB load")
 	}
-	// The loaded connection should have been rewired to use the server's LB.
-	if loaded.loadBalancer != f.lb {
+	if loaded, _ := f.server.usernames.Load("L:R"); loaded.loadBalancer != f.lb {
 		t.Fatal("loaded connection should adopt the server's load balancer")
 	}
 }
 
 func TestWebRTCProxyServer_HandleClientUDP_StunLBError(t *testing.T) {
-	// LB.LoadWebRTCByUfrag failure must surface as a wrapped error.
+	// LB.LoadRTC failure must surface as a wrapped error.
 	f := newWebRTCFixture()
-	f.lb.LoadWebRTCByUfragReturns(nil, errors.New("lookup failed"))
+	f.lb.LoadRTCReturns(nil, errors.New("lookup failed"))
 
 	addr := &net.UDPAddr{IP: net.ParseIP("1.2.3.4"), Port: 7005}
 	err := f.server.handleClientUDP(context.Background(), addr, newStunBindingRequest("missing"))
@@ -1440,7 +1429,7 @@ func TestWebRTCProxyServer_HandleClientUDP_UsesCachedAddress(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "test terminate") {
 		t.Fatalf("expected terminate err, got %v", err)
 	}
-	if f.lb.LoadWebRTCByUfragCallCount() != 0 {
-		t.Fatal("LB.LoadWebRTCByUfrag should not be called when address is cached")
+	if f.lb.LoadRTCCallCount() != 0 {
+		t.Fatal("LB.LoadRTC should not be called when address is cached")
 	}
 }

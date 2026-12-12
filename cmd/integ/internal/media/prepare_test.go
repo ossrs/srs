@@ -4,6 +4,7 @@
 package media
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakePrepare prepares into a temporary dir with a fake transcoder that
@@ -24,6 +26,7 @@ type fakePrepare struct {
 	mu     sync.Mutex
 	made   []string
 	fail   string // a recipe whose transcode fails
+	bad    string // a recipe whose transcode makes a file that fails the check
 }
 
 func newFakePrepare(t *testing.T) *fakePrepare {
@@ -54,7 +57,20 @@ func (f *fakePrepare) run(ff *FFmpeg, recipes []Recipe) (Result, error) {
 				os.WriteFile(out, []byte("partial"), 0o644)
 				return errors.New("exit status 1")
 			}
+			if strings.Contains(out, f.bad) && f.bad != "" {
+				return os.WriteFile(out, []byte("bad "+strings.Join(args, " ")), 0o644)
+			}
 			return os.WriteFile(out, []byte(strings.Join(args, " ")), 0o644)
+		},
+		Check: func(path string) error {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if bytes.HasPrefix(b, []byte("bad ")) {
+				return errors.New("keyframe 12 is 2.9209375s after the one before, want 1s")
+			}
+			return nil
 		},
 	})
 }
@@ -229,6 +245,80 @@ func TestPrepareFailureKeepsNoFile(t *testing.T) {
 	f.fail = ""
 	if res := f.mustRun(fakeFFmpeg("v1", everyEncoder...), Recipes); !slices.Equal(res.Generated, []string{HEVCAAC}) {
 		t.Fatalf("retry generated %v", res.Generated)
+	}
+}
+
+// An ffmpeg run can make a file its recipe does not ask for, such as an AV1 file
+// with two keyframes 2.9s apart.
+func TestPrepareRejectsAMadeFileThatFailsTheCheck(t *testing.T) {
+	f := newFakePrepare(t)
+	ff := fakeFFmpeg("v1", everyEncoder...)
+	f.bad = AV1Opus
+
+	_, err := f.run(ff, Recipes)
+	if err == nil || !strings.Contains(err.Error(), AV1Opus) || !strings.Contains(err.Error(), "keyframe 12") {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, AV1Opus)); err == nil {
+		t.Errorf("the bad file is left")
+	}
+	m, err := ReadManifest(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Files[AV1Opus]; ok {
+		t.Errorf("the bad file is in the manifest")
+	}
+
+	f.bad = ""
+	if res := f.mustRun(ff, Recipes); !slices.Equal(res.Generated, []string{AV1Opus}) {
+		t.Fatalf("retry generated %v", res.Generated)
+	}
+}
+
+// A bad file keeps the size its entry records, so only its content tells.
+func TestPrepareRemakesAKeptFileThatFailsTheCheck(t *testing.T) {
+	f := newFakePrepare(t)
+	ff := fakeFFmpeg("v1", everyEncoder...)
+	f.mustRun(ff, Recipes)
+
+	path := filepath.Join(f.dir, AV1Opus)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(b, "bad ")
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := f.mustRun(ff, Recipes)
+	if !slices.Equal(res.Generated, []string{AV1Opus}) || len(res.Kept) != len(Recipes)-1 {
+		t.Fatalf("generated %v, kept %v", res.Generated, res.Kept)
+	}
+	if b, _ := os.ReadFile(path); bytes.HasPrefix(b, []byte("bad ")) {
+		t.Errorf("the bad file is kept")
+	}
+}
+
+func TestGOPError(t *testing.T) {
+	var keys []time.Duration
+	for i := 0; i < Duration; i++ {
+		keys = append(keys, time.Duration(i)*time.Second)
+	}
+	if err := gopError(keys); err != nil {
+		t.Errorf("a keyframe every second: %v", err)
+	}
+
+	// The keyframes of an AV1 file libsvtav1 made.
+	bad := slices.Clone(keys)
+	bad[12], bad[13] = 13920938*time.Microsecond, 13922891*time.Microsecond
+	if err := gopError(bad); err == nil || !strings.Contains(err.Error(), "keyframe 12 is 2.920938s") {
+		t.Errorf("keyframes 2.9s apart: %v", err)
+	}
+
+	if err := gopError(keys[1:]); err == nil {
+		t.Errorf("%v keyframes: no error", len(keys)-1)
 	}
 }
 

@@ -179,7 +179,18 @@ func addAt(a *analysis, clock *time.Time, start time.Time, pkts []arrival) {
 // packets in either order, and the sync is the same, within a video frame,
 // as for the packets in the order the publisher sent them.
 func TestAnalysisSyncOfBurst(t *testing.T) {
-	video, audio := arrivals(t, 400*time.Millisecond, 0, 0)
+	const d = 400 * time.Millisecond
+	// The frames before d: 10 video at 25 fps and about 20 audio, as the
+	// encoder of the test file may make an Opus packet a few samples short.
+	var videos, audios int
+	for _, s := range readSamples(t, d) {
+		if s.Video {
+			videos++
+		} else {
+			audios++
+		}
+	}
+	video, audio := arrivals(t, d, 0, 0)
 	inOrder := slices.Concat(video, audio)
 	slices.SortStableFunc(inOrder, func(x, y arrival) int { return cmp.Compare(x.at, y.at) })
 	start := time.Unix(1000, 0)
@@ -199,8 +210,8 @@ func TestAnalysisSyncOfBurst(t *testing.T) {
 		}
 		clock = start.Add(time.Second)
 		r := a.Report()
-		if r.Video == nil || r.Audio == nil || r.Video.Frames != 10 || r.Audio.Frames != 20 {
-			t.Fatalf("%v: report %v, want 10 video and 20 audio frames", order.name, r)
+		if r.Video == nil || r.Audio == nil || r.Video.Frames != videos || r.Audio.Frames != audios {
+			t.Fatalf("%v: report %v, want %v video and %v audio frames", order.name, r, videos, audios)
 		}
 		if r.AVSync > 40*time.Millisecond {
 			t.Errorf("%v: A/V sync %v, want at most one video frame", order.name, r.AVSync)
@@ -495,8 +506,8 @@ func checkTwoSeconds(t *testing.T, r *report.Report) {
 	if v == nil || a == nil {
 		t.Fatalf("report %v, want video and audio", r)
 	}
-	if v.Codec != "h264" || v.Profile != "Baseline" || v.Width != 768 || v.Height != 320 || v.SequenceHeaders != 1 {
-		t.Errorf("video %v, want h264 Baseline 768x320 with 1 sequence header", r)
+	if v.Codec != "h264" || v.Profile != "Baseline" || v.Width != 854 || v.Height != 480 || v.SequenceHeaders != 1 {
+		t.Errorf("video %v, want h264 Baseline 854x480 with 1 sequence header", r)
 	}
 	if v.Keyframes != 2 || v.Frames != 50 || v.FirstDTS != 0 || v.LastDTS != 1960*time.Millisecond {
 		t.Errorf("video %v, want 2 keyframes, 50 frames from 0 to 1.96s", r)

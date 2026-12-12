@@ -44,6 +44,8 @@
 #include <srs_utest_manual_mock.hpp>
 #include <srs_utest_manual_protocol.hpp>
 
+#include <st.h>
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -2495,8 +2497,9 @@ VOID TEST(ProtocolRtmpConnTest, OriginResetAfterCreateStream_PlayAndPublishFail)
         SrsBasicRtmpClient sdk(origin.rtmp_url("livestream"), 3 * SRS_UTIME_SECONDS, 3 * SRS_UTIME_SECONDS);
         HELPER_ASSERT_SUCCESS(sdk.connect());
 
-        // Let the reset reach the client.
-        srs_usleep(origin.reset_delay_ + 10 * SRS_UTIME_MILLISECONDS);
+        // Wait until the reset reaches the client's socket: loopback delivers it from a kernel
+        // thread, so it may come after the write when this process stalls past the origin's delay.
+        ASSERT_EQ(0, st_netfd_poll((st_netfd_t)sdk.transport_->stfd_, POLLIN, 3 * SRS_UTIME_SECONDS));
 
         string stream;
         if (is_play) {

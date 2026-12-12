@@ -112,7 +112,7 @@ func TestVideoSize(t *testing.T) {
 }
 
 // TestVideoSizeOfTheMedia reads the size of each FLV test file's sequence
-// header: the source's 768x320.
+// header: the source's 854x480.
 func TestVideoSizeOfTheMedia(t *testing.T) {
 	for _, name := range []string{H264HighAAC, H264BaselineAAC, HEVCAAC, H264Only, H264HighMP3} {
 		t.Run(name, func(t *testing.T) {
@@ -143,8 +143,8 @@ func TestVideoSizeOfTheMedia(t *testing.T) {
 					continue
 				}
 				w, h, err := VideoSize(v.Codec, v.Payload)
-				if err != nil || w != 768 || h != 320 {
-					t.Errorf("size %vx%v %v, want 768x320", w, h, err)
+				if err != nil || w != 854 || h != 480 {
+					t.Errorf("size %vx%v %v, want 854x480", w, h, err)
 				}
 				return
 			}
@@ -153,7 +153,7 @@ func TestVideoSizeOfTheMedia(t *testing.T) {
 }
 
 // TestAV1SequenceSize reads the sequence header OBU in the av1C of the AV1
-// test file: Main, 768x320.
+// test file: Main, 854x480.
 func TestAV1SequenceSize(t *testing.T) {
 	f, err := os.Open(Path(t, AV1Opus))
 	if err != nil {
@@ -188,8 +188,8 @@ func TestAV1SequenceSize(t *testing.T) {
 		}
 	}
 	profile, w, h, err := AV1SequenceSize(obu[head : head+size])
-	if err != nil || profile != "Main" || w != 768 || h != 320 {
-		t.Errorf("AV1 sequence header: %v %vx%v %v, want Main 768x320", profile, w, h, err)
+	if err != nil || profile != "Main" || w != 854 || h != 480 {
+		t.Errorf("AV1 sequence header: %v %vx%v %v, want Main 854x480", profile, w, h, err)
 	}
 	if _, _, _, err := AV1SequenceSize(obu[head : head+2]); err == nil {
 		t.Errorf("a cut sequence header has a size, want an error")

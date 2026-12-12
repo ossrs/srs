@@ -16,9 +16,9 @@
 #include <srs_app_http_api.hpp>
 #include <srs_app_http_conn.hpp>
 #include <srs_app_http_hooks.hpp>
+#include <srs_app_http_source.hpp>
 #include <srs_app_http_static.hpp>
 #include <srs_app_http_stream.hpp>
-#include <srs_app_edge.hpp>
 #include <srs_app_rtmp_conn.hpp>
 #include <srs_app_rtmp_source.hpp>
 #include <srs_app_security.hpp>
@@ -45,6 +45,7 @@
 #include <srs_utest_ai19.hpp>
 #include <srs_utest_ai23.hpp>
 #include <srs_utest_ai34.hpp>
+#include <srs_utest_ai54.hpp>
 #include <srs_utest_ai36.hpp>
 #include <srs_utest_ai40.hpp>
 #include <srs_utest_ai42.hpp>
@@ -81,7 +82,7 @@ VOID TEST(AppForwardTest, PublishFailsWhenNoCoroutineCanBeCreatedForForwarder)
 
     SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
     SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
-    SrsUniquePtr<MockLiveSourceForOriginHub> source(new MockLiveSourceForOriginHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
     SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
 
     std::vector<std::string> destinations;
@@ -3497,7 +3498,7 @@ VOID TEST(AppHttpHooksTest, HlsNotifyUrlWithoutSchema_NotifyFails)
     EXPECT_TRUE(cdn.request_.empty()) << cdn.request_;
 }
 
-// An edge's player asks an origin of a cluster for a stream it does not have, so the origin asks its coworkers,
+// A player asks an origin of a cluster for a stream it does not have, so the origin asks its coworkers,
 // through the server's own HTTP hooks, which origin has it, and redirects the player there.
 class HooksUtestClusterOrigin
 {
@@ -3532,7 +3533,7 @@ public:
 public:
     srs_error_t redirect()
     {
-        SrsSharedPtr<SrsLiveSource> source(new MockLiveSource());
+        SrsSharedPtr<SrsRtmpSource> source(new MockRtmpSource());
         return conn_->redirect_to_origin_cluster(source);
     }
 };
@@ -4094,21 +4095,25 @@ public:
 };
 
 // The HTTP server of an SRS that remuxes its RTMP streams to HTTP, made as SrsServer makes it, with the config loaded
-// from the test's text, and its own live sources and stream API registry for the scope of a test. An encoder publishes
-// and unpublishes through its live source, which asks the server to mount and unmount its HTTP stream, as SrsServer
-// does, and its messages go into the live source.
-class HttpStreamUtestServer : public ISrsLiveSourceHandler
+// from the test's text, and its own RTMP sources and stream API registry for the scope of a test. An encoder publishes
+// and unpublishes through its RTMP source, which asks the server to mount and unmount its HTTP stream, as SrsServer
+// does, and its messages go into the RTMP source.
+class HttpStreamUtestServer : public ISrsRtmpSourceHandler, public ISrsHttpSourceHandler
 {
 public:
     MockSrsConfig conf_;
     SrsStatistic stat_;
-    SrsLiveSourceManager sources_;
+    SrsOriginHubManager origin_hubs_;
+    SrsRtmpSourceManager sources_;
+    SrsHttpSourceManager http_sources_;
     SrsHttpServer *server_;
     HttpStreamUtestRequest req_;
 
 private:
     SrsConfig *saved_config_;
-    SrsLiveSourceManager *saved_sources_;
+    SrsRtmpSourceManager *saved_sources_;
+    SrsHttpSourceManager *saved_http_sources_;
+    SrsOriginHubManager *saved_origin_hubs_;
     SrsStatistic *saved_stat_;
 
 public:
@@ -4119,17 +4124,23 @@ public:
         stat_.server_id_ = "vid-utest-server";
 
         saved_config_ = _srs_config;
-        saved_sources_ = _srs_sources;
+        saved_sources_ = _srs_rtmp_sources;
+        saved_http_sources_ = _srs_http_sources;
+        saved_origin_hubs_ = _srs_origin_hubs;
         saved_stat_ = _srs_stat;
         _srs_config = &conf_;
-        _srs_sources = &sources_;
+        _srs_rtmp_sources = &sources_;
+        _srs_http_sources = &http_sources_;
+        _srs_origin_hubs = &origin_hubs_;
         _srs_stat = &stat_;
     }
     virtual ~HttpStreamUtestServer()
     {
         srs_freep(server_);
         _srs_config = saved_config_;
-        _srs_sources = saved_sources_;
+        _srs_rtmp_sources = saved_sources_;
+        _srs_http_sources = saved_http_sources_;
+        _srs_origin_hubs = saved_origin_hubs_;
         _srs_stat = saved_stat_;
     }
 
@@ -4166,40 +4177,54 @@ public:
     {
         return server_->http_mount(r);
     }
-    // The server unmounts an HTTP stream, as the source's on_unpublish asks it, or a stream that its player mounted, as
-    // on an edge, and the teardown starts.
+    // The server unmounts an HTTP stream, as the source's on_unpublish asks it, or a stream that its player mounted,
+    // and the teardown starts.
     void unmount(ISrsRequest *r)
     {
         server_->http_unmount(r);
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     }
-    SrsSharedPtr<SrsLiveSource> source(ISrsRequest *r = NULL)
+    SrsSharedPtr<SrsRtmpSource> source(ISrsRequest *r = NULL)
     {
-        SrsSharedPtr<SrsLiveSource> source;
+        SrsSharedPtr<SrsRtmpSource> source;
         srs_error_t err = sources_.fetch_or_create(r ? r : &req_, source);
         EXPECT_TRUE(err == srs_success) << srs_error_desc(err);
         srs_freep(err);
         source->handler_ = this;
+
+        SrsSharedPtr<SrsHttpSource> http_source;
+        err = http_sources_.fetch_or_create(r ? r : &req_, http_source);
+        EXPECT_TRUE(err == srs_success) << srs_error_desc(err);
+        srs_freep(err);
+        http_source->handler_ = this;
         return source;
     }
-    // Interface ISrsLiveSourceHandler, as SrsServer.
+    // Interface ISrsRtmpSourceHandler, as SrsServer, which has no coworkers here.
     virtual srs_error_t on_publish(ISrsRequest *r)
+    {
+        return srs_success;
+    }
+    virtual void on_unpublish(ISrsRequest *r)
+    {
+    }
+    // Interface ISrsHttpSourceHandler, as SrsServer.
+    virtual srs_error_t http_mount(ISrsRequest *r)
     {
         return server_->http_mount(r);
     }
-    virtual void on_unpublish(ISrsRequest *r)
+    virtual void http_unmount(ISrsRequest *r)
     {
         // A source still publishing when the test ends unpublishes as it is freed, after the server.
         if (server_) {
             server_->http_unmount(r);
         }
     }
-    // The encoder's messages, in order, as the RTMP connection passes them to the live source.
+    // The encoder's messages, in order, as the RTMP connection passes them to the RTMP source.
     srs_error_t send(const HttpStreamUtestBatch &batch)
     {
         srs_error_t err = srs_success;
 
-        SrsSharedPtr<SrsLiveSource> s = source();
+        SrsSharedPtr<SrsRtmpSource> s = source();
         for (int i = 0; i < (int)batch.size(); i++) {
             const HttpStreamUtestFrame &f = batch.at(i);
 
@@ -4622,7 +4647,7 @@ VOID TEST(AppHttpStreamTest, FlvPlayerBeforeEncoder_HeaderGuessedFromFirstMedia)
     server.unpublish();
 }
 
-// The first HTTP player of a stream that is not mounted yet, as on an edge, is matched by the vhost's mount template,
+// The first HTTP player of a stream that is not mounted yet is matched by the vhost's mount template,
 // which mounts the stream. A request the template does not match is left to the static files: no extension, a vhost
 // that is disabled or has no http_remux, another extension than the mount's, a path shorter than the mount, or a longer
 // one when the mount has no [app]. A mounted stream is then matched by its own mount.
@@ -4685,21 +4710,29 @@ VOID TEST(AppHttpStreamTest, PlayerOfUnmountedStream_MatchedByMountTemplate)
 }
 
 // The socket of an HTTP-FLV player that still plays when its encoder unpublishes: at its first wait the encoder
-// unpublishes, and the teardown of the stream, which waits for this player to leave, kicks it. Meanwhile, new players
-// ask for the stream, before and after the operator disables http_remux and reloads.
-class HttpStreamUtestTeardownPlayerSocket : public HttpStreamUtestPlayerSocket
+// unpublishes, and new players ask for the stream, before and after the operator disables http_remux and reloads. The
+// player waits once more, as it still plays, then closes.
+class HttpStreamUtestUnpublishPlayerSocket : public HttpStreamUtestPlayerSocket
 {
 public:
+    ISrsHttpHandler *mounted_;
     srs_error_t new_player_err_;
+    ISrsHttpHandler *new_player_;
     srs_error_t after_reload_err_;
+    ISrsHttpHandler *after_reload_;
+    bool played_after_unpublish_;
 
 public:
-    HttpStreamUtestTeardownPlayerSocket(HttpStreamUtestServer *server) : HttpStreamUtestPlayerSocket(server)
+    HttpStreamUtestUnpublishPlayerSocket(HttpStreamUtestServer *server) : HttpStreamUtestPlayerSocket(server)
     {
+        mounted_ = NULL;
         new_player_err_ = srs_success;
+        new_player_ = NULL;
         after_reload_err_ = srs_success;
+        after_reload_ = NULL;
+        played_after_unpublish_ = false;
     }
-    virtual ~HttpStreamUtestTeardownPlayerSocket()
+    virtual ~HttpStreamUtestUnpublishPlayerSocket()
     {
         srs_freep(new_player_err_);
         srs_freep(after_reload_err_);
@@ -4709,26 +4742,27 @@ public:
     virtual bool on_wait(int n)
     {
         if (n > 0) {
+            played_after_unpublish_ = true;
             return false;
         }
 
         server_->unpublish();
-
-        ISrsHttpHandler *h = NULL;
-        new_player_err_ = server_->match("http://127.0.0.1/live/livestream.flv", &h);
+        mounted_ = server_->mounted(server_->req_.get_stream_url());
+        new_player_err_ = server_->match("http://127.0.0.1/live/livestream.flv", &new_player_);
 
         srs_error_t err = server_->conf_.mock_parse(string(_MIN_OK_CONF) + "vhost __defaultVhost__ { http_remux { enabled off; } }");
         EXPECT_TRUE(err == srs_success) << srs_error_desc(err);
         srs_freep(err);
-        after_reload_err_ = server_->match("http://127.0.0.1/live/livestream.flv", &h);
+        after_reload_err_ = server_->match("http://127.0.0.1/live/livestream.flv", &after_reload_);
         return true;
     }
 };
 
-// An encoder unpublishes while an HTTP-FLV player still plays its stream. The teardown kicks the player and waits for
-// it to leave. A new player of the stream meanwhile is refused, as the stream is disposing; after the operator disables
-// http_remux and reloads, it is refused as disabled. Once the player left, the stream is unmounted.
-VOID TEST(AppHttpStreamTest, NewPlayerDuringTeardown_Refused)
+// An encoder unpublishes while an HTTP-FLV player plays its stream. The player is not kicked: it plays on, waiting
+// for the next publish, as an RTMP player does. A new player of the stream meanwhile is matched to the stream's mount,
+// as is one after the operator disables http_remux and reloads, as for a stream that is published. Once the player
+// left, the stream is unmounted.
+VOID TEST(AppHttpStreamTest, NewPlayerWhileUnpublished_Matched)
 {
     srs_error_t err;
 
@@ -4737,25 +4771,27 @@ VOID TEST(AppHttpStreamTest, NewPlayerDuringTeardown_Refused)
     HELPER_ASSERT_SUCCESS(server.publish());
     HELPER_ASSERT_SUCCESS(server.send(hstream_gop()));
 
-    HttpStreamUtestTeardownPlayerSocket *io = new HttpStreamUtestTeardownPlayerSocket(&server);
+    HttpStreamUtestUnpublishPlayerSocket *io = new HttpStreamUtestUnpublishPlayerSocket(&server);
     if (true) {
         HttpStreamUtestPlayer player(&server, "/live/livestream.flv", io);
         string reply = player.play();
         EXPECT_STREQ("HTTP/1.1 200 OK", hstream_status(reply).c_str());
         EXPECT_EQ("FLV", hstream_body(reply).substr(0, 3));
+        EXPECT_TRUE(io->played_after_unpublish_);
 
-        EXPECT_EQ(ERROR_STREAM_DISPOSING, srs_error_code(io->new_player_err_)) << srs_error_desc(io->new_player_err_);
-        EXPECT_EQ(ERROR_HTTP_DYNAMIC_MATCH, srs_error_code(io->after_reload_err_)) << srs_error_desc(io->after_reload_err_);
+        ASSERT_TRUE(io->mounted_ != NULL);
+        EXPECT_TRUE(io->new_player_err_ == srs_success) << srs_error_desc(io->new_player_err_);
+        EXPECT_TRUE(io->new_player_ == io->mounted_);
+        EXPECT_TRUE(io->after_reload_err_ == srs_success) << srs_error_desc(io->after_reload_err_);
+        EXPECT_TRUE(io->after_reload_ == io->mounted_);
     }
 
-    // The teardown checks every 100ms whether its player left.
-    srs_usleep(150 * SRS_UTIME_MILLISECONDS);
+    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
     EXPECT_TRUE(server.streams()->streamHandlers_.empty());
 }
 
-// The socket of an HTTP-FLV player that still plays when its encoder unpublishes: at its first wait the encoder
-// unpublishes, then publishes again at once, which is refused while the teardown waits for this player, and the refused
-// publish is released, as the RTMP connection releases it.
+// The socket of an HTTP-FLV player that still plays when its encoder reconnects: at its first wait the encoder
+// unpublishes, publishes again at once and sends its batch, a new GOP. The player waits once more, then closes.
 class HttpStreamUtestRepublishPlayerSocket : public HttpStreamUtestPlayerSocket
 {
 public:
@@ -4776,22 +4812,20 @@ public:
 public:
     virtual bool on_wait(int n)
     {
-        if (n > 0) {
-            return false;
+        if (n == 0) {
+            server_->unpublish();
+            republish_err_ = server_->publish();
+            nb_teardowns_ = (int)server_->streams()->destroyers_.size();
         }
 
-        server_->unpublish();
-        republish_err_ = server_->publish();
-        server_->unpublish();
-        nb_teardowns_ = (int)server_->streams()->destroyers_.size();
-        return true;
+        return HttpStreamUtestPlayerSocket::on_wait(n);
     }
 };
 
-// An encoder reconnects while an HTTP-FLV player of its stream has not left yet. The publish is refused while the
-// teardown of the stream waits for the player, and the release of the refused publish starts no second teardown. Once
-// the player left, the encoder publishes again; a later unpublish frees the teardowns that are done.
-VOID TEST(AppHttpStreamTest, EncoderRepublishesDuringTeardown_RefusedThenPublishesAgain)
+// An encoder reconnects while an HTTP-FLV player plays its stream. The publish is accepted at once, with no teardown,
+// on the mount the player still plays, and the player gets the new publish, from its sequence headers. Once the
+// player left, the stream is still published, so it stays mounted until its encoder unpublishes.
+VOID TEST(AppHttpStreamTest, EncoderRepublishesWhilePlayerPlays_PlayerGetsNewPublish)
 {
     srs_error_t err;
 
@@ -4801,26 +4835,75 @@ VOID TEST(AppHttpStreamTest, EncoderRepublishesDuringTeardown_RefusedThenPublish
     HELPER_ASSERT_SUCCESS(server.send(hstream_gop()));
 
     HttpStreamUtestRepublishPlayerSocket *io = new HttpStreamUtestRepublishPlayerSocket(&server);
+    io->batches_.push_back(hstream_gop());
     if (true) {
         HttpStreamUtestPlayer player(&server, "/live/livestream.flv", io);
-        player.play();
-        EXPECT_EQ(ERROR_STREAM_DISPOSING, srs_error_code(io->republish_err_)) << srs_error_desc(io->republish_err_);
-        EXPECT_EQ(1, io->nb_teardowns_);
+        string flv = hstream_body(player.play());
+        EXPECT_TRUE(io->republish_err_ == srs_success) << srs_error_desc(io->republish_err_);
+        EXPECT_EQ(0, io->nb_teardowns_);
+
+        string sh((const char *)hstream_avc_sh, sizeof(hstream_avc_sh));
+        size_t first = flv.find(sh);
+        ASSERT_NE(string::npos, first);
+        EXPECT_NE(string::npos, flv.find(sh, first + sh.size()));
     }
 
-    srs_usleep(150 * SRS_UTIME_MILLISECONDS);
-    EXPECT_TRUE(server.streams()->streamHandlers_.empty());
+    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(1, (int)server.streams()->streamHandlers_.size());
 
-    // The encoder publishes again, and unpublishes: the teardown that is done is freed.
-    HELPER_EXPECT_SUCCESS(server.publish());
     server.unpublish();
     EXPECT_EQ(1, (int)server.streams()->destroyers_.size());
     EXPECT_TRUE(server.streams()->streamHandlers_.empty());
 }
 
+// An audio-only stream, as a radio publishes it: the AAC sequence header and two frames.
+static HttpStreamUtestBatch hstream_audio()
+{
+    HttpStreamUtestBatch audio;
+    audio.push_back(HSTREAM_FRAME('a', 0, hstream_aac_sh));
+    audio.push_back(HSTREAM_FRAME('a', 0, hstream_aac_frame));
+    audio.push_back(HSTREAM_FRAME('a', 23, hstream_aac_frame));
+    return audio;
+}
+
+// An AAC stream with fast_cache keeps the last seconds of its audio for a player that joins. Its encoder stops while a
+// player plays, so the stream stays mounted for that player. A player that joins then gets no audio of the ended
+// publish: neither what the cache took, nor what the cache had yet to take from the stream when the encoder stopped.
+VOID TEST(AppHttpStreamTest, EncoderStopsWhileAacPlayerPlays_NewPlayerGetsNoOldAudio)
+{
+    srs_error_t err;
+
+    HttpStreamUtestServer server;
+    HELPER_ASSERT_SUCCESS(server.start(HSTREAM_VHOST("fast_cache 30; mount [vhost]/[app]/[stream].aac;")));
+    HELPER_ASSERT_SUCCESS(server.publish());
+    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+
+    // The cache takes the audio at its next poll of the stream, every 500ms.
+    HELPER_ASSERT_SUCCESS(server.send(hstream_audio()));
+    srs_usleep(600 * SRS_UTIME_MILLISECONDS);
+    HELPER_ASSERT_SUCCESS(server.send(hstream_audio()));
+
+    SrsLiveStream *stream = dynamic_cast<SrsLiveStream *>(server.mounted(server.req_.get_stream_url()));
+    ASSERT_TRUE(stream != NULL);
+    MockExpire player;
+    stream->viewers_.push_back(&player);
+    server.unpublish();
+    srs_usleep(600 * SRS_UTIME_MILLISECONDS);
+
+    if (true) {
+        HttpStreamUtestPlayer late(&server, "/live/livestream.aac");
+        EXPECT_EQ(0, (int)hstream_body(late.play()).size());
+    }
+
+    stream->viewers_.clear();
+    HELPER_ASSERT_SUCCESS(server.publish());
+    server.unpublish();
+    EXPECT_TRUE(server.streams()->streamHandlers_.empty());
+}
+
 // The operator mounts http_remux with an extension SRS cannot remux to, such as .mp4. The config is accepted and the
 // stream is mounted when it is published, but its player is refused: the connection is closed with no reply, and the
-// stream API drops it. On an edge, a player of a stream that is not mounted yet is not matched by such a mount.
+// stream API drops it. A player of a stream that is not mounted yet is not matched by such a mount.
 VOID TEST(AppHttpStreamTest, MountWithUnsupportedExtension_PlayerRefused)
 {
     srs_error_t err;
@@ -4844,35 +4927,6 @@ VOID TEST(AppHttpStreamTest, MountWithUnsupportedExtension_PlayerRefused)
     EXPECT_TRUE(h->is_not_found());
 
     server.unpublish();
-}
-
-// The last player of an edge stream left, and the edge is stopping its pull from the origin, when a new HTTP-FLV player
-// arrives. The edge refuses the new player while it stops: its connection is closed with no reply, and the stream API
-// drops it.
-VOID TEST(AppHttpStreamTest, EdgePlayerWhileEdgeStopsPull_Refused)
-{
-    srs_error_t err;
-
-    HttpStreamUtestServer server;
-    HELPER_ASSERT_SUCCESS(server.start("vhost __defaultVhost__ { cluster { mode remote; origin 127.0.0.1:19350; } "
-                                       "http_remux { enabled on; mount [vhost]/[app]/[stream].flv; } } "));
-
-    SrsSharedPtr<SrsLiveSource> source = server.source();
-    source->play_edge_->state_ = SrsEdgeStateIngestStopping;
-
-    if (true) {
-        HttpStreamUtestPlayer player(&server, "/live/livestream.flv");
-        string reply = player.play();
-        EXPECT_TRUE(reply.empty()) << reply;
-        EXPECT_TRUE(player.manager_.remove_called_);
-    }
-    EXPECT_TRUE(server.stat_.clients_.empty());
-    EXPECT_TRUE(source->consumers_.empty());
-
-    // The player's request mounted the stream, as an edge mounts on demand.
-    EXPECT_TRUE(server.mounted(server.req_.get_stream_url()) != NULL);
-    source->play_edge_->state_ = SrsEdgeStateInit;
-    server.unmount(&server.req_);
 }
 
 // The process is out of memory, so no coroutine can be created. The mount of a publish on a vhost with fast_cache

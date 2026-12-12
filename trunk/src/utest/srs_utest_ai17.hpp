@@ -380,7 +380,6 @@ public:
     std::string dtls_version_;
     bool rtc_server_enabled_;
     bool rtc_enabled_;
-    bool vhost_is_edge_;
     bool rtc_from_rtmp_;
     bool http_hooks_enabled_;
     SrsConfDirective *on_play_directive_;
@@ -394,7 +393,6 @@ public:
     virtual std::string get_rtc_dtls_version(std::string vhost);
     virtual bool get_rtc_server_enabled();
     virtual bool get_rtc_enabled(std::string vhost);
-    virtual bool get_vhost_is_edge(std::string vhost);
     virtual bool get_rtc_from_rtmp(std::string vhost);
     virtual bool get_vhost_http_hooks_enabled(std::string vhost);
     virtual SrsConfDirective *get_vhost_on_play(std::string vhost);

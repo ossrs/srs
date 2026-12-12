@@ -73,8 +73,8 @@ func TestAnalyzeTheMedia(t *testing.T) {
 			} else if v := r.Video; v == nil {
 				t.Errorf("no video")
 			} else {
-				if v.Codec != w.video || v.Profile != w.profile || v.Width != 768 || v.Height != 320 {
-					t.Errorf("video %v %v %vx%v, want %v %v 768x320", v.Codec, v.Profile, v.Width, v.Height, w.video, w.profile)
+				if v.Codec != w.video || v.Profile != w.profile || v.Width != 854 || v.Height != 480 {
+					t.Errorf("video %v %v %vx%v, want %v %v 854x480", v.Codec, v.Profile, v.Width, v.Height, w.video, w.profile)
 				}
 				if v.SequenceHeaders != 1 || v.Keyframes != media.Duration || v.Frames != media.Duration*media.FPS {
 					t.Errorf("video %v headers %v keyframes %v frames, want 1 %v %v", v.SequenceHeaders, v.Keyframes, v.Frames, media.Duration, media.Duration*media.FPS)
@@ -207,7 +207,7 @@ func TestPlayHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Video.Keyframes != 2 || r.Video.Width != 768 || r.Audio.SampleRate != 44100 {
+	if r.Video.Keyframes != 2 || r.Video.Width != 854 || r.Audio.SampleRate != 44100 {
 		t.Errorf("report %v", r)
 	}
 

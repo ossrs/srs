@@ -19,12 +19,14 @@ class SrsMp3Transmuxer;
 class ISrsFlvTransmuxer;
 class SrsTsTransmuxer;
 class ISrsAppConfig;
-class ISrsLiveSourceManager;
+class ISrsRtmpSourceManager;
+class ISrsHttpSourceManager;
+class SrsHttpSource;
 class ISrsAppFactory;
 class ISrsStatistic;
 class ISrsHttpHooks;
 class ISrsMessageQueue;
-class ISrsLiveConsumer;
+class ISrsMediaConsumer;
 class ISrsTsTransmuxer;
 class ISrsAacTransmuxer;
 class ISrsBufferCache;
@@ -44,7 +46,8 @@ public:
 
 public:
     virtual bool alive() = 0;
-    virtual srs_error_t dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter) = 0;
+    virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter) = 0;
+    virtual void clear() = 0;
     virtual srs_error_t update_auth(ISrsRequest *r) = 0;
 };
 
@@ -54,7 +57,7 @@ class SrsBufferCache : public ISrsCoroutineHandler, public ISrsBufferCache
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     ISrsAppConfig *config_;
-    ISrsLiveSourceManager *live_sources_;
+    ISrsHttpSourceManager *http_sources_;
     ISrsAppFactory *app_factory_;
 
 // clang-format off
@@ -64,6 +67,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     ISrsMessageQueue *queue_;
+    bool stale_;
     ISrsRequest *req_;
     ISrsCoroutine *trd_;
 
@@ -77,7 +81,8 @@ public:
     virtual srs_error_t start();
     virtual void stop();
     virtual bool alive();
-    virtual srs_error_t dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual void clear();
 
 public:
     virtual srs_error_t cycle();
@@ -96,10 +101,10 @@ public:
     virtual srs_error_t write_metadata(int64_t timestamp, char *data, int size) = 0;
 
 public:
-    // The gop cache of SrsLiveSource holds nothing for a pure audio stream, so the AAC and MP3
+    // The gop cache of SrsHttpSource holds nothing for a pure audio stream, so the AAC and MP3
     // encoders use their own cache.
     virtual bool has_cache() = 0;
-    virtual srs_error_t dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter) = 0;
+    virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter) = 0;
 };
 
 class SrsFlvStreamEncoder : public ISrsBufferEncoder
@@ -130,7 +135,7 @@ public:
 
 public:
     virtual bool has_cache();
-    virtual srs_error_t dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
 
 public:
     virtual srs_error_t write_tags(SrsMediaPacket **msgs, int count);
@@ -158,7 +163,7 @@ public:
 
 public:
     virtual bool has_cache();
-    virtual srs_error_t dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
 
 public:
     void set_has_audio(bool v);
@@ -185,7 +190,7 @@ public:
 
 public:
     virtual bool has_cache();
-    virtual srs_error_t dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
 };
 
 class SrsMp3StreamEncoder : public ISrsBufferEncoder
@@ -207,7 +212,7 @@ public:
 
 public:
     virtual bool has_cache();
-    virtual srs_error_t dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
 };
 
 class SrsBufferWriter : public SrsFileWriter
@@ -244,13 +249,23 @@ public:
     virtual bool alive() = 0;
 };
 
+class ISrsLiveStreamHandler
+{
+public:
+    ISrsLiveStreamHandler();
+    virtual ~ISrsLiveStreamHandler();
+
+public:
+    virtual void on_last_viewer_left(ISrsLiveStream *stream) = 0;
+};
+
 // TODO: FIXME: Rename to SrsHttpLive
 class SrsLiveStream : public ISrsLiveStream
 {
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     ISrsAppConfig *config_;
-    ISrsLiveSourceManager *live_sources_;
+    ISrsHttpSourceManager *http_sources_;
     ISrsStatistic *stat_;
     ISrsHttpHooks *hooks_;
 
@@ -258,11 +273,12 @@ SRS_DECLARE_PRIVATE: // clang-format on
 SRS_DECLARE_PRIVATE: // clang-format on
     ISrsRequest *req_;
     ISrsBufferCache *cache_;
+    ISrsLiveStreamHandler *handler_;
     ISrsSecurity *security_;
     std::vector<ISrsExpire *> viewers_;
 
 public:
-    SrsLiveStream(ISrsRequest *r, ISrsBufferCache *c);
+    SrsLiveStream(ISrsRequest *r, ISrsBufferCache *c, ISrsLiveStreamHandler *h);
     virtual ~SrsLiveStream();
     virtual srs_error_t update_auth(ISrsRequest *r);
 
@@ -281,7 +297,7 @@ public:
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    virtual srs_error_t do_serve_http(SrsLiveSource *source, ISrsLiveConsumer *consumer, ISrsHttpResponseWriter *w, ISrsHttpMessage *r);
+    virtual srs_error_t do_serve_http(SrsHttpSource *source, ISrsMediaConsumer *consumer, ISrsHttpResponseWriter *w, ISrsHttpMessage *r);
     virtual srs_error_t http_hooks_on_play(ISrsHttpMessage *r, SrsRtmpConnType type);
     virtual void http_hooks_on_stop(ISrsHttpMessage *r, SrsRtmpConnType type);
     virtual srs_error_t streaming_send_messages(ISrsBufferEncoder *enc, SrsMediaPacket **msgs, int nb_msgs);
@@ -305,6 +321,7 @@ public:
     ISrsLiveStream *stream_;
     ISrsBufferCache *cache_;
 
+    bool unpublished_;
     bool disposing_;
 
     SrsLiveEntry(std::string m);
@@ -331,7 +348,7 @@ public:
 };
 
 // TODO: Support multiple stream.
-class SrsHttpStreamServer : public ISrsHttpStreamServer
+class SrsHttpStreamServer : public ISrsHttpStreamServer, public ISrsLiveStreamHandler
 {
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -362,10 +379,14 @@ public:
     virtual void http_unmount(ISrsRequest *r);
 
 public:
+    virtual void on_last_viewer_left(ISrsLiveStream *stream);
+
+public:
     virtual srs_error_t dynamic_match(ISrsHttpMessage *request, ISrsHttpHandler **ph);
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
+    virtual void tear_down(std::string sid, SrsLiveEntry *entry);
     virtual srs_error_t initialize_flv_streaming();
     virtual srs_error_t initialize_flv_entry(std::string vhost);
 };

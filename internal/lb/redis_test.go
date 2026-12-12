@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -43,6 +44,17 @@ func stringOK(b []byte) *redis.StringCmd {
 func stringErr(err error) *redis.StringCmd {
 	c := redis.NewStringCmd(context.Background())
 	c.SetErr(err)
+	return c
+}
+
+// evalCmd returns a *redis.Cmd that resolves to the given integer, or to the error.
+func evalCmd(val int64, err error) *redis.Cmd {
+	c := redis.NewCmd(context.Background())
+	if err != nil {
+		c.SetErr(err)
+	} else {
+		c.SetVal(val)
+	}
 	return c
 }
 
@@ -375,7 +387,7 @@ func TestRedisLB_Pick_StickyHit(t *testing.T) {
 		case serverKey:
 			return stringOK(serverJSON)
 		}
-		return stringErr(fmt.Errorf("nil"))
+		return stringErr(redis.Nil)
 	}
 
 	got, err := lb.Pick(context.Background(), "url1")
@@ -399,7 +411,7 @@ func TestRedisLB_Pick_StickyBadJSON(t *testing.T) {
 		case "srv-key":
 			return stringOK([]byte("not-json"))
 		}
-		return stringErr(fmt.Errorf("nil"))
+		return stringErr(redis.Nil)
 	}
 
 	_, err := lb.Pick(context.Background(), "url1")
@@ -411,7 +423,7 @@ func TestRedisLB_Pick_StickyBadJSON(t *testing.T) {
 func TestRedisLB_Pick_NoServersAvailable(t *testing.T) {
 	fake := &redisclientfakes.FakeRedisClient{}
 	// Sticky miss + server list missing.
-	fake.GetReturns(stringErr(fmt.Errorf("nil")))
+	fake.GetReturns(stringErr(redis.Nil))
 	lb := newRedisLB(fake)
 	_, err := lb.Pick(context.Background(), "url1")
 	if err == nil || !strings.Contains(err.Error(), "no server available") {
@@ -425,7 +437,7 @@ func TestRedisLB_Pick_BadServerListJSON(t *testing.T) {
 		if strings.HasSuffix(key, "all-servers") {
 			return stringOK([]byte("not-json"))
 		}
-		return stringErr(fmt.Errorf("nil"))
+		return stringErr(redis.Nil)
 	}
 	lb := newRedisLB(fake)
 	_, err := lb.Pick(context.Background(), "url1")
@@ -447,7 +459,7 @@ func TestRedisLB_Pick_AllProbesFail(t *testing.T) {
 		if key == "srv-key" {
 			return stringOK(nil)
 		}
-		return stringErr(fmt.Errorf("nil"))
+		return stringErr(redis.Nil)
 	}
 	lb := newRedisLB(fake)
 	_, err := lb.Pick(context.Background(), "url1")
@@ -461,7 +473,7 @@ func TestRedisLB_Pick_ScanSuccess(t *testing.T) {
 	serverJSON, _ := json.Marshal(server)
 
 	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturns(statusCmd(nil))
+	fake.EvalReturns(evalCmd(1, nil))
 	lb := newRedisLB(fake)
 	serverKey := lb.redisKeyServer(server.ID())
 
@@ -474,7 +486,7 @@ func TestRedisLB_Pick_ScanSuccess(t *testing.T) {
 			return stringOK(serverJSON)
 		}
 		// Sticky lookup for the URL key misses.
-		return stringErr(fmt.Errorf("nil"))
+		return stringErr(redis.Nil)
 	}
 
 	got, err := lb.Pick(context.Background(), "url1")
@@ -484,9 +496,11 @@ func TestRedisLB_Pick_ScanSuccess(t *testing.T) {
 	if got.ID() != server.ID() {
 		t.Fatalf("Pick returned %v", got)
 	}
-	// Pick should also store the picked-mapping.
-	if fake.SetCallCount() != 1 {
-		t.Fatalf("expected 1 Set call to store picked mapping, got %d", fake.SetCallCount())
+	if fake.EvalCallCount() != 1 {
+		t.Fatalf("stored the pick %d times, want once", fake.EvalCallCount())
+	}
+	if _, _, keys, args := fake.EvalArgsForCall(0); len(keys) != 1 || keys[0] != lb.redisKeyURL("url1") || len(args) != 2 || args[0] != "" || args[1] != serverKey {
+		t.Fatalf("stored the pick with keys %v and args %v, want %v replacing no pick by %v", keys, args, lb.redisKeyURL("url1"), serverKey)
 	}
 }
 
@@ -500,7 +514,7 @@ func TestRedisLB_Pick_ScanBadJSON(t *testing.T) {
 		if key == "srv-key" {
 			return stringOK([]byte("not-json"))
 		}
-		return stringErr(fmt.Errorf("nil"))
+		return stringErr(redis.Nil)
 	}
 	lb := newRedisLB(fake)
 	_, err := lb.Pick(context.Background(), "url1")
@@ -514,7 +528,7 @@ func TestRedisLB_Pick_StoreMappingFails(t *testing.T) {
 	serverJSON, _ := json.Marshal(server)
 
 	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturns(statusCmd(fmt.Errorf("set failed")))
+	fake.EvalReturns(evalCmd(0, fmt.Errorf("set failed")))
 	lb := newRedisLB(fake)
 	serverKey := lb.redisKeyServer(server.ID())
 
@@ -526,167 +540,12 @@ func TestRedisLB_Pick_StoreMappingFails(t *testing.T) {
 		if key == serverKey {
 			return stringOK(serverJSON)
 		}
-		return stringErr(fmt.Errorf("nil"))
+		return stringErr(redis.Nil)
 	}
 
 	_, err := lb.Pick(context.Background(), "url1")
 	if err == nil || !strings.Contains(err.Error(), "set failed") {
 		t.Fatalf("expected set-mapping error, got %v", err)
-	}
-}
-
-// ----------------------------------------------------------------------------
-// LoadHLSBySPBHID and LoadWebRTCByUfrag — symmetric behavior.
-// ----------------------------------------------------------------------------
-
-func TestRedisLB_LoadHLSBySPBHID_GetFails(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.GetReturns(stringErr(fmt.Errorf("nil")))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadHLSBySPBHID(context.Background(), "abc")
-	if err == nil || !strings.Contains(err.Error(), "get key=") {
-		t.Fatalf("expected get error, got %v", err)
-	}
-}
-
-func TestRedisLB_LoadHLSBySPBHID_BadJSON(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.GetReturns(stringOK([]byte("not-json")))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadHLSBySPBHID(context.Background(), "abc")
-	if err == nil || !strings.Contains(err.Error(), "unmarshal") {
-		t.Fatalf("expected unmarshal error, got %v", err)
-	}
-}
-
-func TestRedisLB_LoadHLSBySPBHID_InterfaceLimitation(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.GetReturns(stringOK([]byte(`{"foo":"bar"}`)))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadHLSBySPBHID(context.Background(), "abc")
-	if err == nil || !strings.Contains(err.Error(), "cannot deserialize") {
-		t.Fatalf("expected interface limitation error, got %v", err)
-	}
-}
-
-func TestRedisLB_LoadWebRTCByUfrag_GetFails(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.GetReturns(stringErr(fmt.Errorf("nil")))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadWebRTCByUfrag(context.Background(), "u")
-	if err == nil || !strings.Contains(err.Error(), "get key=") {
-		t.Fatalf("expected get error, got %v", err)
-	}
-}
-
-func TestRedisLB_LoadWebRTCByUfrag_BadJSON(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.GetReturns(stringOK([]byte("not-json")))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadWebRTCByUfrag(context.Background(), "u")
-	if err == nil || !strings.Contains(err.Error(), "unmarshal") {
-		t.Fatalf("expected unmarshal error, got %v", err)
-	}
-}
-
-func TestRedisLB_LoadWebRTCByUfrag_InterfaceLimitation(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.GetReturns(stringOK([]byte(`{"foo":"bar"}`)))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadWebRTCByUfrag(context.Background(), "u")
-	if err == nil || !strings.Contains(err.Error(), "cannot deserialize") {
-		t.Fatalf("expected interface limitation error, got %v", err)
-	}
-}
-
-// ----------------------------------------------------------------------------
-// LoadOrStoreHLS and StoreWebRTC.
-// ----------------------------------------------------------------------------
-
-func TestRedisLB_LoadOrStoreHLS_Success(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturns(statusCmd(nil))
-	lb := newRedisLB(fake)
-
-	hls := &stubHLS{spbhid: "abc"}
-	got, err := lb.LoadOrStoreHLS(context.Background(), "url1", hls)
-	if err != nil {
-		t.Fatalf("LoadOrStoreHLS: %v", err)
-	}
-	if got != hls {
-		t.Fatalf("got %v, want input back", got)
-	}
-	if fake.SetCallCount() != 2 {
-		t.Fatalf("expected 2 Set calls (URL + SPBHID), got %d", fake.SetCallCount())
-	}
-}
-
-func TestRedisLB_LoadOrStoreHLS_FirstSetFails(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturns(statusCmd(fmt.Errorf("boom")))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadOrStoreHLS(context.Background(), "url1", &stubHLS{spbhid: "abc"})
-	if err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Fatalf("expected error, got %v", err)
-	}
-}
-
-func TestRedisLB_LoadOrStoreHLS_SecondSetFails(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturnsOnCall(0, statusCmd(nil))
-	fake.SetReturnsOnCall(1, statusCmd(fmt.Errorf("second boom")))
-	lb := newRedisLB(fake)
-	_, err := lb.LoadOrStoreHLS(context.Background(), "url1", &stubHLS{spbhid: "abc"})
-	if err == nil || !strings.Contains(err.Error(), "second boom") {
-		t.Fatalf("expected error, got %v", err)
-	}
-}
-
-func TestRedisLB_StoreWebRTC_Success(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturns(statusCmd(nil))
-	lb := newRedisLB(fake)
-	if err := lb.StoreWebRTC(context.Background(), "url1", &stubRTC{ufrag: "u"}); err != nil {
-		t.Fatalf("StoreWebRTC: %v", err)
-	}
-	if fake.SetCallCount() != 2 {
-		t.Fatalf("expected 2 Set calls (URL + Ufrag), got %d", fake.SetCallCount())
-	}
-}
-
-// Other proxies find a WebRTC session in Redis for as long as it lives.
-func TestRedisLB_StoreWebRTC_UsesRTCSessionTTL(t *testing.T) {
-	for _, tt := range []struct {
-		value string
-		want  time.Duration
-	}{
-		{value: "", want: 120 * time.Second},
-		{value: "10s", want: 10 * time.Second},
-	} {
-		fake := &redisclientfakes.FakeRedisClient{}
-		fake.PingReturns(statusCmd(nil))
-		fake.SetReturns(statusCmd(nil))
-		env := &envfakes.FakeProxyEnvironment{}
-		env.RedisDBReturns("0")
-		env.RTCSessionTTLReturns(tt.value)
-		lb := withFakeClient(env, fake)
-		if err := lb.Initialize(context.Background()); err != nil {
-			t.Fatalf("Initialize: %v", err)
-		}
-		before := fake.SetCallCount()
-
-		if err := lb.StoreWebRTC(context.Background(), "url1", &stubRTC{ufrag: "u"}); err != nil {
-			t.Fatalf("StoreWebRTC: %v", err)
-		}
-		if got := fake.SetCallCount() - before; got != 2 {
-			t.Fatalf("PROXY_RTC_SESSION_TTL=%q: %d Set calls, want 2", tt.value, got)
-		}
-		for i := before; i < before+2; i++ {
-			_, key, _, ttl := fake.SetArgsForCall(i)
-			if ttl != tt.want {
-				t.Fatalf("PROXY_RTC_SESSION_TTL=%q: key %v TTL = %v, want %v", tt.value, key, ttl, tt.want)
-			}
-		}
 	}
 }
 
@@ -698,27 +557,6 @@ func TestRedisLB_Initialize_InvalidRTCSessionTTL(t *testing.T) {
 	err := lb.Initialize(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "PROXY_RTC_SESSION_TTL") {
 		t.Fatalf("Initialize: err = %v, want a configuration error", err)
-	}
-}
-
-func TestRedisLB_StoreWebRTC_FirstSetFails(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturns(statusCmd(fmt.Errorf("boom")))
-	lb := newRedisLB(fake)
-	err := lb.StoreWebRTC(context.Background(), "url1", &stubRTC{ufrag: "u"})
-	if err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Fatalf("expected error, got %v", err)
-	}
-}
-
-func TestRedisLB_StoreWebRTC_SecondSetFails(t *testing.T) {
-	fake := &redisclientfakes.FakeRedisClient{}
-	fake.SetReturnsOnCall(0, statusCmd(nil))
-	fake.SetReturnsOnCall(1, statusCmd(fmt.Errorf("second boom")))
-	lb := newRedisLB(fake)
-	err := lb.StoreWebRTC(context.Background(), "url1", &stubRTC{ufrag: "u"})
-	if err == nil || !strings.Contains(err.Error(), "second boom") {
-		t.Fatalf("expected error, got %v", err)
 	}
 }
 
@@ -742,9 +580,6 @@ func TestRedisLB_KeyHelpers(t *testing.T) {
 				got, want string
 			}{
 				{lb.redisKeyUfrag("u"), tc.wantPrefix + "srs-proxy-ufrag:u"},
-				{lb.redisKeyRTC("url"), tc.wantPrefix + "srs-proxy-rtc:url"},
-				{lb.redisKeySPBHID("s"), tc.wantPrefix + "srs-proxy-spbhid:s"},
-				{lb.redisKeyHLS("url"), tc.wantPrefix + "srs-proxy-hls:url"},
 				{lb.redisKeyURL("url"), tc.wantPrefix + "srs-proxy-url:url"},
 				{lb.redisKeyServer("id"), tc.wantPrefix + "srs-proxy-server:id"},
 				{lb.redisKeyServers(), tc.wantPrefix + "srs-proxy-all-servers"},
@@ -754,5 +589,270 @@ func TestRedisLB_KeyHelpers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// ----------------------------------------------------------------------------
+// Pick past the TTL and Repick.
+// ----------------------------------------------------------------------------
+
+// fakeRedisStore is a Redis key space for the pick tests: a key that Redis expired is a key
+// that is not in the map.
+type fakeRedisStore struct {
+	lock sync.Mutex
+	keys map[string]string
+}
+
+// newPickLB returns a Redis load balancer on a fake key space that lists the origins and holds
+// the keys of the live ones.
+func newPickLB(t *testing.T, live []*OriginServer, listed ...*OriginServer) (*redisLoadBalancer, *fakeRedisStore, *redisclientfakes.FakeRedisClient) {
+	store := &fakeRedisStore{keys: map[string]string{}}
+	fake := &redisclientfakes.FakeRedisClient{}
+	fake.GetStub = func(ctx context.Context, key string) *redis.StringCmd {
+		store.lock.Lock()
+		defer store.lock.Unlock()
+
+		if value, ok := store.keys[key]; ok {
+			return stringOK([]byte(value))
+		}
+		return stringErr(redis.Nil)
+	}
+	fake.SetStub = func(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.StatusCmd {
+		store.lock.Lock()
+		defer store.lock.Unlock()
+
+		switch value := value.(type) {
+		case []byte:
+			store.keys[key] = string(value)
+		case string:
+			store.keys[key] = value
+		default:
+			t.Fatalf("Set %v with a value of type %T", key, value)
+		}
+		return statusCmd(nil)
+	}
+	// The pick script: sets the stream's pick only while it is still the pick the caller read,
+	// "" for none, as one Redis command.
+	fake.EvalStub = func(ctx context.Context, script string, keys []string, args ...interface{}) *redis.Cmd {
+		store.lock.Lock()
+		defer store.lock.Unlock()
+
+		cmd := redis.NewCmd(ctx)
+		if len(keys) != 1 || len(args) != 2 {
+			t.Fatalf("Eval with keys %v and args %v, want a stream key, the pick read and the new pick", keys, args)
+		}
+		old, _ := args[0].(string)
+		if store.keys[keys[0]] != old {
+			cmd.SetVal(int64(0))
+			return cmd
+		}
+		store.keys[keys[0]], _ = args[1].(string)
+		cmd.SetVal(int64(1))
+		return cmd
+	}
+
+	lb := newRedisLB(fake)
+	var serverKeys []string
+	for _, server := range append(append([]*OriginServer{}, live...), listed...) {
+		serverKeys = append(serverKeys, lb.redisKeyServer(server.ID()))
+	}
+	b, _ := json.Marshal(serverKeys)
+	store.keys[lb.redisKeyServers()] = string(b)
+	for _, server := range live {
+		b, _ := json.Marshal(server)
+		store.keys[lb.redisKeyServer(server.ID())] = string(b)
+	}
+	return lb, store, fake
+}
+
+// Redis expired the key of the picked origin, so the stream moves to a live origin of the list.
+func TestRedisLB_Pick_RepicksWhenPickedOriginExpired(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	b := &OriginServer{ServerID: "b", ServiceID: "s", PID: "1"}
+	for i := 0; i < 20; i++ {
+		lb, store, _ := newPickLB(t, []*OriginServer{b}, a)
+		store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(a.ID())
+
+		got, err := lb.Pick(context.Background(), "url1")
+		if err != nil || got.ID() != b.ID() {
+			t.Fatalf("Pick %v returned %v, %v, want the live origin %v", i, got, err, b)
+		}
+		if pick := store.keys[lb.redisKeyURL("url1")]; pick != lb.redisKeyServer(b.ID()) {
+			t.Fatalf("Pick %v stored the pick %q, want the key of %v", i, pick, b)
+		}
+	}
+}
+
+// The server list keeps the keys of dead origins until the next heartbeat; Pick tries every
+// listed origin before it gives up.
+func TestRedisLB_Pick_TriesEveryListedOrigin(t *testing.T) {
+	alive := &OriginServer{ServerID: "alive", ServiceID: "s", PID: "1"}
+	var dead []*OriginServer
+	for i := 0; i < 5; i++ {
+		dead = append(dead, &OriginServer{ServerID: fmt.Sprintf("dead%v", i), ServiceID: "s", PID: "1"})
+	}
+	for i := 0; i < 20; i++ {
+		lb, _, _ := newPickLB(t, []*OriginServer{alive}, dead...)
+		if got, err := lb.Pick(context.Background(), "url1"); err != nil || got.ID() != alive.ID() {
+			t.Fatalf("Pick %v returned %v, %v, want the only live origin %v", i, got, err, alive)
+		}
+	}
+}
+
+func TestRedisLB_Repick_ExcludesFailedOrigin(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	b := &OriginServer{ServerID: "b", ServiceID: "s", PID: "1"}
+	for i := 0; i < 20; i++ {
+		lb, store, _ := newPickLB(t, []*OriginServer{a, b})
+		store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(a.ID())
+
+		got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a})
+		if err != nil || got.ID() != b.ID() {
+			t.Fatalf("Repick %v returned %v, %v, want %v", i, got, err, b)
+		}
+		if got, err := lb.Pick(context.Background(), "url1"); err != nil || got.ID() != b.ID() {
+			t.Fatalf("Pick %v after Repick returned %v, %v, want %v", i, got, err, b)
+		}
+	}
+}
+
+// Two origins down within their TTL: a Repick without both never gives one back,
+// even when the stream's pick is one of them.
+func TestRedisLB_Repick_ExcludesEveryFailedOrigin(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	b := &OriginServer{ServerID: "b", ServiceID: "s", PID: "1"}
+	c := &OriginServer{ServerID: "c", ServiceID: "s", PID: "1"}
+	for i := 0; i < 20; i++ {
+		lb, store, _ := newPickLB(t, []*OriginServer{a, b, c})
+		store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(a.ID())
+		if i%2 == 1 {
+			store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(b.ID())
+		}
+
+		got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a, b})
+		if err != nil || got.ID() != c.ID() {
+			t.Fatalf("Repick %v returned %v, %v, want %v", i, got, err, c)
+		}
+	}
+
+	lb, _, _ := newPickLB(t, []*OriginServer{a, b})
+	if got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a, b}); err == nil || !strings.Contains(err.Error(), "no server available") {
+		t.Fatalf("Repick without every origin returned %v, %v, want no server available", got, err)
+	}
+}
+
+// Another proxy already moved the stream; a late Repick for the same failed origin follows it.
+func TestRedisLB_Repick_KeepsNewerPick(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	b := &OriginServer{ServerID: "b", ServiceID: "s", PID: "1"}
+	c := &OriginServer{ServerID: "c", ServiceID: "s", PID: "1"}
+	for i := 0; i < 20; i++ {
+		lb, store, fake := newPickLB(t, []*OriginServer{a, b, c})
+		store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(b.ID())
+
+		got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a})
+		if err != nil || got.ID() != b.ID() {
+			t.Fatalf("Repick %v returned %v, %v, want the newer pick %v", i, got, err, b)
+		}
+		if fake.SetCallCount() != 0 {
+			t.Fatalf("Repick %v stored a pick over the newer one", i)
+		}
+	}
+}
+
+// The origin of a stream goes down, and two clients of it, on one proxy or two, re-pick it at
+// the same time: both move to the same origin.
+func TestRedisLB_Repick_ConcurrentCallersGetOneOrigin(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	b := &OriginServer{ServerID: "b", ServiceID: "s", PID: "1"}
+	c := &OriginServer{ServerID: "c", ServiceID: "s", PID: "1"}
+	for i := 0; i < 2000; i++ {
+		lb, store, _ := newPickLB(t, []*OriginServer{a, b, c})
+		store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(a.ID())
+
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		got := make([]*OriginServer, 2)
+		for j := range got {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				got[j], _ = lb.Repick(context.Background(), "url1", []*OriginServer{a})
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		if got[0] == nil || got[1] == nil || got[0].ID() != got[1].ID() {
+			t.Fatalf("round %v: two concurrent re-picks of the failed origin got %v and %v, want one origin", i, got[0], got[1])
+		}
+	}
+}
+
+// Another proxy moves the stream to c after this Repick read the failed pick and before it
+// stored its own: this Repick follows c.
+func TestRedisLB_Repick_FollowsPickStoredMeanwhile(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	b := &OriginServer{ServerID: "b", ServiceID: "s", PID: "1"}
+	c := &OriginServer{ServerID: "c", ServiceID: "s", PID: "1"}
+	for i := 0; i < 20; i++ {
+		lb, store, fake := newPickLB(t, []*OriginServer{a, b, c})
+		urlKey := lb.redisKeyURL("url1")
+		store.keys[urlKey] = lb.redisKeyServer(a.ID())
+
+		var once sync.Once
+		readPick := fake.GetStub
+		fake.GetStub = func(ctx context.Context, key string) *redis.StringCmd {
+			cmd := readPick(ctx, key)
+			if key == urlKey {
+				once.Do(func() { store.keys[urlKey] = lb.redisKeyServer(c.ID()) })
+			}
+			return cmd
+		}
+
+		got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a})
+		if err != nil || got.ID() != c.ID() {
+			t.Fatalf("Repick %v returned %v, %v, want the pick %v another proxy stored", i, got, err, c)
+		}
+		if pick := store.keys[urlKey]; pick != lb.redisKeyServer(c.ID()) {
+			t.Fatalf("Repick %v left the pick %v, want %v", i, pick, lb.redisKeyServer(c.ID()))
+		}
+	}
+}
+
+// Redis fails to read the stream's pick: the pick is not replaced, as it may hold the publisher.
+func TestRedisLB_Pick_UnreadablePickFails(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	lb, _, fake := newPickLB(t, []*OriginServer{a})
+	urlKey := lb.redisKeyURL("url1")
+
+	readKey := fake.GetStub
+	fake.GetStub = func(ctx context.Context, key string) *redis.StringCmd {
+		if key == urlKey {
+			return stringErr(fmt.Errorf("connection reset"))
+		}
+		return readKey(ctx, key)
+	}
+
+	if got, err := lb.Pick(context.Background(), "url1"); err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Fatalf("Pick returned %v, %v, want the read error", got, err)
+	}
+	if fake.SetCallCount() != 0 || fake.EvalCallCount() != 0 {
+		t.Fatal("Pick stored a pick over one it could not read")
+	}
+}
+
+func TestRedisLB_Repick_OnlyFailedOriginRefused(t *testing.T) {
+	a := &OriginServer{ServerID: "a", ServiceID: "s", PID: "1"}
+	lb, store, _ := newPickLB(t, []*OriginServer{a})
+	store.keys[lb.redisKeyURL("url1")] = lb.redisKeyServer(a.ID())
+
+	got, err := lb.Repick(context.Background(), "url1", []*OriginServer{a})
+	if err == nil || !strings.Contains(err.Error(), "no server available") {
+		t.Fatalf("Repick returned %v, %v, want no server available", got, err)
+	}
+	if pick := store.keys[lb.redisKeyURL("url1")]; pick != lb.redisKeyServer(a.ID()) {
+		t.Fatalf("a refused Repick changed the pick to %q", pick)
 	}
 }

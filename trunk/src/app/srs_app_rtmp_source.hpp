@@ -23,10 +23,9 @@
 
 class SrsFormat;
 class SrsRtmpFormat;
-class SrsLiveConsumer;
-class SrsPlayEdge;
-class SrsPublishEdge;
-class SrsLiveSource;
+class SrsMetaCache;
+class SrsRtmpConsumer;
+class SrsRtmpSource;
 class SrsRtmpCommonMessage;
 class SrsOnMetaDataPacket;
 class SrsMediaPacket;
@@ -34,7 +33,6 @@ class SrsForwarder;
 class ISrsRequest;
 class SrsStSocket;
 class SrsRtmpServer;
-class SrsEdgeProxyContext;
 class SrsMessageArray;
 class SrsNgExec;
 class SrsMessageHeader;
@@ -47,7 +45,7 @@ class SrsBuffer;
 class ISrsStatistic;
 class ISrsHttpHooks;
 class ISrsAppConfig;
-class ISrsLiveSource;
+class ISrsRtmpSource;
 class ISrsHls;
 class ISrsDash;
 class ISrsDvr;
@@ -56,8 +54,13 @@ class ISrsNgExec;
 class ISrsForwarder;
 class ISrsAppFactory;
 class ISrsStreamPublishTokenManager;
-class ISrsLiveConsumer;
+class ISrsMediaConsumer;
 class ISrsClock;
+class ISrsRtcSourceManager;
+#ifdef SRS_RTSP
+class ISrsRtspSourceManager;
+#endif
+class ISrsHttpSourceManager;
 
 // The time_jitter config:
 // full: the stream starts at zero and its timestamps always increase.
@@ -124,8 +127,8 @@ public:
     virtual void set_queue_size(srs_utime_t queue_size) = 0;
     virtual srs_error_t enqueue(SrsMediaPacket *msg, bool *is_overflow = NULL) = 0;
     // virtual srs_error_t dump_packets(int max_count, SrsMediaPacket **pmsgs, int &count) = 0;
-    virtual srs_error_t dump_packets(ISrsLiveConsumer *consumer, bool atc, SrsRtmpJitterAlgorithm ag) = 0;
-    // virtual void clear() = 0;
+    virtual srs_error_t dump_packets(ISrsMediaConsumer *consumer, bool atc, SrsRtmpJitterAlgorithm ag) = 0;
+    virtual void clear() = 0;
 };
 
 class SrsMessageQueue : public ISrsMessageQueue
@@ -159,7 +162,7 @@ public:
     virtual srs_error_t enqueue(SrsMediaPacket *msg, bool *is_overflow = NULL);
     // The caller allocates pmsgs with room for max_count messages.
     virtual srs_error_t dump_packets(int max_count, SrsMediaPacket **pmsgs, int &count);
-    virtual srs_error_t dump_packets(ISrsLiveConsumer *consumer, bool atc, SrsRtmpJitterAlgorithm ag);
+    virtual srs_error_t dump_packets(ISrsMediaConsumer *consumer, bool atc, SrsRtmpJitterAlgorithm ag);
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -181,11 +184,11 @@ public:
     virtual void wakeup() = 0;
 };
 
-class ISrsLiveConsumer
+class ISrsMediaConsumer
 {
 public:
-    ISrsLiveConsumer();
-    virtual ~ISrsLiveConsumer();
+    ISrsMediaConsumer();
+    virtual ~ISrsMediaConsumer();
 
 public:
     virtual srs_error_t enqueue(SrsMediaPacket *shared_msg, bool atc, SrsRtmpJitterAlgorithm ag) = 0;
@@ -194,17 +197,37 @@ public:
     virtual int64_t get_time() = 0;
 };
 
-class SrsLiveConsumer : public ISrsWakable, public ISrsLiveConsumer
+// The queue of a player of a source, with the jitter of its timestamps, which the consumers of every protocol share.
+class SrsMediaConsumer : public ISrsMediaConsumer
+{
+// clang-format off
+SRS_DECLARE_PROTECTED: // clang-format on
+    SrsRtmpJitter *jitter_;
+    SrsMessageQueue *queue_;
+
+public:
+    SrsMediaConsumer();
+    virtual ~SrsMediaConsumer();
+
+public:
+    virtual void set_queue_size(srs_utime_t queue_size);
+    virtual int64_t get_time();
+    // The consumer copies shared_msg; the caller keeps it.
+    virtual srs_error_t enqueue(SrsMediaPacket *shared_msg, bool atc, SrsRtmpJitterAlgorithm ag);
+    // On input, a positive count caps the messages to dump, and 0 means no cap. On output, it
+    // is the number dumped.
+    virtual srs_error_t dump_packets(SrsMessageArray *msgs, int &count);
+};
+
+class SrsRtmpConsumer : public ISrsWakable, public SrsMediaConsumer
 {
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     // A raw pointer, since the source holds this consumer.
-    ISrsLiveSource *source_;
+    ISrsRtmpSource *source_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    SrsRtmpJitter *jitter_;
-    SrsMessageQueue *queue_;
     bool paused_;
     bool should_update_source_id_;
 #ifdef SRS_PERF_QUEUE_COND_WAIT
@@ -215,19 +238,14 @@ SRS_DECLARE_PRIVATE: // clang-format on
     srs_utime_t mw_duration_;
 #endif
 public:
-    SrsLiveConsumer(ISrsLiveSource *s);
-    virtual ~SrsLiveConsumer();
+    SrsRtmpConsumer(ISrsRtmpSource *s);
+    virtual ~SrsRtmpConsumer();
 
 public:
-    virtual void set_queue_size(srs_utime_t queue_size);
     virtual void update_source_id();
 
 public:
-    virtual int64_t get_time();
-    // The consumer copies shared_msg; the caller keeps it.
     virtual srs_error_t enqueue(SrsMediaPacket *shared_msg, bool atc, SrsRtmpJitterAlgorithm ag);
-    // On input, a positive count caps the messages to dump, and 0 means no cap. On output, it
-    // is the number dumped.
     virtual srs_error_t dump_packets(SrsMessageArray *msgs, int &count);
 #ifdef SRS_PERF_QUEUE_COND_WAIT
     virtual void wait(int nb_msgs, srs_utime_t msgs_duration);
@@ -266,23 +284,24 @@ public:
     virtual void dispose();
     virtual void set(bool v);
     virtual void set_gop_cache_max_frames(int v);
+    virtual int gop_cache_max_frames();
     virtual bool enabled();
     // The cache copies shared_msg; the caller keeps it.
     virtual srs_error_t cache(SrsMediaPacket *shared_msg);
     virtual void clear();
-    virtual srs_error_t dump(ISrsLiveConsumer *consumer, bool atc, SrsRtmpJitterAlgorithm jitter_algorithm);
+    virtual srs_error_t dump(ISrsMediaConsumer *consumer, bool atc, SrsRtmpJitterAlgorithm jitter_algorithm);
     // For atc, the sequence headers take the timestamp of the cached GOP.
     virtual bool empty();
     virtual srs_utime_t start_time();
     virtual bool pure_audio();
 };
 
-// The server implements it, to mount the HTTP stream when RTMP publishing starts.
-class ISrsLiveSourceHandler
+// The server implements it, to tell the origin cluster which streams it publishes.
+class ISrsRtmpSourceHandler
 {
 public:
-    ISrsLiveSourceHandler();
-    virtual ~ISrsLiveSourceHandler();
+    ISrsRtmpSourceHandler();
+    virtual ~ISrsRtmpSourceHandler();
 
 public:
     virtual srs_error_t on_publish(ISrsRequest *r) = 0;
@@ -315,16 +334,18 @@ public:
     virtual ~ISrsOriginHub();
 
 public:
-    virtual srs_error_t initialize(SrsSharedPtr<SrsLiveSource> s, ISrsRequest *r) = 0;
+    virtual srs_error_t initialize(ISrsRequest *r) = 0;
     virtual void dispose() = 0;
     virtual srs_error_t cycle() = 0;
-    virtual bool active() = 0;
     virtual srs_utime_t cleanup_delay() = 0;
+    virtual bool stream_is_dead() = 0;
+    virtual void update_auth(ISrsRequest *r) = 0;
 
 public:
-    virtual srs_error_t on_meta_data(SrsMediaPacket *shared_metadata, SrsOnMetaDataPacket *packet) = 0;
-    virtual srs_error_t on_audio(SrsMediaPacket *shared_audio) = 0;
-    virtual srs_error_t on_video(SrsMediaPacket *shared_video, bool is_sequence_header) = 0;
+    // The RTMP source parses the stream, so it gives the format of each message.
+    virtual srs_error_t on_meta_data(SrsMediaPacket *shared_metadata) = 0;
+    virtual srs_error_t on_audio(SrsMediaPacket *shared_audio, SrsRtmpFormat *format) = 0;
+    virtual srs_error_t on_video(SrsMediaPacket *shared_video, SrsRtmpFormat *format, bool is_sequence_header) = 0;
 
 public:
     virtual srs_error_t on_publish() = 0;
@@ -335,8 +356,7 @@ public:
     virtual srs_error_t on_forwarder_start(SrsForwarder *forwarder) = 0;
 };
 
-// The features that run only on an origin, such as DVR, HLS, forward and transcode; an
-// edge does not use them.
+// The features that run on an origin, such as DVR, HLS, forward and transcode.
 class SrsOriginHub : public ISrsReloadHandler, public ISrsOriginHub
 {
 // clang-format off
@@ -344,16 +364,17 @@ SRS_DECLARE_PRIVATE: // clang-format on
     ISrsAppConfig *config_;
     ISrsStatistic *stat_;
     ISrsHttpHooks *hooks_;
-
-// clang-format off
-SRS_DECLARE_PRIVATE: // clang-format on
-    // A raw pointer, since the source holds this hub.
-    ISrsLiveSource *source_;
+    ISrsClock *clk_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     ISrsRequest *req_;
     bool is_active_;
+    bool atc_;
+    // Dead means no publisher since then, for longer than the cleanup delay.
+    srs_utime_t stream_die_at_;
+    // For the outputs that start in the middle of a stream, such as a forwarder or DVR started by reload.
+    SrsMetaCache *meta_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -371,17 +392,17 @@ public:
     virtual ~SrsOriginHub();
 
 public:
-    // The source owns r.
-    virtual srs_error_t initialize(SrsSharedPtr<SrsLiveSource> s, ISrsRequest *r);
+    virtual srs_error_t initialize(ISrsRequest *r);
     virtual void dispose();
     virtual srs_error_t cycle();
-    virtual bool active();
     srs_utime_t cleanup_delay();
+    virtual bool stream_is_dead();
+    virtual void update_auth(ISrsRequest *r);
 
 public:
-    virtual srs_error_t on_meta_data(SrsMediaPacket *shared_metadata, SrsOnMetaDataPacket *packet);
-    virtual srs_error_t on_audio(SrsMediaPacket *shared_audio);
-    virtual srs_error_t on_video(SrsMediaPacket *shared_video, bool is_sequence_header);
+    virtual srs_error_t on_meta_data(SrsMediaPacket *shared_metadata);
+    virtual srs_error_t on_audio(SrsMediaPacket *shared_audio, SrsRtmpFormat *format);
+    virtual srs_error_t on_video(SrsMediaPacket *shared_video, SrsRtmpFormat *format, bool is_sequence_header);
 
 public:
     virtual srs_error_t on_publish();
@@ -433,7 +454,7 @@ public:
     virtual SrsMediaPacket *ash();
     virtual SrsFormat *ash_format();
     // dm dumps the metadata, and ds the sequence headers.
-    virtual srs_error_t dumps(ISrsLiveConsumer *consumer, bool atc, SrsRtmpJitterAlgorithm ag, bool dm, bool ds);
+    virtual srs_error_t dumps(ISrsMediaConsumer *consumer, bool atc, SrsRtmpJitterAlgorithm ag, bool dm, bool ds);
 
 public:
     virtual SrsMediaPacket *previous_data();
@@ -445,28 +466,30 @@ public:
 
 public:
     virtual srs_error_t update_data(SrsMessageHeader *header, SrsOnMetaDataPacket *metadata, bool &updated);
+    // A copy of the metadata that another source has already updated.
+    virtual void update_data(SrsMediaPacket *msg);
     virtual srs_error_t update_ash(SrsMediaPacket *msg);
     virtual srs_error_t update_vsh(SrsMediaPacket *msg);
 };
 
-class ISrsLiveSourceManager
+class ISrsRtmpSourceManager
 {
 public:
-    ISrsLiveSourceManager();
-    virtual ~ISrsLiveSourceManager();
+    ISrsRtmpSourceManager();
+    virtual ~ISrsRtmpSourceManager();
 
 public:
     // On success, pps is never NULL.
-    virtual srs_error_t fetch_or_create(ISrsRequest *r, SrsSharedPtr<SrsLiveSource> &pps) = 0;
+    virtual srs_error_t fetch_or_create(ISrsRequest *r, SrsSharedPtr<SrsRtmpSource> &pps) = 0;
     // Returns NULL when the stream has no source.
-    virtual SrsSharedPtr<SrsLiveSource> fetch(ISrsRequest *r) = 0;
+    virtual SrsSharedPtr<SrsRtmpSource> fetch(ISrsRequest *r) = 0;
 
 public:
     virtual void dispose() = 0;
     virtual srs_error_t initialize() = 0;
 };
 
-class SrsLiveSourceManager : public ISrsHourGlassHandler, public ISrsLiveSourceManager
+class SrsRtmpSourceManager : public ISrsHourGlassHandler, public ISrsRtmpSourceManager
 {
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -476,20 +499,20 @@ SRS_DECLARE_PRIVATE: // clang-format on
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     srs_mutex_t lock_;
-    std::map<std::string, SrsSharedPtr<SrsLiveSource> > pool_;
+    std::map<std::string, SrsSharedPtr<SrsRtmpSource> > pool_;
     ISrsHourGlass *timer_;
 
 public:
-    SrsLiveSourceManager();
+    SrsRtmpSourceManager();
     void assemble(); // Creates the members, to avoid calling functions in the constructor.
-    virtual ~SrsLiveSourceManager();
+    virtual ~SrsRtmpSourceManager();
 
 public:
     virtual srs_error_t initialize();
-    virtual srs_error_t fetch_or_create(ISrsRequest *r, SrsSharedPtr<SrsLiveSource> &pps);
+    virtual srs_error_t fetch_or_create(ISrsRequest *r, SrsSharedPtr<SrsRtmpSource> &pps);
 
 public:
-    virtual SrsSharedPtr<SrsLiveSource> fetch(ISrsRequest *r);
+    virtual SrsSharedPtr<SrsRtmpSource> fetch(ISrsRequest *r);
 
 public:
     virtual void dispose();
@@ -503,22 +526,73 @@ public:
     virtual void destroy();
 };
 
-extern SrsLiveSourceManager *_srs_sources;
+extern SrsRtmpSourceManager *_srs_rtmp_sources;
 
-class ISrsLiveSource
+class ISrsOriginHubManager
 {
 public:
-    ISrsLiveSource();
-    virtual ~ISrsLiveSource();
+    ISrsOriginHubManager();
+    virtual ~ISrsOriginHubManager();
 
 public:
-    virtual void on_consumer_destroy(SrsLiveConsumer *consumer) = 0;
+    virtual srs_error_t initialize() = 0;
+    virtual srs_error_t fetch_or_create(ISrsRequest *r, SrsSharedPtr<ISrsOriginHub> &pps) = 0;
+    virtual SrsSharedPtr<ISrsOriginHub> fetch(ISrsRequest *r) = 0;
+    virtual void dispose() = 0;
+};
+
+// The origin hubs, one per stream, which the RTMP source of a stream feeds by its bridge while it publishes. A hub
+// lives on after its publisher leaves, for a republish to continue its HLS and DVR, until its cleanup delay.
+class SrsOriginHubManager : public ISrsHourGlassHandler, public ISrsOriginHubManager
+{
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    ISrsAppFactory *app_factory_;
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    srs_mutex_t lock_;
+    std::map<std::string, SrsSharedPtr<ISrsOriginHub> > pool_;
+    ISrsHourGlass *timer_;
+
+public:
+    SrsOriginHubManager();
+    void assemble(); // Creates the members, to avoid calling functions in the constructor.
+    virtual ~SrsOriginHubManager();
+
+public:
+    virtual srs_error_t initialize();
+    virtual srs_error_t fetch_or_create(ISrsRequest *r, SrsSharedPtr<ISrsOriginHub> &pps);
+    virtual SrsSharedPtr<ISrsOriginHub> fetch(ISrsRequest *r);
+    virtual void dispose();
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    virtual srs_error_t setup_ticks();
+    virtual srs_error_t notify(int event, srs_utime_t interval, srs_utime_t tick);
+
+public:
+    // At exit, so gmc can find memory leaks.
+    virtual void destroy();
+};
+
+extern SrsOriginHubManager *_srs_origin_hubs;
+
+class ISrsRtmpSource
+{
+public:
+    ISrsRtmpSource();
+    virtual ~ISrsRtmpSource();
+
+public:
+    virtual void on_consumer_destroy(SrsRtmpConsumer *consumer) = 0;
     virtual SrsContextId source_id() = 0;
     virtual SrsContextId pre_source_id() = 0;
     virtual SrsMetaCache *meta() = 0;
     virtual SrsRtmpFormat *format() = 0;
     virtual srs_error_t on_source_id_changed(SrsContextId id) = 0;
     virtual srs_error_t on_publish() = 0;
+    virtual srs_error_t on_publish_by(SrsStreamProtocol publisher) = 0;
     virtual void on_unpublish() = 0;
     virtual srs_error_t on_audio(SrsRtmpCommonMessage *audio) = 0;
     virtual srs_error_t on_video(SrsRtmpCommonMessage *video) = 0;
@@ -526,24 +600,29 @@ public:
     virtual srs_error_t on_meta_data(SrsRtmpCommonMessage *msg, SrsOnMetaDataPacket *metadata) = 0;
 };
 
-class SrsLiveSource : public ISrsReloadHandler, public ISrsFrameTarget, public ISrsLiveSource
+class SrsRtmpSource : public ISrsReloadHandler, public ISrsFrameTarget, public ISrsRtmpSource
 {
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     ISrsAppConfig *config_;
     ISrsStatistic *stat_;
-    ISrsLiveSourceHandler *handler_;
+    ISrsRtmpSourceHandler *handler_;
     ISrsAppFactory *app_factory_;
     ISrsClock *clk_;
+    ISrsRtcSourceManager *rtc_sources_;
+#ifdef SRS_RTSP
+    ISrsRtspSourceManager *rtsp_sources_;
+#endif
+    ISrsHttpSourceManager *http_sources_;
+    ISrsOriginHubManager *origin_hubs_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    // The publisher's context id, or on an edge, the edge ingest's. When it changes, such as
-    // on an edge reconnect, on_source_id_changed tells the consumers.
+    // The publisher's context id. When it changes, on_source_id_changed tells the consumers.
     SrsContextId source_id_;
     SrsContextId pre_source_id_;
     ISrsRequest *req_;
-    std::vector<SrsLiveConsumer *> consumers_;
+    std::vector<SrsRtmpConsumer *> consumers_;
     SrsRtmpJitterAlgorithm jitter_algorithm_;
     bool mix_correct_;
     SrsMixQueue *mix_queue_;
@@ -553,10 +632,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
     bool is_monotonically_increase_;
     int64_t last_packet_time_;
     ISrsRtmpBridge *rtmp_bridge_;
-    SrsPlayEdge *play_edge_;
-    SrsPublishEdge *publish_edge_;
     SrsGopCache *gop_cache_;
-    ISrsOriginHub *hub_;
     SrsMetaCache *meta_;
     SrsRtmpFormat *format_;
 
@@ -569,32 +645,34 @@ SRS_DECLARE_PRIVATE: // clang-format on
     srs_utime_t publisher_idle_at_;
 
 public:
-    SrsLiveSource();
+    SrsRtmpSource();
     void assemble(); // Creates the members, to avoid calling functions in the constructor.
-    virtual ~SrsLiveSource();
+    virtual ~SrsRtmpSource();
 
 public:
     virtual void dispose();
-    virtual srs_error_t cycle();
     virtual bool stream_is_dead();
     bool publisher_is_idle_for(srs_utime_t timeout);
     virtual SrsMetaCache *meta();
     virtual SrsRtmpFormat *format();
 
 public:
-    virtual srs_error_t initialize(SrsSharedPtr<SrsLiveSource> wrapper, ISrsRequest *r);
+    virtual srs_error_t initialize(SrsSharedPtr<SrsRtmpSource> wrapper, ISrsRequest *r);
     void set_bridge(ISrsRtmpBridge *v);
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    srs_error_t create_bridge(SrsStreamProtocol publisher);
 
 public:
     virtual srs_error_t on_source_id_changed(SrsContextId id);
     virtual SrsContextId source_id();
     virtual SrsContextId pre_source_id();
-    // On an edge, the source stays inactive until the stream is pulled from the origin.
     virtual bool inactive();
     virtual void update_auth(ISrsRequest *r);
 
 public:
-    virtual bool can_publish(bool is_edge);
+    virtual bool can_publish();
     virtual srs_error_t on_meta_data(SrsRtmpCommonMessage *msg, SrsOnMetaDataPacket *metadata);
 
 public:
@@ -617,21 +695,31 @@ SRS_DECLARE_PRIVATE: // clang-format on
 public:
     virtual srs_error_t on_aggregate(SrsRtmpCommonMessage *msg);
     virtual srs_error_t on_publish();
+    // A publisher of another protocol starts to feed the source by its bridge.
+    virtual srs_error_t on_publish_by(SrsStreamProtocol publisher);
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    srs_error_t do_publish(SrsStreamProtocol publisher);
+
+public:
     virtual void on_unpublish();
 
 public:
-    virtual srs_error_t create_consumer(SrsLiveConsumer *&consumer);
+    virtual srs_error_t create_consumer(SrsRtmpConsumer *&consumer);
     // ds dumps the sequence headers, dm the metadata, and dg the GOP cache.
-    virtual srs_error_t consumer_dumps(ISrsLiveConsumer *consumer, bool ds = true, bool dm = true, bool dg = true);
-    virtual void on_consumer_destroy(SrsLiveConsumer *consumer);
+    virtual srs_error_t consumer_dumps(ISrsMediaConsumer *consumer, bool ds = true, bool dm = true, bool dg = true);
+    virtual void on_consumer_destroy(SrsRtmpConsumer *consumer);
     virtual void set_cache(bool enabled);
     virtual void set_gop_cache_max_frames(int v);
     virtual SrsRtmpJitterAlgorithm jitter();
 
-public:
-    virtual srs_error_t on_edge_start_publish();
-    virtual srs_error_t on_edge_proxy_publish(SrsRtmpCommonMessage *msg);
-    virtual void on_edge_proxy_unpublish();
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    void on_player_start();
+    void on_player_stop();
+    // The players of this source and of the sources its bridge feeds.
+    bool has_players();
 };
 
 #endif

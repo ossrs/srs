@@ -10,7 +10,6 @@
 using namespace std;
 
 #include <srs_app_config.hpp>
-#include <srs_app_edge.hpp>
 #include <srs_app_factory.hpp>
 #include <srs_app_hls.hpp>
 #include <srs_app_http_hooks.hpp>
@@ -36,9 +35,6 @@ using namespace std;
 #include <srs_protocol_rtmp_msg_array.hpp>
 #include <srs_protocol_rtmp_stack.hpp>
 #include <srs_protocol_utility.hpp>
-#ifdef SRS_RTSP
-#include <srs_app_rtsp_source.hpp>
-#endif
 
 #define SRS_REPUBLISH_SEND_TIMEOUT (3 * SRS_UTIME_MINUTES)
 
@@ -75,14 +71,11 @@ srs_error_t SrsSimpleRtmpClient::connect_app()
     srs_assert(config_->get_stats_network() < (int)ips.size());
     SrsIPAddress *local_ip = ips[config_->get_stats_network()];
 
-    bool debug_srs_upnode = config_->get_debug_srs_upnode(req_->vhost_);
-
-    return do_connect_app(local_ip->ip_, debug_srs_upnode);
+    return do_connect_app(local_ip->ip_, true);
 }
 
 SrsClientInfo::SrsClientInfo()
 {
-    edge_ = false;
     req_ = new SrsRequest();
     res_ = new SrsResponse();
     type_ = SrsRtmpConnUnknown;
@@ -225,14 +218,11 @@ SrsRtmpConn::SrsRtmpConn(ISrsRtmpTransport *transport, string cip, int cport)
     config_ = _srs_config;
     manager_ = _srs_conn_manager;
     stream_publish_tokens_ = _srs_stream_publish_tokens;
-    live_sources_ = _srs_sources;
+    rtmp_sources_ = _srs_rtmp_sources;
     stat_ = _srs_stat;
     hooks_ = _srs_hooks;
     rtc_sources_ = _srs_rtc_sources;
     srt_sources_ = _srs_srt_sources;
-#ifdef SRS_RTSP
-    rtsp_sources_ = _srs_rtsp_sources;
-#endif
 }
 
 void SrsRtmpConn::assemble()
@@ -278,14 +268,11 @@ SrsRtmpConn::~SrsRtmpConn()
     config_ = NULL;
     manager_ = NULL;
     stream_publish_tokens_ = NULL;
-    live_sources_ = NULL;
+    rtmp_sources_ = NULL;
     stat_ = NULL;
     hooks_ = NULL;
     rtc_sources_ = NULL;
     srt_sources_ = NULL;
-#ifdef SRS_RTSP
-    rtsp_sources_ = NULL;
-#endif
 }
 
 std::string SrsRtmpConn::desc()
@@ -506,8 +493,6 @@ srs_error_t SrsRtmpConn::stream_service_cycle()
               req->tcUrl_.c_str(), req->pageUrl_.c_str(), req->swfUrl_.c_str(), req->schema_.c_str(), req->vhost_.c_str(), req->port_,
               req->app_.c_str(), req->stream_.c_str(), req->param_.c_str(), (req->args_ ? "(obj)" : "null"));
 
-    info_->edge_ = config_->get_vhost_is_edge(req->vhost_);
-
     if ((err = security_->check(info_->type_, ip_, req)) != srs_success) {
         return srs_error_wrap(err, "rtmp: security check");
     }
@@ -532,19 +517,19 @@ srs_error_t SrsRtmpConn::stream_service_cycle()
                   srs_client_type_string(info_->type_).c_str(), req->get_stream_url().c_str());
     }
 
-    SrsSharedPtr<SrsLiveSource> live_source;
-    if ((err = live_sources_->fetch_or_create(req, live_source)) != srs_success) {
+    SrsSharedPtr<SrsRtmpSource> rtmp_source;
+    if ((err = rtmp_sources_->fetch_or_create(req, rtmp_source)) != srs_success) {
         return srs_error_wrap(err, "rtmp: fetch source");
     }
-    srs_assert(live_source.get() != NULL);
+    srs_assert(rtmp_source.get() != NULL);
 
     bool enabled_cache = config_->get_gop_cache(req->vhost_);
     int gcmf = config_->get_gop_cache_max_frames(req->vhost_);
-    srs_trace("source url=%s, ip=%s, cache=%d/%d, is_edge=%d, source_id=%s/%s",
-              req->get_stream_url().c_str(), ip_.c_str(), enabled_cache, gcmf, info_->edge_, live_source->source_id().c_str(),
-              live_source->pre_source_id().c_str());
-    live_source->set_cache(enabled_cache);
-    live_source->set_gop_cache_max_frames(gcmf);
+    srs_trace("source url=%s, ip=%s, cache=%d/%d, source_id=%s/%s",
+              req->get_stream_url().c_str(), ip_.c_str(), enabled_cache, gcmf, rtmp_source->source_id().c_str(),
+              rtmp_source->pre_source_id().c_str());
+    rtmp_source->set_cache(enabled_cache);
+    rtmp_source->set_gop_cache_max_frames(gcmf);
 
     switch (info_->type_) {
     case SrsRtmpConnPlay: {
@@ -562,7 +547,7 @@ srs_error_t SrsRtmpConn::stream_service_cycle()
         if ((err = rtmp_->start_play(info_->res_->stream_id_)) != srs_success) {
             err = srs_error_wrap(err, "rtmp: start play");
         } else {
-            err = playing(live_source);
+            err = playing(rtmp_source);
         }
 
         // The on_stop hook pairs with the on_play hook above, whatever happened after it.
@@ -586,7 +571,7 @@ srs_error_t SrsRtmpConn::stream_service_cycle()
             return srs_error_wrap(err, "rtmp: start publish");
         }
 
-        return publishing(live_source);
+        return publishing(rtmp_source);
     }
     default: {
         return srs_error_new(ERROR_SYSTEM_CLIENT_INVALID, "rtmp: unknown client type=%d", info_->type_);
@@ -625,7 +610,7 @@ srs_error_t SrsRtmpConn::check_vhost(bool try_default_vhost)
     return err;
 }
 
-srs_error_t SrsRtmpConn::playing(SrsSharedPtr<SrsLiveSource> source)
+srs_error_t SrsRtmpConn::playing(SrsSharedPtr<SrsRtmpSource> source)
 {
     srs_error_t err = srs_success;
 
@@ -636,7 +621,7 @@ srs_error_t SrsRtmpConn::playing(SrsSharedPtr<SrsLiveSource> source)
     ISrsRequest *req = info_->req_;
 
     // An active origin is one that delivers the stream.
-    if (!info_->edge_ && config_->get_vhost_origin_cluster(req->vhost_) && source->inactive()) {
+    if (config_->get_vhost_origin_cluster(req->vhost_) && source->inactive()) {
         err = redirect_to_origin_cluster(source);
 
         // A redirect has read the client's answer. With no origin, the connection is closed right
@@ -650,11 +635,11 @@ srs_error_t SrsRtmpConn::playing(SrsSharedPtr<SrsLiveSource> source)
 
     set_sock_options();
 
-    SrsLiveConsumer *consumer_raw = NULL;
+    SrsRtmpConsumer *consumer_raw = NULL;
     if ((err = source->create_consumer(consumer_raw)) != srs_success) {
         return srs_error_wrap(err, "rtmp: create consumer");
     }
-    SrsUniquePtr<SrsLiveConsumer> consumer(consumer_raw);
+    SrsUniquePtr<SrsRtmpConsumer> consumer(consumer_raw);
 
     if ((err = source->consumer_dumps(consumer.get())) != srs_success) {
         return srs_error_wrap(err, "rtmp: dumps consumer");
@@ -679,7 +664,7 @@ srs_error_t SrsRtmpConn::playing(SrsSharedPtr<SrsLiveSource> source)
     return err;
 }
 
-srs_error_t SrsRtmpConn::redirect_to_origin_cluster(SrsSharedPtr<SrsLiveSource> source)
+srs_error_t SrsRtmpConn::redirect_to_origin_cluster(SrsSharedPtr<SrsRtmpSource> source)
 {
     srs_error_t err = srs_success;
 
@@ -736,7 +721,7 @@ void SrsRtmpConn::drain_client_input()
     }
 }
 
-srs_error_t SrsRtmpConn::do_playing(SrsSharedPtr<SrsLiveSource> source, SrsLiveConsumer *consumer, SrsQueueRecvThread *rtrd)
+srs_error_t SrsRtmpConn::do_playing(SrsSharedPtr<SrsRtmpSource> source, SrsRtmpConsumer *consumer, SrsQueueRecvThread *rtrd)
 {
     srs_error_t err = srs_success;
 
@@ -893,7 +878,7 @@ srs_error_t SrsRtmpConn::start_publish()
     return err;
 }
 
-srs_error_t SrsRtmpConn::publishing(SrsSharedPtr<SrsLiveSource> source)
+srs_error_t SrsRtmpConn::publishing(SrsSharedPtr<SrsRtmpSource> source)
 {
     srs_error_t err = srs_success;
 
@@ -931,7 +916,7 @@ srs_error_t SrsRtmpConn::publishing(SrsSharedPtr<SrsLiveSource> source)
     return err;
 }
 
-srs_error_t SrsRtmpConn::do_publishing(SrsSharedPtr<SrsLiveSource> source, SrsPublishRecvThread *rtrd)
+srs_error_t SrsRtmpConn::do_publishing(SrsSharedPtr<SrsRtmpSource> source, SrsPublishRecvThread *rtrd)
 {
     srs_error_t err = srs_success;
 
@@ -1007,110 +992,25 @@ srs_error_t SrsRtmpConn::do_publishing(SrsSharedPtr<SrsLiveSource> source, SrsPu
     return err;
 }
 
-srs_error_t SrsRtmpConn::acquire_publish(SrsSharedPtr<SrsLiveSource> source)
+srs_error_t SrsRtmpConn::acquire_publish(SrsSharedPtr<SrsRtmpSource> source)
 {
     srs_error_t err = srs_success;
 
     ISrsRequest *req = info_->req_;
 
-    if (!source->can_publish(info_->edge_)) {
+    if (!source->can_publish()) {
         return srs_error_new(ERROR_SYSTEM_STREAM_BUSY, "rtmp: stream %s is busy", req->get_stream_url().c_str());
     }
 
-    SrsSharedPtr<SrsRtcSource> rtc;
-    bool rtc_server_enabled = config_->get_rtc_server_enabled();
-    bool rtc_enabled = config_->get_rtc_enabled(req->vhost_);
-    bool edge = config_->get_vhost_is_edge(req->vhost_);
-
-    if (rtc_enabled && edge) {
-        rtc_enabled = false;
-        srs_warn("disable WebRTC for edge vhost=%s", req->vhost_.c_str());
-    }
-
-    if (rtc_server_enabled && rtc_enabled && !info_->edge_) {
-        if ((err = rtc_sources_->fetch_or_create(req, rtc)) != srs_success) {
-            return srs_error_wrap(err, "create source");
-        }
-
-        if (!rtc->can_publish()) {
-            return srs_error_new(ERROR_SYSTEM_STREAM_BUSY, "rtc stream %s busy", req->get_stream_url().c_str());
-        }
-    }
-
-    bool srt_server_enabled = config_->get_srt_enabled();
-    bool srt_enabled = config_->get_srt_enabled(req->vhost_);
-    if (srt_server_enabled && srt_enabled && !info_->edge_) {
-        SrsSharedPtr<SrsSrtSource> srt;
-        if ((err = srt_sources_->fetch_or_create(req, srt)) != srs_success) {
-            return srs_error_wrap(err, "create source");
-        }
-
-        if (!srt->can_publish()) {
-            return srs_error_new(ERROR_SYSTEM_STREAM_BUSY, "srt stream %s busy", req->get_stream_url().c_str());
-        }
-    }
-
-#ifdef SRS_RTSP
-    // RTSP only supports viewers, so it needs no busy check.
-    SrsSharedPtr<SrsRtspSource> rtsp;
-    bool rtsp_server_enabled = config_->get_rtsp_server_enabled();
-    bool rtsp_enabled = config_->get_rtsp_enabled(req->vhost_);
-    if (rtsp_server_enabled && rtsp_enabled && !info_->edge_) {
-        if ((err = rtsp_sources_->fetch_or_create(req, rtsp)) != srs_success) {
-            return srs_error_wrap(err, "create source");
-        }
-    }
-#endif
-
-    // TODO: FIXME: Need to convert RTMP to SRT.
-    SrsRtmpBridge *bridge = new SrsRtmpBridge(app_factory_);
-
-#if defined(SRS_FFMPEG_FIT)
-    bool rtmp_to_rtc = config_->get_rtc_from_rtmp(req->vhost_);
-    if (rtmp_to_rtc && edge) {
-        rtmp_to_rtc = false;
-        srs_warn("disable RTMP to WebRTC for edge vhost=%s", req->vhost_.c_str());
-    }
-
-    if (rtc.get() && rtmp_to_rtc) {
-        bridge->enable_rtmp2rtc(rtc);
-    }
-#endif
-
-#ifdef SRS_RTSP
-    if (rtsp.get() && config_->get_rtsp_from_rtmp(req->vhost_)) {
-        bridge->enable_rtmp2rtsp(rtsp);
-    }
-#endif
-
-    if (bridge->empty()) {
-        srs_freep(bridge);
-    } else if ((err = bridge->initialize(req)) != srs_success) {
-        srs_freep(bridge);
-        return srs_error_wrap(err, "bridge init");
-    }
-
-    source->set_bridge(bridge);
-
-    if (info_->edge_) {
-        err = source->on_edge_start_publish();
-    } else {
-        err = source->on_publish();
-    }
-
-    return err;
+    return source->on_publish();
 }
 
-void SrsRtmpConn::release_publish(SrsSharedPtr<SrsLiveSource> source)
+void SrsRtmpConn::release_publish(SrsSharedPtr<SrsRtmpSource> source)
 {
-    if (info_->edge_) {
-        source->on_edge_proxy_unpublish();
-    } else {
-        source->on_unpublish();
-    }
+    source->on_unpublish();
 }
 
-srs_error_t SrsRtmpConn::handle_publish_message(SrsSharedPtr<SrsLiveSource> &source, SrsRtmpCommonMessage *msg)
+srs_error_t SrsRtmpConn::handle_publish_message(SrsSharedPtr<SrsRtmpSource> &source, SrsRtmpCommonMessage *msg)
 {
     srs_error_t err = srs_success;
 
@@ -1152,16 +1052,9 @@ srs_error_t SrsRtmpConn::handle_publish_message(SrsSharedPtr<SrsLiveSource> &sou
     return err;
 }
 
-srs_error_t SrsRtmpConn::process_publish_message(SrsSharedPtr<SrsLiveSource> &source, SrsRtmpCommonMessage *msg)
+srs_error_t SrsRtmpConn::process_publish_message(SrsSharedPtr<SrsRtmpSource> &source, SrsRtmpCommonMessage *msg)
 {
     srs_error_t err = srs_success;
-
-    if (info_->edge_) {
-        if ((err = source->on_edge_proxy_publish(msg)) != srs_success) {
-            return srs_error_wrap(err, "rtmp: proxy publish");
-        }
-        return err;
-    }
 
     if (msg->header_.is_audio()) {
         if ((err = source->on_audio(msg)) != srs_success) {
@@ -1203,7 +1096,7 @@ srs_error_t SrsRtmpConn::process_publish_message(SrsSharedPtr<SrsLiveSource> &so
     return err;
 }
 
-srs_error_t SrsRtmpConn::process_play_control_msg(SrsLiveConsumer *consumer, SrsRtmpCommonMessage *msg_raw)
+srs_error_t SrsRtmpConn::process_play_control_msg(SrsRtmpConsumer *consumer, SrsRtmpCommonMessage *msg_raw)
 {
     srs_error_t err = srs_success;
 
@@ -1228,7 +1121,7 @@ srs_error_t SrsRtmpConn::process_play_control_msg(SrsLiveConsumer *consumer, Srs
         return srs_error_new(ERROR_CONTROL_RTMP_CLOSE, "rtmp: close stream");
     }
 
-    // TODO: FIXME: response in right way, or forward in edge mode.
+    // TODO: FIXME: response in right way.
     SrsCallPacket *call = dynamic_cast<SrsCallPacket *>(pkt.get());
     if (call) {
         // A zero transaction id asks for no response.

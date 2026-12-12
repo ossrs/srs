@@ -61,7 +61,6 @@ func newRTCSessionFixture(t *testing.T) *rtcSessionFixture {
 		return f.origin.URL + r.URL.Path + "?" + r.URL.RawQuery, nil
 	}
 	f.lb.PickReturns(&lb.OriginServer{IP: "10.0.0.1", API: []string{"1985"}, RTC: []string{"8000"}}, nil)
-	f.lb.LoadWebRTCByUfragReturns(nil, errors.New("no WebRTC streaming"))
 
 	var dials atomic.Int32
 	f.server.dialBackendUDP = func(ctx context.Context, ip string, port int) (io.ReadWriteCloser, error) {
@@ -160,8 +159,8 @@ func (f *rtcSessionFixture) requireEnded(t *testing.T, ufrag string, backend *fa
 		t.Errorf("socket of session %v to the origin is not closed", ufrag)
 	}
 	deleted := false
-	for i := 0; i < f.lb.DeleteWebRTCCallCount(); i++ {
-		if _, _, value := f.lb.DeleteWebRTCArgsForCall(i); value.GetUfrag() == ufrag {
+	for i := 0; i < f.lb.DeleteRTCCallCount(); i++ {
+		if _, value := f.lb.DeleteRTCArgsForCall(i); value == ufrag {
 			deleted = true
 		}
 	}
@@ -259,7 +258,7 @@ func TestRTCSession_OfferAnswered204IsRefused(t *testing.T) {
 	if err := f.server.HandleApiForWHEP(context.Background(), httptest.NewRecorder(), req); err == nil {
 		t.Fatal("expected an offer answered without SDP to fail")
 	}
-	if f.lb.StoreWebRTCCallCount() != 0 {
+	if f.lb.CreateRTCCallCount() != 0 {
 		t.Fatal("stored a session with no SDP answer")
 	}
 	f.server.usernames.Range(func(ufrag string, _ *rtcConnection) bool {
@@ -510,10 +509,10 @@ func TestRTCSession_SlowLookupDoesNotBlockSignaling(t *testing.T) {
 	f := newRTCSessionFixture(t)
 	looking, release := make(chan struct{}), make(chan struct{})
 	defer close(release)
-	f.lb.LoadWebRTCByUfragStub = func(ctx context.Context, ufrag string) (lb.RTCConnection, error) {
+	f.lb.LoadRTCStub = func(ctx context.Context, ufrag string) (*lb.RTCSession, error) {
 		close(looking)
 		<-release
-		return nil, errors.New("no WebRTC streaming")
+		return nil, nil
 	}
 	go func() {
 		_ = f.server.handleClientUDP(context.Background(), clientAddr(7000), newStunBindingRequest("unknown:ufrag"))

@@ -116,7 +116,7 @@ func streamFile(c *check.C, pub *rtmp.Client, file string, lead time.Duration) {
 var playedUntil = report.Until{Metadata: true, VideoHeader: true, AudioHeader: true, Keyframes: 1, VideoFrames: 5}
 
 // checkPlayed checks the report of a player that got a test file: its codecs,
-// the source's 768x320 and 44.1 kHz stereo, one sequence header each, and
+// the source's 854x480 and 44.1 kHz stereo, one sequence header each, and
 // timestamps that only go forward, without gaps, in sync.
 func checkPlayed(c *check.C, r *report.Report, vcodec, acodec string) {
 	c.Helper()
@@ -129,7 +129,7 @@ func checkPlayed(c *check.C, r *report.Report, vcodec, acodec string) {
 	c.Check(r.AVSync <= 100*time.Millisecond, "A/V sync %v, want at most 100ms", r.AVSync)
 }
 
-// checkVideo checks the video of a test file: its codec, the source's 768x320
+// checkVideo checks the video of a test file: its codec, the source's 854x480
 // and one sequence header.
 func checkVideo(c *check.C, r *report.Report, codec string) {
 	c.Helper()
@@ -138,7 +138,7 @@ func checkVideo(c *check.C, r *report.Report, codec string) {
 	}
 	v := r.Video
 	c.CheckEqual(v.Codec, codec, "video codec")
-	c.Check(v.Width == 768 && v.Height == 320, "size %vx%v, want 768x320", v.Width, v.Height)
+	c.Check(v.Width == 854 && v.Height == 480, "size %vx%v, want 854x480", v.Width, v.Height)
 	c.CheckEqual(v.SequenceHeaders, 1, "video sequence headers")
 }
 

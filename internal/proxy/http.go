@@ -5,20 +5,27 @@ package proxy
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	stdErrors "errors"
 	"fmt"
 	"io"
-
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	stdSync "sync"
 	"time"
 
+	"srsx/internal/clock"
+	"srsx/internal/edge"
 	"srsx/internal/env"
 	"srsx/internal/errors"
+	"srsx/internal/hooks"
 	"srsx/internal/lb"
 	"srsx/internal/logger"
+	"srsx/internal/sync"
 	"srsx/internal/utils"
 	"srsx/internal/version"
 )
@@ -89,16 +96,33 @@ func repairRewrittenResponseHeaders(header http.Header, contentLength int) {
 }
 
 type httpStreamProxyServer struct {
-	environment         env.ProxyEnvironment
-	loadBalancer        lb.OriginLoadBalancer
+	environment  env.ProxyEnvironment
+	loadBalancer lb.OriginLoadBalancer
+	hooks        *hooks.Hooks
+
 	server              httpServer
 	gracefulQuitTimeout time.Duration
 	wg                  stdSync.WaitGroup
+
+	// The HLS sessions this proxy serves, by spbhid: those it started, and those
+	// of other proxies, which the load balancer shares, as an L7 load balancer
+	// may send each request of a viewer to another proxy.
+	hlsSessions   sync.Map[string, *hlsSession]
+	hlsSessionTTL time.Duration
+	// Stops the timer that ends idle HLS sessions; set by Run.
+	stopTimer context.CancelFunc
+
+	// The RTMP server that owns the edge hubs; Run takes them from it.
+	edgeHubsOf RTMPProxyServer
+	// Nil with the edge off.
+	edgeHubs         *edge.Hubs
+	edgeWriteTimeout time.Duration
+
 	// Tests replace these funcs; a fake newServer binds no real port.
-	shutdown     func(ctx context.Context) error
-	newServer    func(addr string) (httpServer, *http.ServeMux)
-	newHLSStream func(streamURL, fullURL string) *hlsPlayStream
-	newFlvTsConn func(ctx context.Context) *httpFlvTsConnection
+	shutdown         func(ctx context.Context) error
+	newServer        func(addr string) (httpServer, *http.ServeMux)
+	createHLSSession func(ctx context.Context, streamURL, fullURL string) *hlsSession
+	newFlvTsConn     func(ctx context.Context) *httpFlvTsConnection
 }
 
 func NewHTTPStreamProxyServer(environment env.ProxyEnvironment, loadBalancer lb.OriginLoadBalancer, gracefulQuitTimeout time.Duration, opts ...func(*httpStreamProxyServer)) HTTPStreamProxyServer {
@@ -106,6 +130,9 @@ func NewHTTPStreamProxyServer(environment env.ProxyEnvironment, loadBalancer lb.
 		environment:         environment,
 		loadBalancer:        loadBalancer,
 		gracefulQuitTimeout: gracefulQuitTimeout,
+		hooks:               hooks.NewFromEnv(environment),
+		hlsSessions:         sync.NewMap[string, *hlsSession](),
+		edgeWriteTimeout:    edgeViewerWriteTimeout,
 	}
 
 	// Reads v.server at call time, since Run sets it later.
@@ -116,10 +143,11 @@ func NewHTTPStreamProxyServer(environment env.ProxyEnvironment, loadBalancer lb.
 		mux := http.NewServeMux()
 		return &http.Server{Addr: addr, Handler: mux}, mux
 	}
-	v.newHLSStream = func(streamURL, fullURL string) *hlsPlayStream {
-		return newHLSPlayStream(func(s *hlsPlayStream) {
+	v.createHLSSession = func(ctx context.Context, streamURL, fullURL string) *hlsSession {
+		return newHLSSession(func(s *hlsSession) {
+			s.ctx = ctx
 			s.loadBalancer = v.loadBalancer
-			s.SRSProxyBackendHLSID = logger.GenerateContextID()
+			s.SRSProxyBackendHLSID = newSPBHID()
 			s.StreamURL, s.FullURL = streamURL, fullURL
 		})
 	}
@@ -137,6 +165,10 @@ func NewHTTPStreamProxyServer(environment env.ProxyEnvironment, loadBalancer lb.
 }
 
 func (v *httpStreamProxyServer) Close() error {
+	if v.stopTimer != nil {
+		v.stopTimer()
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), v.gracefulQuitTimeout)
 	defer cancel()
 	v.shutdown(ctx)
@@ -151,9 +183,41 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 		addr = ":" + addr
 	}
 
+	hlsSessionTTL, err := lb.ParseHLSSessionTTL(v.environment.HLSSessionTTL())
+	if err != nil {
+		return err
+	}
+	v.hlsSessionTTL = hlsSessionTTL
+
 	server, mux := v.newServer(addr)
 	v.server = server
 	logger.Debug(ctx, "HTTP Stream server listen at %v", addr)
+
+	if rtmpServer, ok := v.edgeHubsOf.(*rtmpProxyServer); ok && rtmpServer.edgeHubs != nil {
+		v.edgeHubs = rtmpServer.edgeHubs
+		logger.Debug(ctx, "HTTP-FLV edge on, sharing the RTMP edge hubs")
+	}
+
+	// HTTP has no end of an HLS viewer, which only stops fetching.
+	timerCtx, stopTimer := context.WithCancel(ctx)
+	v.stopTimer = stopTimer
+	v.wg.Add(1)
+	go func() {
+		defer v.wg.Done()
+		ctx := timerCtx
+
+		ticker := time.NewTicker(min(hlsIdleCheckInterval, v.hlsSessionTTL/4))
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				v.expireHLSSessions(time.Time{})
+				return
+			case now := <-ticker.C:
+				v.expireHLSSessions(now)
+			}
+		}
+	}()
 
 	go func() {
 		ctxParent := ctx
@@ -200,37 +264,47 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 
 	logger.Debug(ctx, "Handle / by %v", addr)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".m3u8") ||
+			strings.HasSuffix(r.URL.Path, ".flv") ||
+			strings.HasSuffix(r.URL.Path, ".ts") {
+			if byPath, byQuery := streamOfPathAndQuery(r); byPath != byQuery {
+				http.Error(w, fmt.Sprintf("query names %v, not %v", byQuery, byPath), http.StatusBadRequest)
+				return
+			}
+		}
+
 		if strings.HasSuffix(r.URL.Path, ".m3u8") {
-			unifiedURL, fullURL := utils.ConvertURLToStreamURL(r)
-			streamURL, err := utils.BuildStreamURL(unifiedURL)
-			if err != nil {
-				http.Error(w, fmt.Sprintf("build stream url by %v from %v", unifiedURL, fullURL), http.StatusBadRequest)
-				return
-			}
-
-			stream, err := v.loadBalancer.LoadOrStoreHLS(ctx, streamURL, v.newHLSStream(streamURL, fullURL))
-			if err != nil {
-				http.Error(w, fmt.Sprintf("load or store hls %v", streamURL), http.StatusBadRequest)
-				return
-			}
-
-			stream.Initialize(ctx).(*hlsPlayStream).ServeHTTP(w, r)
+			v.serveHLSPlaylist(ctx, w, r)
 			return
 		}
 
 		if strings.HasSuffix(r.URL.Path, ".flv") ||
 			strings.HasSuffix(r.URL.Path, ".ts") {
 			// Only the playlists the proxy rewrites give ts URLs a spbhid.
-			if srsProxyBackendID := r.URL.Query().Get("spbhid"); srsProxyBackendID != "" {
-				if stream, err := v.loadBalancer.LoadHLSBySPBHID(ctx, srsProxyBackendID); err != nil {
-					http.Error(w, fmt.Sprintf("load stream by spbhid %v", srsProxyBackendID), http.StatusBadRequest)
-				} else {
-					stream.Initialize(ctx).(*hlsPlayStream).ServeHTTP(w, r)
-				}
+			if spbhid := r.URL.Query().Get("spbhid"); spbhid != "" {
+				v.serveHLSSegment(ctx, w, r, spbhid)
 				return
 			}
 
-			v.newFlvTsConn(ctx).ServeHTTP(w, r)
+			playerCtx := logger.WithContext(ctx)
+			hookType := "ts-play"
+			if strings.HasSuffix(r.URL.Path, ".flv") {
+				hookType = "flv-play"
+			}
+
+			hookClient, ok := v.onHTTPPlay(playerCtx, w, r, hookType)
+			if !ok {
+				return
+			}
+			defer v.hooks.OnStop(playerCtx, hookClient)
+
+			// HTTP-TS keeps the pass-through with the edge on.
+			if v.edgeHubs != nil && strings.HasSuffix(r.URL.Path, ".flv") {
+				v.serveEdgeFLV(playerCtx, w, r)
+				return
+			}
+
+			v.newFlvTsConn(playerCtx).ServeHTTP(w, r)
 			return
 		}
 
@@ -262,6 +336,221 @@ func (v *httpStreamProxyServer) Run(ctx context.Context) error {
 	return nil
 }
 
+// How often the HTTP server looks for HLS sessions past their TTL.
+const hlsIdleCheckInterval = 10 * time.Second
+
+// Calls on_play for an HTTP player, and refuses it with 403. Returns the hook
+// client of a player it allows, or nil for a CORS preflight, which plays nothing.
+func (v *httpStreamProxyServer) onHTTPPlay(ctx context.Context, w http.ResponseWriter, r *http.Request, hookType string) (*hooks.Client, bool) {
+	if r.Method == http.MethodOptions {
+		return nil, true
+	}
+
+	client, err := newHTTPHookClient(ctx, r, hookType)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return nil, false
+	}
+
+	if err := v.hooks.OnPlay(ctx, client); err != nil {
+		logger.Warn(ctx, "HTTP player %v refused by hook, %+v", r.URL.Path, err)
+		http.Error(w, "refused by hook", http.StatusForbidden)
+		return nil, false
+	}
+	return client, true
+}
+
+// The stream URLs of an HTTP stream request without and with its app and stream
+// queries, which SRS ignores for HTTP-FLV, HTTP-TS and HLS.
+func streamOfPathAndQuery(r *http.Request) (byPath, byQuery string) {
+	query := r.URL.Query()
+	query.Del("app")
+	query.Del("stream")
+
+	pathURL := *r.URL
+	pathURL.RawQuery = query.Encode()
+	byPath, _ = utils.ConvertURLToStreamURL(&http.Request{URL: &pathURL, Host: r.Host, TLS: r.TLS})
+	byQuery, _ = utils.ConvertURLToStreamURL(r)
+	return
+}
+
+// The hook client of an HTTP request, such as a WHIP, WHEP, HTTP-FLV or HLS
+// request, without the spbhid that the proxy adds to the query.
+func newHTTPHookClient(ctx context.Context, r *http.Request, hookType string) (*hooks.Client, error) {
+	unifiedURL, _ := utils.ConvertURLToStreamURL(r)
+	streamURL, err := utils.BuildStreamURL(unifiedURL)
+	if err != nil {
+		return nil, errors.Wrapf(err, "build stream url %v", unifiedURL)
+	}
+
+	query := r.URL.Query()
+	query.Del("spbhid")
+	tcUrl := unifiedURL[:strings.LastIndex(unifiedURL, "/")]
+	return hooks.NewClient(ctx, r.RemoteAddr, hookType, streamURL, tcUrl, query.Encode())
+}
+
+// Serves the playlist of a viewer's HLS session. A request without a session
+// starts one, as SRS starts one for a request without hls_ctx: the start hook,
+// then a redirect to the same playlist with the session's spbhid, which the
+// player keeps for its refreshes and the proxy adds to the ts URLs.
+func (v *httpStreamProxyServer) serveHLSPlaylist(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	unifiedURL, fullURL := utils.ConvertURLToStreamURL(r)
+	streamURL, err := utils.BuildStreamURL(unifiedURL)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("build stream url by %v from %v", unifiedURL, fullURL), http.StatusBadRequest)
+		return
+	}
+
+	if utils.ApiCORS(ctx, w, r) {
+		return
+	}
+
+	spbhid := r.URL.Query().Get("spbhid")
+	session, err := v.loadHLSSession(ctx, spbhid)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("load HLS session %v", spbhid), http.StatusInternalServerError)
+		return
+	}
+
+	// A session of another stream starts a new one, as in SRS.
+	if session != nil && session.StreamURL == streamURL {
+		if session.servePlaylist(w, r) {
+			return
+		}
+		if v.hlsSessions.CompareAndDelete(spbhid, session) {
+			v.hooks.OnStop(session.ctx, session.hookClient)
+		}
+	}
+
+	sessionCtx := logger.WithContext(ctx)
+	hookClient, ok := v.onHTTPPlay(sessionCtx, w, r, "hls-play")
+	if !ok {
+		return
+	}
+
+	session = v.createHLSSession(sessionCtx, streamURL, fullURL)
+	session.hookClient = hookClient
+
+	if err := v.loadBalancer.CreateHLS(sessionCtx, session.stored()); err != nil {
+		logger.Warn(sessionCtx, "HLS session %v of %v not stored, %+v", session.SRSProxyBackendHLSID, streamURL, err)
+		v.hooks.OnStop(sessionCtx, hookClient)
+		http.Error(w, fmt.Sprintf("store HLS session of %v", streamURL), http.StatusInternalServerError)
+		return
+	}
+
+	v.hlsSessions.Store(session.SRSProxyBackendHLSID, session)
+	logger.Debug(sessionCtx, "HLS session %v starts for %v from %v", session.SRSProxyBackendHLSID, streamURL, r.RemoteAddr)
+
+	query := r.URL.Query()
+	query.Set("spbhid", session.SRSProxyBackendHLSID)
+	location := *r.URL
+	location.RawQuery = query.Encode()
+	http.Redirect(w, r, location.RequestURI(), http.StatusFound)
+}
+
+// Serves a segment of a viewer's HLS session, which must be in a playlist the
+// session served, on this proxy or another.
+func (v *httpStreamProxyServer) serveHLSSegment(ctx context.Context, w http.ResponseWriter, r *http.Request, spbhid string) {
+	session, err := v.loadHLSSession(ctx, spbhid)
+	if err == nil && session != nil && r.Method != http.MethodOptions && !session.hasSegment(r.URL.Path) {
+		session, err = v.reloadHLSSession(ctx, session)
+	}
+
+	if err != nil {
+		http.Error(w, fmt.Sprintf("load HLS session %v", spbhid), http.StatusInternalServerError)
+	} else if session == nil {
+		http.Error(w, fmt.Sprintf("no HLS session %v", spbhid), http.StatusNotFound)
+	} else if r.Method != http.MethodOptions && !session.hasSegment(r.URL.Path) {
+		http.Error(w, fmt.Sprintf("no %v in HLS session %v", r.URL.Path, spbhid), http.StatusForbidden)
+	} else {
+		session.ServeHTTP(w, r)
+	}
+}
+
+// The HLS session of a spbhid on this proxy, else the one another proxy
+// started, from the load balancer. Nil when no proxy has it.
+func (v *httpStreamProxyServer) loadHLSSession(ctx context.Context, spbhid string) (*hlsSession, error) {
+	if spbhid == "" {
+		return nil, nil
+	}
+	if session, ok := v.hlsSessions.Load(spbhid); ok {
+		return session, nil
+	}
+
+	stored, err := v.loadBalancer.LoadHLS(ctx, spbhid)
+	if err != nil || stored == nil {
+		return nil, err
+	}
+
+	session := v.createHLSSession(logger.WithContext(ctx), stored.StreamURL, stored.FullURL)
+	session.SRSProxyBackendHLSID = stored.SPBHID
+	session.takeSegments(stored)
+
+	actual, _ := v.hlsSessions.LoadOrStore(spbhid, session)
+	return actual, nil
+}
+
+// Takes the segments of a session from the load balancer, as another proxy
+// may have served its last playlist. Nil when the session has ended.
+func (v *httpStreamProxyServer) reloadHLSSession(ctx context.Context, session *hlsSession) (*hlsSession, error) {
+	stored, err := v.loadBalancer.LoadHLS(ctx, session.SRSProxyBackendHLSID)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil {
+		if v.hlsSessions.CompareAndDelete(session.SRSProxyBackendHLSID, session) {
+			v.hooks.OnStop(session.ctx, session.hookClient)
+		}
+		return nil, nil
+	}
+
+	session.takeSegments(stored)
+	return session, nil
+}
+
+// Ends the HLS sessions with no request for the TTL, or every session at the
+// zero time, when the server stops. Only the proxy that started a session
+// ends it, with on_stop, and only when no proxy served it for the TTL; the
+// others forget it.
+func (v *httpStreamProxyServer) expireHLSSessions(now time.Time) {
+	v.hlsSessions.Range(func(spbhid string, session *hlsSession) bool {
+		if !now.IsZero() && session.idleSince(now) < v.hlsSessionTTL {
+			return true
+		}
+
+		if session.hookClient == nil {
+			v.hlsSessions.CompareAndDelete(spbhid, session)
+			return true
+		}
+
+		if !now.IsZero() {
+			stored, err := v.loadBalancer.LoadHLS(session.ctx, spbhid)
+			if err != nil {
+				logger.Warn(session.ctx, "load HLS session %v failed, %+v", spbhid, err)
+			} else if stored != nil && now.Sub(stored.UpdatedAt) < v.hlsSessionTTL {
+				return true
+			}
+		}
+
+		if v.hlsSessions.CompareAndDelete(spbhid, session) {
+			logger.Debug(session.ctx, "HLS session %v of %v ends", spbhid, session.StreamURL)
+			if err := v.loadBalancer.DeleteHLS(session.ctx, spbhid); err != nil {
+				logger.Warn(session.ctx, "delete HLS session %v failed, %+v", spbhid, err)
+			}
+			v.hooks.OnStop(session.ctx, session.hookClient)
+		}
+		return true
+	})
+}
+
+// A spbhid, unique among the sessions of every proxy that shares the load
+// balancer.
+func newSPBHID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
 // The request holds all the state, so unlike HLS, nothing is shared between proxy servers.
 type httpFlvTsConnection struct {
 	ctx          context.Context
@@ -282,7 +571,7 @@ func newHTTPFlvTsConnection(opts ...func(*httpFlvTsConnection)) *httpFlvTsConnec
 
 func (v *httpFlvTsConnection) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
-	ctx := logger.WithContext(v.ctx)
+	ctx := v.ctx
 
 	if err := v.serve(ctx, w, r); err != nil {
 		utils.ApiError(ctx, w, r, err)
@@ -359,22 +648,33 @@ func (v *httpFlvTsConnection) serveByBackend(ctx context.Context, w http.Respons
 	return nil
 }
 
-// One per stream, shared by all its HLS clients. A player fetches the m3u8 and the ts files over
-// separate HTTP connections, so the ts URLs carry the spbhid to find the stream again.
-type hlsPlayStream struct {
+// One per HLS viewer. A player fetches the m3u8 and the ts files over separate
+// HTTP connections, so their URLs carry the spbhid to find the session again.
+type hlsSession struct {
 	ctx          context.Context
 	loadBalancer lb.OriginLoadBalancer
 
-	SRSProxyBackendHLSID string `json:"spbhid"`
-	StreamURL            string `json:"stream_url"`
-	FullURL              string `json:"full_url"`
+	// The SRS Proxy Backend HLS ID.
+	SRSProxyBackendHLSID string
+	StreamURL            string
+	FullURL              string
+	// The viewer that on_play allowed, which gets on_stop when the session ends;
+	// nil on the other proxies that serve the session.
+	hookClient *hooks.Client
+
+	lock          stdSync.Mutex
+	lastRequestAt time.Time
+	// The paths of the segments in the last two playlists the session served.
+	segments, lastSegments map[string]bool
+
 	// Tests replace it.
-	buildBackendURL func(ip string, port int, path string) string `json:"-"`
+	buildBackendURL func(ip string, port int, path string) string
 }
 
-func newHLSPlayStream(opts ...func(*hlsPlayStream)) *hlsPlayStream {
-	v := &hlsPlayStream{
+func newHLSSession(opts ...func(*hlsSession)) *hlsSession {
+	v := &hlsSession{
 		buildBackendURL: buildBackendHTTPURL,
+		lastRequestAt:   clock.Now(),
 	}
 	for _, opt := range opts {
 		opt(v)
@@ -382,21 +682,100 @@ func newHLSPlayStream(opts ...func(*hlsPlayStream)) *hlsPlayStream {
 	return v
 }
 
-func (v *hlsPlayStream) Initialize(ctx context.Context) lb.HLSPlayStream {
-	if v.ctx == nil {
-		v.ctx = logger.WithContext(ctx)
+func (v *hlsSession) idleSince(now time.Time) time.Duration {
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	return now.Sub(v.lastRequestAt)
+}
+
+// Keeps the paths of the segments in a playlist, and those of the previous
+// one, which a player may still be fetching.
+func (v *hlsSession) keepSegments(playlistPath, m3u8 string) {
+	base := &url.URL{Path: playlistPath}
+	segments := make(map[string]bool)
+	for _, line := range strings.Split(m3u8, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if u, err := url.Parse(line); err == nil {
+			segments[base.ResolveReference(u).Path] = true
+		}
 	}
-	return v
+
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	v.segments, v.lastSegments = segments, v.segments
 }
 
-func (v *hlsPlayStream) GetSPBHID() string {
-	return v.SRSProxyBackendHLSID
+func (v *hlsSession) hasSegment(path string) bool {
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	return v.segments[path] || v.lastSegments[path]
 }
 
-func (v *hlsPlayStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// The session as the load balancer stores it, served now.
+func (v *hlsSession) stored() *lb.HLSSession {
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	return &lb.HLSSession{
+		SPBHID: v.SRSProxyBackendHLSID, StreamURL: v.StreamURL, FullURL: v.FullURL,
+		Segments: segmentList(v.segments), LastSegments: segmentList(v.lastSegments),
+		UpdatedAt: clock.Now(),
+	}
+}
+
+// Takes the segments of the stored session, whose last playlist another proxy
+// may have served.
+func (v *hlsSession) takeSegments(stored *lb.HLSSession) {
+	v.lock.Lock()
+	defer v.lock.Unlock()
+	v.segments, v.lastSegments = segmentSet(stored.Segments), segmentSet(stored.LastSegments)
+}
+
+func segmentList(segments map[string]bool) []string {
+	var paths []string
+	for path := range segments {
+		paths = append(paths, path)
+	}
+	return paths
+}
+
+func segmentSet(paths []string) map[string]bool {
+	segments := make(map[string]bool)
+	for _, path := range paths {
+		segments[path] = true
+	}
+	return segments
+}
+
+func (v *hlsSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	v.done(r, w, v.serveRequest(w, r))
+}
+
+// Serves a playlist, or returns false, having written nothing, when the
+// session has ended, on another proxy.
+func (v *hlsSession) servePlaylist(w http.ResponseWriter, r *http.Request) bool {
+	err := v.serveRequest(w, r)
+	if stdErrors.Is(err, lb.ErrNoHLSSession) {
+		return false
+	}
+	v.done(r, w, err)
+	return true
+}
+
+func (v *hlsSession) serveRequest(w http.ResponseWriter, r *http.Request) error {
 	defer r.Body.Close()
 
-	if err := v.serve(v.ctx, w, r); err != nil {
+	v.lock.Lock()
+	v.lastRequestAt = clock.Now()
+	v.lock.Unlock()
+
+	return v.serve(v.ctx, w, r)
+}
+
+func (v *hlsSession) done(r *http.Request, w http.ResponseWriter, err error) {
+	if err != nil {
 		utils.ApiError(v.ctx, w, r, err)
 	} else {
 		logger.Debug(v.ctx, "HLS client %v for %v with %v done",
@@ -404,7 +783,7 @@ func (v *hlsPlayStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (v *hlsPlayStream) serve(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
+func (v *hlsSession) serve(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
 	ctx, streamURL, fullURL := v.ctx, v.StreamURL, v.FullURL
 
 	if ok := utils.ApiCORS(ctx, w, r); ok {
@@ -423,7 +802,7 @@ func (v *hlsPlayStream) serve(ctx context.Context, w http.ResponseWriter, r *htt
 	return nil
 }
 
-func (v *hlsPlayStream) serveByBackend(ctx context.Context, w http.ResponseWriter, r *http.Request, backend *lb.OriginServer) error {
+func (v *hlsSession) serveByBackend(ctx context.Context, w http.ResponseWriter, r *http.Request, backend *lb.OriginServer) error {
 	if len(backend.HTTP) == 0 {
 		return errors.Errorf("no http server")
 	}
@@ -473,8 +852,22 @@ func (v *hlsPlayStream) serveByBackend(ctx context.Context, w http.ResponseWrite
 	if err != nil {
 		return errors.Wrapf(err, "read stream from %v", backendURL)
 	}
-
 	backendM3U8 := string(b)
+
+	stored, err := v.loadBalancer.LoadHLS(ctx, v.SRSProxyBackendHLSID)
+	if err != nil {
+		return errors.Wrapf(err, "load HLS session %v", v.SRSProxyBackendHLSID)
+	}
+	if stored == nil {
+		return lb.ErrNoHLSSession
+	}
+
+	v.takeSegments(stored)
+	v.keepSegments(r.URL.Path, backendM3U8)
+	if err := v.loadBalancer.UpdateHLS(ctx, v.stored()); err != nil {
+		return errors.Wrapf(err, "update HLS session %v", v.SRSProxyBackendHLSID)
+	}
+
 	m3u8 := backendM3U8
 	if strings.Contains(m3u8, ".ts?") {
 		m3u8 = strings.ReplaceAll(m3u8, ".ts?", fmt.Sprintf(".ts?spbhid=%v&", v.SRSProxyBackendHLSID))

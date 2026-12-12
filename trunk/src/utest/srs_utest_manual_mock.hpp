@@ -589,7 +589,6 @@ public:
     virtual std::string get_rtmps_ssl_key() { return ""; }
     virtual SrsConfDirective *get_vhost(std::string vhost, bool try_default_vhost = true) { return default_vhost_; }
     virtual bool get_vhost_enabled(std::string vhost) { return true; }
-    virtual bool get_debug_srs_upnode(std::string vhost) { return true; }
     virtual int get_out_ack_size(std::string vhost) { return 2500000; }
     virtual int get_in_ack_size(std::string vhost) { return 2500000; }
     virtual int get_chunk_size(std::string vhost) { return 60000; }
@@ -605,7 +604,6 @@ public:
     virtual srs_utime_t get_publish_kickoff_for_idle(std::string vhost) { return 0; }
     virtual bool get_vhost_origin_cluster(std::string vhost) { return false; }
     virtual std::vector<std::string> get_vhost_coworkers(std::string vhost) { return std::vector<std::string>(); }
-    virtual SrsConfDirective *get_vhost_edge_origin(std::string vhost) { return NULL; }
     virtual SrsConfDirective *get_vhost_on_connect(std::string vhost) { return NULL; }
     virtual SrsConfDirective *get_vhost_on_close(std::string vhost) { return NULL; }
     virtual SrsConfDirective *get_vhost_on_publish(std::string vhost) { return NULL; }
@@ -698,7 +696,6 @@ public:
     virtual bool get_rtc_server_merge_nalus() { return false; }
     virtual srs_utime_t get_rtc_pli_for_rtmp(std::string vhost) { return 6 * SRS_UTIME_SECONDS; }
     virtual int get_rtc_opus_bitrate(std::string vhost) { return 48000; }
-    virtual bool get_vhost_is_edge(std::string vhost) { return false; }
     virtual bool get_reduce_sequence_header(std::string vhost) { return false; }
     virtual bool get_parse_sps(std::string vhost) { return true; }
     // DVR methods
@@ -718,9 +715,6 @@ public:
     virtual bool get_vhost_http_remux_has_video(std::string vhost) { return true; }
     virtual bool get_vhost_http_remux_guess_has_av(std::string vhost) { return true; }
     virtual std::string get_vhost_http_remux_mount(std::string vhost) { return ""; }
-    virtual std::string get_vhost_edge_protocol(std::string vhost) { return "rtmp"; }
-    virtual bool get_vhost_edge_follow_client(std::string vhost) { return false; }
-    virtual std::string get_vhost_edge_transform_vhost(std::string vhost) { return ""; }
     // DASH methods
     virtual bool get_dash_enabled(std::string vhost) { return dash_enabled_; }
     virtual bool get_dash_enabled(SrsConfDirective *vhost) { return dash_enabled_; }
@@ -855,28 +849,28 @@ public:
     virtual srs_error_t check(SrsRtmpConnType type, std::string ip, ISrsRequest *req);
 };
 
-// Mock live source manager for testing SrsRtcPublishStream
-class MockLiveSourceManager : public ISrsLiveSourceManager
+// Mock RTMP source manager for testing SrsRtcPublishStream
+class MockRtmpSourceManager : public ISrsRtmpSourceManager
 {
 public:
     srs_error_t fetch_or_create_error_;
     int fetch_or_create_count_;
-    SrsSharedPtr<SrsLiveSource> mock_source_;
+    SrsSharedPtr<SrsRtmpSource> mock_source_;
     bool can_publish_;
 
 public:
-    MockLiveSourceManager();
-    virtual ~MockLiveSourceManager();
-    virtual srs_error_t fetch_or_create(ISrsRequest *r, SrsSharedPtr<SrsLiveSource> &pps);
-    virtual SrsSharedPtr<SrsLiveSource> fetch(ISrsRequest *r);
+    MockRtmpSourceManager();
+    virtual ~MockRtmpSourceManager();
+    virtual srs_error_t fetch_or_create(ISrsRequest *r, SrsSharedPtr<SrsRtmpSource> &pps);
+    virtual SrsSharedPtr<SrsRtmpSource> fetch(ISrsRequest *r);
     virtual void dispose();
     virtual srs_error_t initialize();
     void set_fetch_or_create_error(srs_error_t err);
     void set_can_publish(bool can_publish);
 };
 
-// Mock live source for testing SrsRtcPublishStream
-class MockLiveSource : public SrsLiveSource
+// Mock RTMP source for testing SrsRtcPublishStream
+class MockRtmpSource : public SrsRtmpSource
 {
 public:
     bool can_publish_result_;
@@ -886,13 +880,13 @@ public:
     int on_frame_count_;
 
 public:
-    MockLiveSource();
-    virtual ~MockLiveSource();
-    virtual bool can_publish(bool is_edge);
+    MockRtmpSource();
+    virtual ~MockRtmpSource();
+    virtual bool can_publish();
     void set_can_publish(bool can_publish);
     virtual srs_error_t on_publish();
-    virtual srs_error_t on_edge_start_publish();
-    virtual srs_error_t consumer_dumps(ISrsLiveConsumer *consumer, bool ds, bool dm, bool dg);
+    virtual srs_error_t on_publish_by(SrsStreamProtocol publisher);
+    virtual srs_error_t consumer_dumps(ISrsMediaConsumer *consumer, bool ds, bool dm, bool dg);
 
 public:
     virtual srs_error_t on_audio(SrsRtmpCommonMessage *audio);
@@ -1303,7 +1297,7 @@ class MockBufferCache : public ISrsBufferCache
 {
 public:
     int dump_cache_count_;
-    ISrsLiveConsumer *last_consumer_;
+    ISrsMediaConsumer *last_consumer_;
     SrsRtmpJitterAlgorithm last_jitter_;
 
 public:
@@ -1312,7 +1306,8 @@ public:
     virtual srs_error_t start();
     virtual void stop();
     virtual bool alive();
-    virtual srs_error_t dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual srs_error_t dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter);
+    virtual void clear();
     virtual srs_error_t update_auth(ISrsRequest *r);
 };
 
@@ -1362,14 +1357,15 @@ public:
 public:
     MockOriginHub();
     virtual ~MockOriginHub();
-    virtual srs_error_t initialize(SrsSharedPtr<SrsLiveSource> s, ISrsRequest *r);
+    virtual srs_error_t initialize(ISrsRequest *r);
     virtual void dispose();
     virtual srs_error_t cycle();
-    virtual bool active();
     virtual srs_utime_t cleanup_delay();
-    virtual srs_error_t on_meta_data(SrsMediaPacket *shared_metadata, SrsOnMetaDataPacket *packet);
-    virtual srs_error_t on_audio(SrsMediaPacket *shared_audio);
-    virtual srs_error_t on_video(SrsMediaPacket *shared_video, bool is_sequence_header);
+    virtual bool stream_is_dead();
+    virtual void update_auth(ISrsRequest *r);
+    virtual srs_error_t on_meta_data(SrsMediaPacket *shared_metadata);
+    virtual srs_error_t on_audio(SrsMediaPacket *shared_audio, SrsRtmpFormat *format);
+    virtual srs_error_t on_video(SrsMediaPacket *shared_video, SrsRtmpFormat *format, bool is_sequence_header);
     virtual srs_error_t on_publish();
     virtual void on_unpublish();
     virtual srs_error_t on_dvr_request_sh();

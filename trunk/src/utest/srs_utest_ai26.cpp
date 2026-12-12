@@ -87,7 +87,7 @@ public:
 };
 
 // Records the request an HTTP-FLV viewer is resolved to, then refuses it so the test stops before
-// any source is needed. The security check runs on the same request the live source is fetched by.
+// any source is needed. The security check runs on the same request the RTMP source is fetched by.
 class MockSecurityForStreamUrlRule : public ISrsSecurity
 {
 public:
@@ -224,7 +224,8 @@ static void resolve_http_flv_viewer(ISrsRequest *publisher, string path, StreamU
     MockAppConfigForLiveStreamHooks config;
     MockHttpHooksForLiveStream hooks;
 
-    SrsLiveStream stream(publisher, &cache);
+    MockLiveStreamHandler handler;
+    SrsLiveStream stream(publisher, &cache, &handler);
     stream.stat_ = &stat;
     srs_freep(stream.security_);
     stream.security_ = &security;

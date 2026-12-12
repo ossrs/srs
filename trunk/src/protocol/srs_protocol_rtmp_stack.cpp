@@ -1690,7 +1690,7 @@ srs_error_t SrsRtmpClient::connect_app(string app, string tcUrl, ISrsRequest *r,
         }
         pkt->command_object_->set("objectEncoding", SrsAmf0Any::number(0));
 
-        // The dsu is the vhost debug_srs_upnode config, default true.
+        // The dsu passes the args of the request to the upstream server.
         // @see https://github.com/ossrs/srs/issues/160
         if (dsu && r && r->args_ && r->args_->count() > 0) {
             srs_freep(pkt->args_);

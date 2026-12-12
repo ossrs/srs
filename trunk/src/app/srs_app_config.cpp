@@ -47,6 +47,8 @@ const char *_srs_version = "XCORE-" RTMP_SIG_SRS_SERVER;
 
 #define SRS_CONF_DEFAULT_COFNIG_FILE SRS_DEFAULT_CONFIG
 
+#define SRS_EDGE_MOVED_URL "https://ossrs.io/lts/en-us/docs/v8/doc/edge"
+
 #define SRS_LF (char)SRS_CONSTS_LF
 
 #define SRS_CR (char)SRS_CONSTS_CR
@@ -2015,10 +2017,7 @@ void SrsConfig::print_help(char **argv)
         "      SRS_VHOST_SECURITY_ALLOW_PLAY=                Clients allowed to play.\n"
         "      SRS_VHOST_SECURITY_DENY_PUBLISH=              Clients denied to publish, before any allow.\n"
         "      SRS_VHOST_SECURITY_DENY_PLAY=                 Clients denied to play, before any allow.\n"
-        "   Edge, pull and push streams through an origin:\n"
-        "      SRS_VHOST_CLUSTER_MODE=local                  local for an origin, remote for an edge.\n"
-        "      SRS_VHOST_CLUSTER_ORIGIN=                     Space separated origin ip:port of an edge.\n"
-        "      SRS_VHOST_CLUSTER_PROTOCOL=rtmp               rtmp, flv or flvs to pull from the origin.\n"
+        "   Legacy origin cluster, the edge moved to the proxy:\n"
         "      SRS_VHOST_CLUSTER_ORIGIN_CLUSTER=off          Redirect a player of an origin to the coworker with the stream.\n"
         "      SRS_VHOST_CLUSTER_COWORKERS=                  Space separated HTTP API ip:port of the origin cluster.\n"
         "   Stream caster, to receive GB28181 or MPEG-TS over UDP as RTMP:\n"
@@ -2250,6 +2249,17 @@ srs_error_t SrsConfig::check_normal_config()
     // Edge token traverse is removed, so refuse it by env rather than ignore it, on or off.
     if (!srs_getenv("SRS_VHOST_CLUSTER_TOKEN_TRAVERSE").empty()) {
         return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "SRS_VHOST_CLUSTER_TOKEN_TRAVERSE is removed, check the clients of an edge by its HTTP hooks instead");
+    }
+    if (srs_getenv("SRS_VHOST_CLUSTER_MODE") == "remote") {
+        return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "SRS_VHOST_CLUSTER_MODE=remote is removed, the edge moved to the proxy, see %s", SRS_EDGE_MOVED_URL);
+    }
+    if (true) {
+        const char *removed[] = {"SRS_VHOST_CLUSTER_ORIGIN", "SRS_VHOST_CLUSTER_PROTOCOL"};
+        for (int i = 0; i < (int)(sizeof(removed) / sizeof(removed[0])); i++) {
+            if (!srs_getenv(removed[i]).empty()) {
+                return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "%s is removed, the edge moved to the proxy, see %s", removed[i], SRS_EDGE_MOVED_URL);
+            }
+        }
     }
     // The latest version query is removed, so refuse its env vars rather than ignore them, on or off.
     if (true) {
@@ -2797,7 +2807,13 @@ srs_error_t SrsConfig::check_normal_config()
                     if (m == "token_traverse") {
                         return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "vhost.cluster.token_traverse of %s is removed, check the clients of an edge by its HTTP hooks instead", vhost->arg0().c_str());
                     }
-                    if (m != "mode" && m != "origin" && m != "vhost" && m != "debug_srs_upnode" && m != "coworkers" && m != "origin_cluster" && m != "protocol" && m != "follow_client") {
+                    if (m == "mode" && conf->at(j)->arg0() == "remote") {
+                        return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "vhost.cluster.mode remote of %s is removed, the edge moved to the proxy, see %s", vhost->arg0().c_str(), SRS_EDGE_MOVED_URL);
+                    }
+                    if (m == "origin" || m == "vhost" || m == "debug_srs_upnode" || m == "protocol" || m == "follow_client") {
+                        return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "vhost.cluster.%s of %s is removed, the edge moved to the proxy, see %s", m.c_str(), vhost->arg0().c_str(), SRS_EDGE_MOVED_URL);
+                    }
+                    if (m != "mode" && m != "coworkers" && m != "origin_cluster") {
                         return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "illegal vhost.cluster.%s of %s", m.c_str(), vhost->arg0().c_str());
                     }
                 }
@@ -4744,28 +4760,6 @@ int SrsConfig::get_gop_cache_max_frames(string vhost)
     return ::atoi(conf->arg0().c_str());
 }
 
-bool SrsConfig::get_debug_srs_upnode(string vhost)
-{
-    static bool DEFAULT = true;
-
-    SrsConfDirective *conf = get_vhost(vhost);
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    conf = conf->get("cluster");
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    conf = conf->get("debug_srs_upnode");
-    if (!conf || conf->arg0().empty()) {
-        return DEFAULT;
-    }
-
-    return SRS_CONF_PREFER_TRUE(conf->arg0());
-}
-
 bool SrsConfig::get_atc(string vhost)
 {
     SRS_OVERWRITE_BY_ENV_BOOL("srs.vhost.play.atc"); // SRS_VHOST_PLAY_ATC
@@ -4952,7 +4946,7 @@ bool SrsConfig::try_annexb_first(string vhost)
 {
     SRS_OVERWRITE_BY_ENV_BOOL2("srs.vhost.publish.try_annexb_first"); // SRS_VHOST_PUBLISH_TRY_ANNEXB_FIRST
 
-    static bool DEFAULT = true;
+    static bool DEFAULT = false;
 
     SrsConfDirective *conf = get_vhost(vhost);
 
@@ -5514,123 +5508,6 @@ SrsConfDirective *SrsConfig::get_vhost_on_hls_notify(string vhost)
     }
 
     return conf->get("on_hls_notify");
-}
-
-bool SrsConfig::get_vhost_is_edge(string vhost)
-{
-    SrsConfDirective *conf = get_vhost(vhost);
-    return get_vhost_is_edge(conf);
-}
-
-bool SrsConfig::get_vhost_is_edge(SrsConfDirective *vhost)
-{
-    if (!srs_getenv("srs.vhost.cluster.mode").empty()) { // SRS_VHOST_CLUSTER_MODE
-        return "remote" == srs_getenv("srs.vhost.cluster.mode");
-    }
-
-    static bool DEFAULT = false;
-
-    SrsConfDirective *conf = vhost;
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    conf = conf->get("cluster");
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    conf = conf->get("mode");
-    if (!conf || conf->arg0().empty()) {
-        return DEFAULT;
-    }
-
-    return "remote" == conf->arg0();
-}
-
-SrsConfDirective *SrsConfig::get_vhost_edge_origin(string vhost)
-{
-    SRS_OVERWRITE_BY_ENV_DIRECTIVE("srs.vhost.cluster.origin"); // SRS_VHOST_CLUSTER_ORIGIN
-
-    SrsConfDirective *conf = get_vhost(vhost);
-    if (!conf) {
-        return NULL;
-    }
-
-    conf = conf->get("cluster");
-    if (!conf) {
-        return NULL;
-    }
-
-    return conf->get("origin");
-}
-
-string SrsConfig::get_vhost_edge_protocol(string vhost)
-{
-    SRS_OVERWRITE_BY_ENV_STRING("srs.vhost.cluster.protocol"); // SRS_VHOST_CLUSTER_PROTOCOL
-
-    static string DEFAULT = "rtmp";
-
-    SrsConfDirective *conf = get_vhost(vhost);
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    conf = conf->get("cluster");
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    conf = conf->get("protocol");
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    return conf->arg0();
-}
-
-bool SrsConfig::get_vhost_edge_follow_client(string vhost)
-{
-    static bool DEFAULT = false;
-
-    SrsConfDirective *conf = get_vhost(vhost);
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    conf = conf->get("cluster");
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    conf = conf->get("follow_client");
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    return SRS_CONF_PREFER_FALSE(conf->arg0());
-}
-
-string SrsConfig::get_vhost_edge_transform_vhost(string vhost)
-{
-    static string DEFAULT = "[vhost]";
-
-    SrsConfDirective *conf = get_vhost(vhost);
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    conf = conf->get("cluster");
-    if (!conf) {
-        return DEFAULT;
-    }
-
-    conf = conf->get("vhost");
-    if (!conf || conf->arg0().empty()) {
-        return DEFAULT;
-    }
-
-    return conf->arg0();
 }
 
 bool SrsConfig::get_vhost_origin_cluster(string vhost)

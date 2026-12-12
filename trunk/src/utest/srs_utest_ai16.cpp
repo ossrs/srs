@@ -10,6 +10,7 @@ using namespace std;
 #include <srs_app_config.hpp>
 #include <srs_app_http_api.hpp>
 #include <srs_app_http_hooks.hpp>
+#include <srs_app_http_source.hpp>
 #include <srs_app_http_static.hpp>
 #include <srs_app_http_stream.hpp>
 #include <srs_app_rtmp_source.hpp>
@@ -107,9 +108,9 @@ VOID TEST(SrsBufferCacheTest, ConstructorAndUpdateAuth)
     // Verify that fast_cache was initialized to 0
     EXPECT_EQ(0, (int)cache->fast_cache_);
 
-    // Verify that config and live_sources were set to global singletons
+    // Verify that config and http_sources were set to global singletons
     EXPECT_TRUE(cache->config_ != NULL);
-    EXPECT_TRUE(cache->live_sources_ != NULL);
+    EXPECT_TRUE(cache->http_sources_ != NULL);
 
     // Test update_auth - should update the request with new auth info
     SrsUniquePtr<MockRequest> new_request(new MockRequest("test.vhost", "live", "stream1"));
@@ -169,8 +170,8 @@ VOID TEST(SrsBufferCacheTest, DumpCacheWithMessages)
     EXPECT_EQ(2, cache->queue_->size());
 
     // Create mock source and consumer
-    SrsUniquePtr<MockLiveSourceForQueue> source(new MockLiveSourceForQueue());
-    SrsUniquePtr<MockLiveConsumerForQueue> consumer(new MockLiveConsumerForQueue(source.get()));
+    SrsUniquePtr<MockRtmpSourceForQueue> source(new MockRtmpSourceForQueue());
+    SrsUniquePtr<MockRtmpConsumerForQueue> consumer(new MockRtmpConsumerForQueue(source.get()));
 
     // Test dump_cache - should dump all packets to consumer
     HELPER_EXPECT_SUCCESS(cache->dump_cache(consumer.get(), SrsRtmpJitterAlgorithmFULL));
@@ -260,7 +261,7 @@ VOID TEST(HttpStreamTest, TsStreamEncoderCacheAndAVSettings)
     // Initialize encoder with mock writer
     HELPER_EXPECT_SUCCESS(encoder->initialize(writer.get(), NULL));
 
-    // Test has_cache - TS stream encoder should not have cache (uses SrsLiveSource GOP cache)
+    // Test has_cache - TS stream encoder should not have cache (uses SrsRtmpSource GOP cache)
     EXPECT_FALSE(encoder->has_cache());
 
     // Test dump_cache - should always succeed and do nothing for TS stream
@@ -417,11 +418,11 @@ VOID TEST(SrsFlvStreamEncoderTest, ConfigurationAndCacheMethods)
     encoder->set_guess_has_av(true); // Reset to true
 
     // Test has_cache - should always return false for FLV stream encoder
-    // because FLV stream uses GOP cache from SrsLiveSource
+    // because FLV stream uses GOP cache from SrsRtmpSource
     EXPECT_FALSE(encoder->has_cache());
 
     // Test dump_cache - should always succeed and do nothing
-    // because FLV stream ignores cache (uses SrsLiveSource cache instead)
+    // because FLV stream ignores cache (uses SrsRtmpSource cache instead)
     HELPER_EXPECT_SUCCESS(encoder->dump_cache(NULL, SrsRtmpJitterAlgorithmOFF));
 
     // Verify encoder still works after configuration changes
@@ -600,8 +601,8 @@ VOID TEST(AppHttpStreamTest, AacStreamEncoderMajorScenario)
     EXPECT_EQ(15, writer->filesize());
 
     // Test dump_cache - should delegate to buffer cache
-    MockLiveSourceForQueue mock_source;
-    SrsUniquePtr<MockLiveConsumerForQueue> consumer(new MockLiveConsumerForQueue(&mock_source));
+    MockRtmpSourceForQueue mock_source;
+    SrsUniquePtr<MockRtmpConsumerForQueue> consumer(new MockRtmpConsumerForQueue(&mock_source));
 
     HELPER_EXPECT_SUCCESS(encoder->dump_cache(consumer.get(), SrsRtmpJitterAlgorithmFULL));
 
@@ -784,7 +785,8 @@ VOID TEST(SrsLiveStreamTest, ServeHttpWithEntryOff)
     SrsUniquePtr<MockBufferCache> mock_cache(new MockBufferCache());
 
     // Create SrsLiveStream
-    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get()));
+    MockLiveStreamHandler handler;
+    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get(), &handler));
 
     // Create and set mock dependencies
     MockStatisticForLiveStream mock_stat;
@@ -836,7 +838,8 @@ static void mock_live_stream_viewer_urls(bool https, std::string host, std::stri
     publisher->swfUrl_ = "http://publisher.example/player.swf";
 
     SrsUniquePtr<MockBufferCache> cache(new MockBufferCache());
-    SrsUniquePtr<SrsLiveStream> stream(new SrsLiveStream(publisher.get(), cache.get()));
+    MockLiveStreamHandler handler;
+    SrsUniquePtr<SrsLiveStream> stream(new SrsLiveStream(publisher.get(), cache.get(), &handler));
     MockSecurity security;
     security.check_error_ = srs_error_new(ERROR_SYSTEM_SECURITY_DENY, "deny");
     stream->stat_ = stat;
@@ -904,7 +907,8 @@ VOID TEST(SrsLiveStreamTest, ViewerTypeOfEachMount)
         string url = string("/live/stream1") + exts[i];
         SrsUniquePtr<MockRequest> publisher(new MockRequest("test.vhost", "live", "stream1"));
         SrsUniquePtr<MockBufferCache> cache(new MockBufferCache());
-        SrsUniquePtr<SrsLiveStream> stream(new SrsLiveStream(publisher.get(), cache.get()));
+        MockLiveStreamHandler handler;
+        SrsUniquePtr<SrsLiveStream> stream(new SrsLiveStream(publisher.get(), cache.get(), &handler));
         MockStatisticForLiveStream stat;
         // The security denies the viewer, so serve_http() stops after the stat and the check.
         MockSecurity security;
@@ -1221,7 +1225,7 @@ VOID TEST(SrsLiveStreamTest, HttpHooksOnPlayAndStop)
     SrsUniquePtr<MockBufferCache> mock_cache(new MockBufferCache());
 
     // Create SrsLiveStream
-    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get()));
+    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get(), NULL));
 
     // Create mock config and hooks
     MockAppConfigForLiveStreamHooks *mock_config = new MockAppConfigForLiveStreamHooks();
@@ -1299,7 +1303,7 @@ VOID TEST(SrsLiveStreamTest, HttpHooksTcUrlIsThePlayers)
         SrsUniquePtr<MockRequest> publisher(new MockRequest("test.vhost", "live", "stream1"));
         publisher->tcUrl_ = "rtmp://127.0.0.1:19350/live";
         SrsUniquePtr<MockBufferCache> cache(new MockBufferCache());
-        SrsUniquePtr<SrsLiveStream> stream(new SrsLiveStream(publisher.get(), cache.get()));
+        SrsUniquePtr<SrsLiveStream> stream(new SrsLiveStream(publisher.get(), cache.get(), NULL));
 
         MockAppConfigForLiveStreamHooks config;
         MockHttpHooksForLiveStream hooks;
@@ -2019,6 +2023,19 @@ void MockLiveStreamForDestroy::expire()
     }
 }
 
+MockLiveStreamHandler::MockLiveStreamHandler()
+{
+}
+
+MockLiveStreamHandler::~MockLiveStreamHandler()
+{
+}
+
+void MockLiveStreamHandler::on_last_viewer_left(ISrsLiveStream *stream)
+{
+    last_viewer_left_.push_back(stream);
+}
+
 MockBufferCacheForDestroy::MockBufferCacheForDestroy()
 {
     alive_ = true;
@@ -2045,9 +2062,13 @@ bool MockBufferCacheForDestroy::alive()
     return alive_;
 }
 
-srs_error_t MockBufferCacheForDestroy::dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter)
+srs_error_t MockBufferCacheForDestroy::dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter)
 {
     return srs_success;
+}
+
+void MockBufferCacheForDestroy::clear()
+{
 }
 
 srs_error_t MockBufferCacheForDestroy::update_auth(ISrsRequest *r)
@@ -2099,7 +2120,7 @@ bool MockBufferEncoderForStreamingSend::has_cache()
     return false;
 }
 
-srs_error_t MockBufferEncoderForStreamingSend::dump_cache(ISrsLiveConsumer *consumer, SrsRtmpJitterAlgorithm jitter)
+srs_error_t MockBufferEncoderForStreamingSend::dump_cache(ISrsMediaConsumer *consumer, SrsRtmpJitterAlgorithm jitter)
 {
     return srs_success;
 }
@@ -2128,7 +2149,7 @@ VOID TEST(SrsLiveStreamTest, StreamingSendMessagesWithMixedPackets)
     SrsUniquePtr<MockBufferCache> mock_cache(new MockBufferCache());
 
     // Create SrsLiveStream
-    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get()));
+    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get(), NULL));
 
     // Create mock encoder
     MockBufferEncoderForStreamingSend mock_encoder;
@@ -2217,7 +2238,7 @@ VOID TEST(SrsLiveStreamTest, DoServeHttpFlvWithEntryOff)
     SrsUniquePtr<MockBufferCache> mock_cache(new MockBufferCache());
 
     // Create SrsLiveStream
-    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get()));
+    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get(), NULL));
 
     // Create and set mock entry with enabled = false to exit the while loop immediately
     live_stream->entry_ = new SrsHttpMuxEntry();
@@ -2228,12 +2249,14 @@ VOID TEST(SrsLiveStreamTest, DoServeHttpFlvWithEntryOff)
     SrsUniquePtr<MockHttpMessageForLiveStream> mock_message(new MockHttpMessageForLiveStream());
     MockResponseWriter mock_writer;
 
-    // Create mock live source and consumer
-    SrsUniquePtr<MockLiveSourceForQueue> mock_source(new MockLiveSourceForQueue());
-    SrsUniquePtr<MockLiveConsumerForQueue> mock_consumer(new MockLiveConsumerForQueue(mock_source.get()));
+    // Create the HTTP source and a mock consumer
+    SrsUniquePtr<MockRtmpSourceForQueue> mock_source(new MockRtmpSourceForQueue());
+    SrsUniquePtr<MockRtmpConsumerForQueue> mock_consumer(new MockRtmpConsumerForQueue(mock_source.get()));
+    SrsUniquePtr<SrsHttpSource> http_source(new SrsHttpSource());
+    HELPER_EXPECT_SUCCESS(http_source->initialize(mock_request.get()));
 
     // Call do_serve_http - should initialize FLV encoder, write header, and exit immediately
-    err = live_stream->do_serve_http(mock_source.get(), mock_consumer.get(), &mock_writer, mock_message.get());
+    err = live_stream->do_serve_http(http_source.get(), mock_consumer.get(), &mock_writer, mock_message.get());
 
     // Verify that the method returns ERROR_HTTP_STREAM_EOF
     // The while loop should exit immediately because entry_->enabled is false,
@@ -2258,7 +2281,7 @@ VOID TEST(SrsLiveStreamTest, DoServeHttpEndsAtOnceWhenConnInterrupted)
     // thread waits for a request until its read timeout. The play loop must end at once.
     SrsUniquePtr<MockRequest> mock_request(new MockRequest("test.vhost", "live", "stream1"));
     SrsUniquePtr<MockBufferCache> mock_cache(new MockBufferCache());
-    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get()));
+    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get(), NULL));
 
     live_stream->entry_ = new SrsHttpMuxEntry();
     live_stream->entry_->enabled = true;
@@ -2273,11 +2296,13 @@ VOID TEST(SrsLiveStreamTest, DoServeHttpEndsAtOnceWhenConnInterrupted)
     conn->mock_handler_ = new MockWaitingHttpxConnForLiveStream();
     MockResponseWriter mock_writer;
 
-    SrsUniquePtr<MockLiveSourceForQueue> mock_source(new MockLiveSourceForQueue());
-    SrsUniquePtr<MockLiveConsumerForQueue> mock_consumer(new MockLiveConsumerForQueue(mock_source.get()));
+    SrsUniquePtr<MockRtmpSourceForQueue> mock_source(new MockRtmpSourceForQueue());
+    SrsUniquePtr<MockRtmpConsumerForQueue> mock_consumer(new MockRtmpConsumerForQueue(mock_source.get()));
+    SrsUniquePtr<SrsHttpSource> http_source(new SrsHttpSource());
+    HELPER_EXPECT_SUCCESS(http_source->initialize(mock_request.get()));
 
     srs_utime_t starttime = srs_time_now_realtime();
-    err = live_stream->do_serve_http(mock_source.get(), mock_consumer.get(), &mock_writer, mock_message.get());
+    err = live_stream->do_serve_http(http_source.get(), mock_consumer.get(), &mock_writer, mock_message.get());
     srs_utime_t elapsed = srs_time_now_realtime() - starttime;
 
     EXPECT_TRUE(err != srs_success);
@@ -2303,7 +2328,7 @@ VOID TEST(SrsLiveStreamTest, AliveAndExpireWithViewers)
     SrsUniquePtr<MockBufferCache> mock_cache(new MockBufferCache());
 
     // Create SrsLiveStream
-    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get()));
+    SrsUniquePtr<SrsLiveStream> live_stream(new SrsLiveStream(mock_request.get(), mock_cache.get(), NULL));
 
     // Test alive() with no viewers - should return false
     EXPECT_FALSE(live_stream->alive());
@@ -2407,9 +2432,8 @@ VOID TEST(SrsHttpStreamServerTest, UnmountNotHeldByOtherStreamViewer)
 {
     srs_error_t err = srs_success;
 
-    // A stream unmounted while its HTTP-FLV viewer still ends its connection waits for that viewer,
-    // but another stream unmounted after it, with no viewer, is torn down at once, so it can be
-    // published again, not refused as disposing until the first stream's viewer has gone.
+    // A stream unmounted while its HTTP-FLV viewer plays stays mounted for that viewer, but another
+    // stream unmounted after it, with no viewer, is torn down at once, so it can be published again.
     SrsUniquePtr<SrsHttpStreamServer> server(new SrsHttpStreamServer());
 
     SrsUniquePtr<MockRequest> watched_req(new MockRequest("test.vhost", "live", "watched"));
@@ -2423,19 +2447,20 @@ VOID TEST(SrsHttpStreamServerTest, UnmountNotHeldByOtherStreamViewer)
     server->http_unmount(other_req.get());
     srs_usleep(10 * SRS_UTIME_MILLISECONDS);
 
-    // The other stream is gone, and publishes again; the watched one waits for its viewer.
+    // The other stream is gone, and publishes again; the watched one is kept for its viewer.
     EXPECT_TRUE(server->streamHandlers_.find(other_req->get_stream_url()) == server->streamHandlers_.end());
     EXPECT_EQ(1, (int)server->streamHandlers_.size());
-    EXPECT_TRUE(watched->expired_);
+    EXPECT_FALSE(watched->expired_);
     HELPER_EXPECT_SUCCESS(server->http_mount(other_req.get()));
 
-    err = server->http_mount(watched_req.get());
-    EXPECT_EQ(ERROR_STREAM_DISPOSING, srs_error_code(err));
-    srs_freep(err);
+    SrsLiveEntry *entry = server->streamHandlers_[watched_req->get_stream_url()];
+    EXPECT_TRUE(entry->unpublished_);
+    EXPECT_FALSE(entry->disposing_);
 
-    // The viewer ends, so the watched stream is torn down at the next check.
+    // The viewer leaves, so the watched stream is torn down.
     watched->alive_ = false;
-    srs_usleep(150 * SRS_UTIME_MILLISECONDS);
+    server->on_last_viewer_left(watched);
+    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
     EXPECT_TRUE(server->streamHandlers_.find(watched_req->get_stream_url()) == server->streamHandlers_.end());
 }
 
@@ -2507,7 +2532,7 @@ VOID TEST(SrsBufferCacheTest, CycleWithThreadPullError)
     // This will cause cycle() to exit the while loop and return the error
     mock_trd->pull_error_ = srs_error_new(ERROR_SYSTEM_STREAM_BUSY, "mock thread interrupted");
 
-    // Call cycle() - should create live source, create consumer, dump consumer,
+    // Call cycle() - should create HTTP source, create consumer, dump consumer,
     // then enter the while loop and exit immediately when trd_->pull() returns error
     err = cache->cycle();
 

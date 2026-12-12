@@ -29,13 +29,8 @@ Both implementations maintain stream-to-server mappings to ensure stream consist
 
 **Protocol-Specific State**:
 
-- **HLS Streams**: Dual-index storage for M3U8 playlists and TS segments
-  - Index by stream URL for initial playlist requests
-  - Index by SPBHID (SRS Proxy Backend HLS ID) for segment requests
-
-- **WebRTC Connections**: Dual-index for session management
-  - Index by stream URL for initial connection setup
-  - Index by ufrag (ICE username) for STUN binding requests
+- **WebRTC Sessions**: one per client, by the ufrag (ICE username) of its STUN
+  binding requests, which every proxy serves
 
 3. Load Balancing Strategy
 
@@ -43,6 +38,8 @@ Both implementations maintain stream-to-server mappings to ensure stream consist
 - First request for a stream selects a backend server
 - All subsequent requests for that stream use the same server
 - Ensures session continuity and state consistency on backend
+- A pick whose server is past its heartbeat TTL is dropped, so the next request picks again
+- `Repick` moves a stream off the failed servers, excluding every one of them; the edge hub and edge publishers use it
 
 **Health-Based Selection**:
 - Only consider servers with recent heartbeats (within 300 seconds)
@@ -61,8 +58,8 @@ The load balancer uses a clean interface-based architecture:
 
 **Data Models**:
 - `OriginServer`: Backend origin server representation
-- `HLSPlayStream`: Interface for HLS streaming sessions
-- `RTCConnection`: Interface for WebRTC connections
+- `HLSSession`: An HLS viewer's session, as plain data
+- `RTCSession`: A WebRTC client's session, as plain data
 
 ## Memory Load Balancer
 
@@ -129,10 +126,8 @@ prefix.
 - `srs-proxy-url:{streamURL}` - Stream-to-server mapping (no expiration)
 
 **Session State Keys**:
-- `srs-proxy-hls:{streamURL}` - HLS by URL (120s TTL)
-- `srs-proxy-spbhid:{spbhid}` - HLS by SPBHID (120s TTL)
-- `srs-proxy-rtc:{streamURL}` - WebRTC by URL (`PROXY_RTC_SESSION_TTL`, default 120s)
-- `srs-proxy-ufrag:{ufrag}` - WebRTC by ufrag (`PROXY_RTC_SESSION_TTL`, default 120s)
+- `srs-proxy-ufrag:{ufrag}` - WebRTC session (twice `PROXY_RTC_SESSION_TTL`, default 120s)
+- `srs-proxy-ufrag-ended:{ufrag}` - An ended WebRTC session, so one proxy sends its end hook (twice `PROXY_RTC_SESSION_TTL`)
 
 ## Expiration and Cleanup
 
@@ -146,13 +141,17 @@ The configured lifetime must be longer than the origin heartbeat interval, with
 enough margin for transient delays. It accepts Go duration syntax such as `45s`
 or `2m` and must be positive.
 
-**Session State**: HLS 120 seconds; WebRTC `PROXY_RTC_SESSION_TTL` (default 120 seconds)
-- HLS sessions expire after 120 seconds of inactivity, WebRTC sessions after
-  `PROXY_RTC_SESSION_TTL`, a positive Go duration such as `30s`; the proxy
-  refuses to start with another value
+**Session State**: WebRTC `PROXY_RTC_SESSION_TTL` (default 120 seconds)
+- WebRTC sessions expire after `PROXY_RTC_SESSION_TTL`, a positive Go duration
+  such as `30s`; the proxy refuses to start with another value
+- HLS sessions are in the load balancer, so every proxy serves each viewer;
+  the proxy that started a session ends it after `PROXY_HLS_SESSION_TTL` with
+  no playlist request on any proxy
 - Automatic cleanup via TTL (Redis) or garbage collection (Memory)
-- Memory WebRTC sessions are deleted when the proxy ends them: on DELETE, after
-  `PROXY_RTC_SESSION_TTL` with no client packet, or at shutdown
+- WebRTC sessions are in the load balancer too, so every proxy serves each
+  client: a session ends on a DELETE through any proxy, after
+  `PROXY_RTC_SESSION_TTL` with no client packet on any proxy, or when a proxy
+  that holds it stops, and the first proxy that ends it sends the end hook
 - A WebRTC TTL shorter than a client's STUN consent interval (a few seconds,
   RFC 7675) ends live sessions
 - Sessions renewed on each request

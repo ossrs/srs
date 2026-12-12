@@ -73,17 +73,10 @@ vhost __defaultVhost__ {
 
 ## Debug SRS Upnode
 
-```
-vhost __defaultVhost__ {
-    # when upnode(forward to, edge push to, edge pull from) is srs,
-    # it's strongly recommend to open the debug_srs_upnode,
-    # when connect to upnode, it will take the debug info, 
-    # for example, the id, source id, pid.
-    # please see https://ossrs.io/lts/en-us/docs/v4/doc/log
-    # default: on
-    debug_srs_upnode    on;
-}
-```
+The `debug_srs_upnode` directive is removed with the C++ edge, and SRS refuses to start with it.
+When SRS forwards a stream to an upnode, it always sends its debug info, for example, the id,
+source id and pid, see [Log](./log.md). Since SRS 8, the edge is the Go proxy, which sends no
+SRS debug info to the origin, see [Edge](./edge.md#dropped-from-the-c-edge).
 
 ## UTC Time
 

@@ -51,7 +51,7 @@ else
     load_cpus="${SRS_PERF_LOAD_CPUS:-2-9}"
 fi
 
-containers=("$name-srs" "$name-load" "$name-forward" "$name-edge" "$name-proxy" "$name-origin1" "$name-origin2" "$name-origin3" "$name-origin4")
+containers=("$name-srs" "$name-load" "$name-forward" "$name-proxy" "$name-origin1" "$name-origin2" "$name-origin3" "$name-origin4")
 for container in "${containers[@]}"; do
     if docker inspect "$container" >/dev/null 2>&1; then
         echo "Performance containers $name-* already exist; run make perf-down first" >&2
@@ -108,10 +108,10 @@ else
         "$srs_image" ./objs/srs -e >/dev/null
 
     # A scenario may add an SRS beside the measured one, such as the delay probes'
-    # forward target and edge: each role with an env <scenario>-<role>.env runs in
-    # the SRS container's network namespace, on the load cpuset, since the
-    # measured SRS keeps its own core and the probes' load is a few players.
-    for role in forward edge; do
+    # forward target: each role with an env <scenario>-<role>.env runs in the SRS
+    # container's network namespace, on the load cpuset, since the measured SRS
+    # keeps its own core and the probes' load is a few players.
+    for role in forward; do
         env="$PWD/cmd/perf/env/$scenario-$role.env"
         [[ -f "$env" ]] || continue
         docker run -d --name "$name-$role" --cpuset-cpus="$load_cpus" \

@@ -8,7 +8,6 @@
 #include <srs_app_config.hpp>
 #include <srs_app_dash.hpp>
 #include <srs_app_dvr.hpp>
-#include <srs_app_edge.hpp>
 #include <srs_app_factory.hpp>
 #include <srs_app_ffmpeg.hpp>
 #include <srs_app_coworkers.hpp>
@@ -640,14 +639,6 @@ VOID TEST(AppFactoryTest, CreatesRealClasses)
         EXPECT_TRUE(dynamic_cast<SrsHttpClient *>(o.get()) != NULL);
     }
     if (true) {
-        SrsUniquePtr<ISrsFileReader> o(factory.create_http_file_reader(NULL));
-        EXPECT_TRUE(dynamic_cast<SrsHttpFileReader *>(o.get()) != NULL);
-    }
-    if (true) {
-        SrsUniquePtr<ISrsFlvDecoder> o(factory.create_flv_decoder());
-        EXPECT_TRUE(dynamic_cast<SrsFlvDecoder *>(o.get()) != NULL);
-    }
-    if (true) {
         SrsUniquePtr<ISrsMp4Encoder> o(factory.create_mp4_encoder());
         EXPECT_TRUE(dynamic_cast<SrsMp4Encoder *>(o.get()) != NULL);
     }
@@ -1122,6 +1113,34 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
     server->stat_ = NULL;
 }
 
+// A client on the HTTP port shared with WebRTC over TCP is in the manager as the executor of its peeker
+// until its first bytes arrive.
+VOID TEST(ServerResampleKbpsTest, SkipsClientStillPeeked)
+{
+    MockConnectionManagerForResampleKbps conn_manager;
+    MockStatisticForResampleKbps stat;
+
+    SrsUniquePtr<SrsServer> server(new SrsServer());
+    server->assemble();
+    server->conn_manager_ = &conn_manager;
+    server->stat_ = &stat;
+
+    SrsAsyncClientPeeker *peeker = new SrsAsyncClientPeeker(server.get(), NULL, NULL, "127.0.0.1", 8080);
+    SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(&conn_manager, peeker, peeker, NULL);
+    conn_manager.connections_.push_back(executor);
+
+    server->resample_kbps();
+    EXPECT_EQ(0, stat.kbps_add_delta_count_);
+    EXPECT_EQ(1, stat.kbps_sample_count_);
+
+    conn_manager.connections_.clear();
+    srs_freep(executor);
+    srs_freep(peeker);
+
+    server->conn_manager_ = NULL;
+    server->stat_ = NULL;
+}
+
 // Accepts one client of the server's listener through the acceptor, and returns the client's end.
 static SrsTcpConnection *ai36_accept_client(MockServerTcpAcceptor *acceptor, SrsTcpListener *listener)
 {
@@ -1480,32 +1499,25 @@ VOID TEST(ServerSrtClientTest, ManagesConnectionOfClient)
     server->conn_manager_ = NULL;
 }
 
-MockLiveSourceForPublishMessage::MockLiveSourceForPublishMessage()
+MockRtmpSourceForPublishMessage::MockRtmpSourceForPublishMessage()
 {
     on_aggregate_count_ = 0;
     on_meta_data_count_ = 0;
-    on_edge_proxy_publish_count_ = 0;
 }
 
-MockLiveSourceForPublishMessage::~MockLiveSourceForPublishMessage()
+MockRtmpSourceForPublishMessage::~MockRtmpSourceForPublishMessage()
 {
 }
 
-srs_error_t MockLiveSourceForPublishMessage::on_aggregate(SrsRtmpCommonMessage *msg)
+srs_error_t MockRtmpSourceForPublishMessage::on_aggregate(SrsRtmpCommonMessage *msg)
 {
     on_aggregate_count_++;
     return srs_success;
 }
 
-srs_error_t MockLiveSourceForPublishMessage::on_meta_data(SrsRtmpCommonMessage *msg, SrsOnMetaDataPacket *metadata)
+srs_error_t MockRtmpSourceForPublishMessage::on_meta_data(SrsRtmpCommonMessage *msg, SrsOnMetaDataPacket *metadata)
 {
     on_meta_data_count_++;
-    return srs_success;
-}
-
-srs_error_t MockLiveSourceForPublishMessage::on_edge_proxy_publish(SrsRtmpCommonMessage *msg)
-{
-    on_edge_proxy_publish_count_++;
     return srs_success;
 }
 
@@ -1608,8 +1620,8 @@ static SrsRtmpCommonMessage *ai36_rtmp_message(int type)
     return msg;
 }
 
-// An edge proxies every message to the origin, and an origin feeds aggregates and metadata to the source.
-VOID TEST(RtmpConnPublishMessageTest, EdgeProxiesAndOriginFeedsSource)
+// A publisher feeds every message to the source: aggregates and metadata too.
+VOID TEST(RtmpConnPublishMessageTest, PublisherFeedsSource)
 {
     srs_error_t err;
 
@@ -1622,18 +1634,8 @@ VOID TEST(RtmpConnPublishMessageTest, EdgeProxiesAndOriginFeedsSource)
     srs_freep(conn->rtmp_);
     conn->rtmp_ = rtmp;
 
-    MockLiveSourceForPublishMessage *mock = new MockLiveSourceForPublishMessage();
-    SrsSharedPtr<SrsLiveSource> source(mock);
-
-    // An edge proxies even a video, which the origin would feed to the source.
-    if (true) {
-        conn->info_->edge_ = true;
-        SrsUniquePtr<SrsRtmpCommonMessage> msg(ai36_rtmp_message(RTMP_MSG_VideoMessage));
-        HELPER_EXPECT_SUCCESS(conn->process_publish_message(source, msg.get()));
-        EXPECT_EQ(1, mock->on_edge_proxy_publish_count_);
-        EXPECT_EQ(0, mock->on_video_count_);
-        conn->info_->edge_ = false;
-    }
+    MockRtmpSourceForPublishMessage *mock = new MockRtmpSourceForPublishMessage();
+    SrsSharedPtr<SrsRtmpSource> source(mock);
 
     if (true) {
         SrsUniquePtr<SrsRtmpCommonMessage> msg(ai36_rtmp_message(RTMP_MSG_AggregateMessage));
@@ -1686,8 +1688,8 @@ VOID TEST(RtmpConnPlayControlTest, AnswersCallAndClosesOnCloseStream)
     srs_freep(conn->rtmp_);
     conn->rtmp_ = rtmp;
 
-    SrsSharedPtr<MockLiveSourceForQueue> source(new MockLiveSourceForQueue());
-    SrsUniquePtr<MockLiveConsumerForPlayControl> consumer(new MockLiveConsumerForPlayControl(source.get()));
+    SrsSharedPtr<MockRtmpSourceForQueue> source(new MockRtmpSourceForQueue());
+    SrsUniquePtr<MockRtmpConsumerForPlayControl> consumer(new MockRtmpConsumerForPlayControl(source.get()));
 
     if (true) {
         SrsCallPacket *call = new SrsCallPacket();
@@ -1777,7 +1779,7 @@ VOID TEST(RtmpConnClusterTest, RedirectsToCoworkerThatHasTheStream)
     req->app_ = "live";
     req->stream_ = "livestream";
 
-    SrsSharedPtr<SrsLiveSource> source(new MockLiveSource());
+    SrsSharedPtr<SrsRtmpSource> source(new MockRtmpSource());
     err = conn->redirect_to_origin_cluster(source);
     EXPECT_EQ(ERROR_CONTROL_REDIRECT, srs_error_code(err));
     srs_freep(err);
@@ -1809,7 +1811,7 @@ VOID TEST(RtmpConnClusterTest, FailsWhenNoCoworkerRedirects)
         conn->assemble();
         conn->hooks_ = &hooks;
 
-        SrsSharedPtr<SrsLiveSource> source(new MockLiveSource());
+        SrsSharedPtr<SrsRtmpSource> source(new MockRtmpSource());
         err = conn->redirect_to_origin_cluster(source);
         EXPECT_EQ(ERROR_HTTP_DVR_NO_TAEGET, srs_error_code(err));
         srs_freep(err);
@@ -1838,7 +1840,7 @@ VOID TEST(RtmpConnClusterTest, FailsWhenNoCoworkerRedirects)
         srs_freep(conn->rtmp_);
         conn->rtmp_ = rtmp;
 
-        SrsSharedPtr<SrsLiveSource> source(new MockLiveSource());
+        SrsSharedPtr<SrsRtmpSource> source(new MockRtmpSource());
         err = conn->redirect_to_origin_cluster(source);
         EXPECT_EQ(ERROR_OCLUSTER_REDIRECT, srs_error_code(err));
         srs_freep(err);

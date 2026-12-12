@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strconv"
 	"time"
+
+	"github.com/go-redis/redis/v8"
 
 	"srsx/internal/env"
 	"srsx/internal/errors"
@@ -20,12 +23,15 @@ import (
 type redisLoadBalancer struct {
 	environment env.ProxyEnvironment
 	rdb         redisclient.RedisClient
+
 	// newClient and keepaliveInterval are fields, not package globals, so
 	// concurrent tests can each set their own.
 	newClient         func(addr, password string, db int) redisclient.RedisClient
 	keepaliveInterval time.Duration
-	originServerTTL   time.Duration
-	rtcSessionTTL     time.Duration
+
+	originServerTTL time.Duration
+	rtcSessionTTL   time.Duration
+	hlsSessionTTL   time.Duration
 }
 
 func NewRedisLoadBalancer(environment env.ProxyEnvironment) OriginLoadBalancer {
@@ -34,6 +40,7 @@ func NewRedisLoadBalancer(environment env.ProxyEnvironment) OriginLoadBalancer {
 		newClient:         redisclient.New,
 		keepaliveInterval: 30 * time.Second,
 		rtcSessionTTL:     DefaultRTCSessionTTL,
+		hlsSessionTTL:     DefaultHLSSessionTTL,
 	}
 }
 
@@ -49,6 +56,12 @@ func (v *redisLoadBalancer) Initialize(ctx context.Context) error {
 		return err
 	}
 	v.rtcSessionTTL = rtcSessionTTL
+
+	hlsSessionTTL, err := ParseHLSSessionTTL(v.environment.HLSSessionTTL())
+	if err != nil {
+		return err
+	}
+	v.hlsSessionTTL = hlsSessionTTL
 
 	redisDatabase, err := strconv.Atoi(v.environment.RedisDB())
 	if err != nil {
@@ -141,41 +154,95 @@ func (v *redisLoadBalancer) Update(ctx context.Context, server *OriginServer) er
 }
 
 func (v *redisLoadBalancer) Pick(ctx context.Context, streamURL string) (*OriginServer, error) {
+	return v.pick(ctx, streamURL, nil)
+}
+
+func (v *redisLoadBalancer) Repick(ctx context.Context, streamURL string, failed []*OriginServer) (*OriginServer, error) {
+	var excludeKeys []string
+	for _, id := range originIDs(failed) {
+		excludeKeys = append(excludeKeys, v.redisKeyServer(id))
+	}
+	return v.pick(ctx, streamURL, excludeKeys)
+}
+
+// Sets the stream's pick only while it is still the pick the caller read, "" for none.
+const redisReplacePick = `if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then
+	return 0
+end
+redis.call('SET', KEYS[1], ARGV[2])
+return 1`
+
+// Keeps the stream's pick while its origin key lives and is not an excluded one, else picks a
+// live origin of the server list at random. Redis expires the key of an origin past its TTL, so
+// its picks are replaced here.
+func (v *redisLoadBalancer) pick(ctx context.Context, streamURL string, excludeKeys []string) (*OriginServer, error) {
 	key := v.redisKeyURL(streamURL)
 
-	if serverKey, err := v.rdb.Get(ctx, key).Result(); err == nil {
-		if b, err := v.rdb.Get(ctx, serverKey).Bytes(); err == nil && len(b) > 0 {
-			var server OriginServer
-			if err := json.Unmarshal(b, &server); err != nil {
-				return nil, errors.Wrapf(err, "unmarshal key=%v server %v", key, string(b))
-			}
+	for {
+		pickedKey, err := v.rdb.Get(ctx, key).Result()
+		if err != nil && err != redis.Nil {
+			return nil, errors.Wrapf(err, "get key=%v", key)
+		}
 
-			// TODO: If server fail, we should migrate the streams to another server.
-			return &server, nil
+		if pickedKey != "" && !slices.Contains(excludeKeys, pickedKey) {
+			if b, err := v.rdb.Get(ctx, pickedKey).Bytes(); err == nil && len(b) > 0 {
+				var server OriginServer
+				if err := json.Unmarshal(b, &server); err != nil {
+					return nil, errors.Wrapf(err, "unmarshal key=%v server %v", key, string(b))
+				}
+
+				return &server, nil
+			}
+		}
+
+		serverKey, server, err := v.randomServer(ctx, streamURL, excludeKeys)
+		if err != nil {
+			return nil, err
+		}
+
+		replaced, err := v.rdb.Eval(ctx, redisReplacePick, []string{key}, pickedKey, serverKey).Int()
+		if err != nil {
+			return nil, errors.Wrapf(err, "set key=%v server %v", key, serverKey)
+		}
+		if replaced == 1 {
+			return server, nil
+		}
+	}
+}
+
+// A live origin of the server list, at random, except the excluded ones.
+func (v *redisLoadBalancer) randomServer(ctx context.Context, streamURL string, excludeKeys []string) (string, *OriginServer, error) {
+	var listedKeys []string
+	if b, err := v.rdb.Get(ctx, v.redisKeyServers()).Bytes(); err == nil {
+		if err := json.Unmarshal(b, &listedKeys); err != nil {
+			return "", nil, errors.Wrapf(err, "unmarshal key=%v servers %v", v.redisKeyServers(), string(b))
 		}
 	}
 
 	var serverKeys []string
-	if b, err := v.rdb.Get(ctx, v.redisKeyServers()).Bytes(); err == nil {
-		if err := json.Unmarshal(b, &serverKeys); err != nil {
-			return nil, errors.Wrapf(err, "unmarshal key=%v servers %v", v.redisKeyServers(), string(b))
+	for _, serverKey := range listedKeys {
+		if !slices.Contains(excludeKeys, serverKey) {
+			serverKeys = append(serverKeys, serverKey)
 		}
 	}
 
 	if len(serverKeys) == 0 {
-		return nil, fmt.Errorf("no server available for %v", streamURL)
+		if len(excludeKeys) > 0 {
+			return "", nil, fmt.Errorf("no server available for %v except %v", streamURL, excludeKeys)
+		}
+		return "", nil, fmt.Errorf("no server available for %v", streamURL)
 	}
 
 	// Redis expires the key of a dead server, but the server list keeps it until
-	// the next Update.
+	// the next Update, so try every listed server in a random order.
 	var serverKey string
 	var server OriginServer
-	for i := 0; i < 3; i++ {
-		tryServerKey := serverKeys[rand.Intn(len(serverKeys))]
+	for _, i := range rand.Perm(len(serverKeys)) {
+		tryServerKey := serverKeys[i]
 		b, err := v.rdb.Get(ctx, tryServerKey).Bytes()
 		if err == nil && len(b) > 0 {
 			if err := json.Unmarshal(b, &server); err != nil {
-				return nil, errors.Wrapf(err, "unmarshal key=%v server %v", serverKey, string(b))
+				return "", nil, errors.Wrapf(err, "unmarshal key=%v server %v", tryServerKey, string(b))
 			}
 
 			serverKey = tryServerKey
@@ -183,107 +250,144 @@ func (v *redisLoadBalancer) Pick(ctx context.Context, streamURL string) (*Origin
 		}
 	}
 	if serverKey == "" {
-		return nil, errors.Errorf("no server available in %v for %v", serverKeys, streamURL)
+		return "", nil, errors.Errorf("no server available in %v for %v", serverKeys, streamURL)
 	}
 
-	if err := v.rdb.Set(ctx, key, []byte(serverKey), 0).Err(); err != nil {
-		return nil, errors.Wrapf(err, "set key=%v server %v", key, serverKey)
-	}
-
-	return &server, nil
+	return serverKey, &server, nil
 }
 
-func (v *redisLoadBalancer) LoadHLSBySPBHID(ctx context.Context, spbhid string) (HLSPlayStream, error) {
-	key := v.redisKeySPBHID(spbhid)
-
-	b, err := v.rdb.Get(ctx, key).Bytes()
+func (v *redisLoadBalancer) CreateRTC(ctx context.Context, session *RTCSession) error {
+	b, err := json.Marshal(session)
 	if err != nil {
-		return nil, errors.Wrapf(err, "get key=%v HLS", key)
+		return errors.Wrapf(err, "marshal WebRTC session %v", session.Ufrag)
 	}
 
-	var actual map[string]interface{}
-	if err := json.Unmarshal(b, &actual); err != nil {
-		return nil, errors.Wrapf(err, "unmarshal key=%v HLS %v", key, string(b))
-	}
-
-	// JSON cannot rebuild the concrete type behind the interface.
-	return nil, errors.Errorf("Redis load balancer cannot deserialize interface types")
-}
-
-func (v *redisLoadBalancer) LoadOrStoreHLS(ctx context.Context, streamURL string, value HLSPlayStream) (HLSPlayStream, error) {
-	b, err := json.Marshal(value)
+	key := v.redisKeyUfrag(session.Ufrag)
+	created, err := v.rdb.SetNX(ctx, key, b, 2*v.rtcSessionTTL).Result()
 	if err != nil {
-		return nil, errors.Wrapf(err, "marshal HLS %v", value)
+		return errors.Wrapf(err, "set key=%v WebRTC session", key)
 	}
-
-	key := v.redisKeyHLS(streamURL)
-	if err = v.rdb.Set(ctx, key, b, HLSAliveDuration).Err(); err != nil {
-		return nil, errors.Wrapf(err, "set key=%v HLS %v", key, value)
+	if !created {
+		return errors.Errorf("key=%v WebRTC session exists", key)
 	}
-
-	key2 := v.redisKeySPBHID(value.GetSPBHID())
-	if err := v.rdb.Set(ctx, key2, b, HLSAliveDuration).Err(); err != nil {
-		return nil, errors.Wrapf(err, "set key=%v HLS %v", key2, value)
-	}
-
-	return value, nil
-}
-
-func (v *redisLoadBalancer) StoreWebRTC(ctx context.Context, streamURL string, value RTCConnection) error {
-	b, err := json.Marshal(value)
-	if err != nil {
-		return errors.Wrapf(err, "marshal WebRTC %v", value)
-	}
-
-	key := v.redisKeyRTC(streamURL)
-	if err = v.rdb.Set(ctx, key, b, v.rtcSessionTTL).Err(); err != nil {
-		return errors.Wrapf(err, "set key=%v WebRTC %v", key, value)
-	}
-
-	key2 := v.redisKeyUfrag(value.GetUfrag())
-	if err := v.rdb.Set(ctx, key2, b, v.rtcSessionTTL).Err(); err != nil {
-		return errors.Wrapf(err, "set key=%v WebRTC %v", key2, value)
-	}
-
 	return nil
 }
 
-func (v *redisLoadBalancer) LoadWebRTCByUfrag(ctx context.Context, ufrag string) (RTCConnection, error) {
+func (v *redisLoadBalancer) UpdateRTC(ctx context.Context, session *RTCSession) error {
+	b, err := json.Marshal(session)
+	if err != nil {
+		return errors.Wrapf(err, "marshal WebRTC session %v", session.Ufrag)
+	}
+
+	key := v.redisKeyUfrag(session.Ufrag)
+	updated, err := v.rdb.SetXX(ctx, key, b, 2*v.rtcSessionTTL).Result()
+	if err != nil {
+		return errors.Wrapf(err, "set key=%v WebRTC session", key)
+	}
+	if !updated {
+		return ErrNoRTCSession
+	}
+	return nil
+}
+
+func (v *redisLoadBalancer) LoadRTC(ctx context.Context, ufrag string) (*RTCSession, error) {
 	key := v.redisKeyUfrag(ufrag)
-
 	b, err := v.rdb.Get(ctx, key).Bytes()
+	if err == redis.Nil {
+		return nil, nil
+	}
 	if err != nil {
-		return nil, errors.Wrapf(err, "get key=%v WebRTC", key)
+		return nil, errors.Wrapf(err, "get key=%v WebRTC session", key)
 	}
 
-	var actual map[string]interface{}
-	if err := json.Unmarshal(b, &actual); err != nil {
-		return nil, errors.Wrapf(err, "unmarshal key=%v WebRTC %v", key, string(b))
+	var session RTCSession
+	if err := json.Unmarshal(b, &session); err != nil {
+		return nil, errors.Wrapf(err, "unmarshal key=%v WebRTC session %v", key, string(b))
 	}
-
-	// JSON cannot rebuild the concrete type behind the interface.
-	return nil, errors.Errorf("Redis load balancer cannot deserialize interface types")
+	return &session, nil
 }
 
-// Redis expires both keys of the session after PROXY_RTC_SESSION_TTL.
-func (v *redisLoadBalancer) DeleteWebRTC(ctx context.Context, streamURL string, value RTCConnection) error {
+func (v *redisLoadBalancer) DeleteRTC(ctx context.Context, ufrag string) (bool, error) {
+	key := v.redisKeyUfrag(ufrag)
+	if err := v.rdb.Del(ctx, key).Err(); err != nil {
+		return false, errors.Wrapf(err, "del key=%v WebRTC session", key)
+	}
+
+	ended := v.redisKey(fmt.Sprintf("srs-proxy-ufrag-ended:%v", ufrag))
+	first, err := v.rdb.SetNX(ctx, ended, 1, 2*v.rtcSessionTTL).Result()
+	if err != nil {
+		return false, errors.Wrapf(err, "set key=%v WebRTC session ended", ended)
+	}
+	return first, nil
+}
+
+// A session key lives for twice the TTL after its last update, so the proxy
+// that started the session can still read it when it looks for the end.
+func (v *redisLoadBalancer) CreateHLS(ctx context.Context, session *HLSSession) error {
+	b, err := json.Marshal(session)
+	if err != nil {
+		return errors.Wrapf(err, "marshal HLS session %v", session.SPBHID)
+	}
+
+	key := v.redisKeyHLS(session.SPBHID)
+	created, err := v.rdb.SetNX(ctx, key, b, 2*v.hlsSessionTTL).Result()
+	if err != nil {
+		return errors.Wrapf(err, "set key=%v HLS session", key)
+	}
+	if !created {
+		return errors.Errorf("key=%v HLS session exists", key)
+	}
 	return nil
+}
+
+func (v *redisLoadBalancer) UpdateHLS(ctx context.Context, session *HLSSession) error {
+	b, err := json.Marshal(session)
+	if err != nil {
+		return errors.Wrapf(err, "marshal HLS session %v", session.SPBHID)
+	}
+
+	key := v.redisKeyHLS(session.SPBHID)
+	updated, err := v.rdb.SetXX(ctx, key, b, 2*v.hlsSessionTTL).Result()
+	if err != nil {
+		return errors.Wrapf(err, "set key=%v HLS session", key)
+	}
+	if !updated {
+		return ErrNoHLSSession
+	}
+	return nil
+}
+
+func (v *redisLoadBalancer) LoadHLS(ctx context.Context, spbhid string) (*HLSSession, error) {
+	key := v.redisKeyHLS(spbhid)
+	b, err := v.rdb.Get(ctx, key).Bytes()
+	if err == redis.Nil {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.Wrapf(err, "get key=%v HLS session", key)
+	}
+
+	var session HLSSession
+	if err := json.Unmarshal(b, &session); err != nil {
+		return nil, errors.Wrapf(err, "unmarshal key=%v HLS session %v", key, string(b))
+	}
+	return &session, nil
+}
+
+func (v *redisLoadBalancer) DeleteHLS(ctx context.Context, spbhid string) error {
+	key := v.redisKeyHLS(spbhid)
+	if err := v.rdb.Del(ctx, key).Err(); err != nil {
+		return errors.Wrapf(err, "del key=%v HLS session", key)
+	}
+	return nil
+}
+
+func (v *redisLoadBalancer) redisKeyHLS(spbhid string) string {
+	return v.redisKey(fmt.Sprintf("srs-proxy-hls:%v", spbhid))
 }
 
 func (v *redisLoadBalancer) redisKeyUfrag(ufrag string) string {
 	return v.redisKey(fmt.Sprintf("srs-proxy-ufrag:%v", ufrag))
-}
-
-func (v *redisLoadBalancer) redisKeyRTC(streamURL string) string {
-	return v.redisKey(fmt.Sprintf("srs-proxy-rtc:%v", streamURL))
-}
-
-func (v *redisLoadBalancer) redisKeySPBHID(spbhid string) string {
-	return v.redisKey(fmt.Sprintf("srs-proxy-spbhid:%v", spbhid))
-}
-
-func (v *redisLoadBalancer) redisKeyHLS(streamURL string) string {
-	return v.redisKey(fmt.Sprintf("srs-proxy-hls:%v", streamURL))
 }
 
 func (v *redisLoadBalancer) redisKeyURL(streamURL string) string {
