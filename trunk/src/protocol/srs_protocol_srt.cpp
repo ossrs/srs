@@ -48,6 +48,45 @@ using namespace std;
         }                                                                    \
     } while (0)
 
+// libsrt rejects a handshake whose passphrase is wrong or missing inside its own receive thread, before srt_accept
+// returns, so SRS never sees that peer and libsrt's error line has no address. The listen callback runs on that same
+// thread just before the handshake is checked, so it remembers who is connecting and srs_srt_log_handler adds it to
+// the line that reports the rejection. @see https://github.com/Haivision/srt/blob/master/docs/API/API-functions.md#srt_listen_callback
+// MSVC has no __thread, and thread_local does not build with the C++98 default of SRS.
+#ifdef _WIN32
+#define SRS_SRT_THREAD_LOCAL __declspec(thread)
+#else
+#define SRS_SRT_THREAD_LOCAL __thread
+#endif
+static SRS_SRT_THREAD_LOCAL char srt_handshake_peer[NI_MAXHOST + NI_MAXSERV + 8];
+static SRS_SRT_THREAD_LOCAL char srt_handshake_streamid[512 + 1];
+static SRS_SRT_THREAD_LOCAL SRTSOCKET srt_handshake_socket;
+
+static int srs_srt_on_listen_callback(void *opaque, SRTSOCKET ns, int hsversion, const struct sockaddr *peeraddr, const char *streamid)
+{
+    srt_handshake_peer[0] = srt_handshake_streamid[0] = '\0';
+    srt_handshake_socket = ns;
+
+    char host[NI_MAXHOST];
+    char port[NI_MAXSERV];
+    socklen_t len = (peeraddr->sa_family == AF_INET6) ? sizeof(sockaddr_in6) : sizeof(sockaddr_in);
+    if (getnameinfo(peeraddr, len, host, sizeof(host), port, sizeof(port), NI_NUMERICHOST | NI_NUMERICSERV) == 0) {
+        snprintf(srt_handshake_peer, sizeof(srt_handshake_peer), "%s:%s", host, port);
+    }
+    if (streamid) {
+        snprintf(srt_handshake_streamid, sizeof(srt_handshake_streamid), "%s", streamid);
+        // The peer is not authenticated yet, so keep control characters out of the log.
+        for (char *p = srt_handshake_streamid; *p; p++) {
+            if ((unsigned char)*p < 0x20 || *p == 0x7f) {
+                *p = '?';
+            }
+        }
+    }
+
+    // Accept the handshake, libsrt checks the passphrase after this.
+    return 0;
+}
+
 static srs_error_t do_srs_srt_listen(srs_srt_t srt_fd, addrinfo *r)
 {
     srs_error_t err = srs_success;
@@ -66,6 +105,11 @@ static srs_error_t do_srs_srt_listen(srs_srt_t srt_fd, addrinfo *r)
 
     if (srt_bind(srt_fd, r->ai_addr, r->ai_addrlen) == -1) {
         return srs_error_new(ERROR_SOCKET_BIND, "bind");
+    }
+
+    // The callback must be installed before listening.
+    if (srt_listen_callback(srt_fd, srs_srt_on_listen_callback, NULL) == -1) {
+        return srs_error_new(ERROR_SOCKET_LISTEN, "listen callback, err=%s", srt_getlasterror_str());
     }
 
     if (srt_listen(srt_fd, 100) == -1) {
@@ -91,6 +135,18 @@ static void srs_srt_log_handler(void *opaque, int level, const char *file, int l
     // normal wait of SrsSrtSocket::accept, so log it as debug.
     if (level == srt_logging::LogLevel::error && srs_strings_contains(message, "srt_accept: no pending connection")) {
         level = srt_logging::LogLevel::debug;
+    }
+
+    // libsrt ends a rejected handshake, such as one with a wrong or missing passphrase, with this line. Name the peer.
+    if (level == srt_logging::LogLevel::warning && srt_handshake_peer[0] != '\0' && srs_strings_contains(message, "connection rejected due to")) {
+        // libsrt names the socket of the handshake as @id: in the line.
+        char conid[32];
+        snprintf(conid, sizeof(conid), "@%d:", (int)srt_handshake_socket);
+        if (srs_strings_contains(message, conid)) {
+            srs_warn2(TAG_SRT, "handshake rejected, peer=%s, streamid=%s # %s", srt_handshake_peer, srt_handshake_streamid, message);
+            srt_handshake_peer[0] = srt_handshake_streamid[0] = '\0';
+            return;
+        }
     }
 
     switch (level) {
