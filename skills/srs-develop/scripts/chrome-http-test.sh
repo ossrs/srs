@@ -18,13 +18,18 @@
 # once per target duration, so the 4 s window of chrome-test-lib.sh can drop a
 # segment before hls.js sees it. hls.js then skips it and restarts its
 # timeline. So the window holds 30 s.
+#
+# The players open as the first HLS segment closes, at a keyframe, when SRS
+# has cached little more than that keyframe. With guess_has_av on, SRS then
+# writes an FLV header with no audio, and Chrome decodes none. So the FLV
+# header comes from has_audio and has_video, both on.
 set -eu
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$SCRIPT_DIR/chrome-test-lib.sh"
 
 chrome_test_init http 15800
 chrome_test_srs 0
-chrome_test_start SRS_VHOST_HLS_HLS_AOF_RATIO=10 SRS_VHOST_HLS_HLS_WINDOW=30
+chrome_test_start SRS_VHOST_HLS_HLS_AOF_RATIO=10 SRS_VHOST_HLS_HLS_WINDOW=30 SRS_VHOST_HTTP_REMUX_GUESS_HAS_AV=off
 chrome_test_srs 1
 chrome_test_start 'SRS_VHOST_HTTP_REMUX_MOUNT=[vhost]/[app]/[stream].ts' SRS_VHOST_HLS_ENABLED=off
 

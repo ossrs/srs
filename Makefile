@@ -69,6 +69,12 @@ fmt: ./.go-formarted
 # directory with no package argument, so go test prints the summary of a
 # passing run too. INTEG_ARGS passes flags to both, such as
 # INTEG_ARGS="-integ.scale=56 -integ.shards=2" for the scale check.
+# srs-integ test runs the cases that failed again, at most INTEG_RERUN more
+# times, and names those that then passed as flaky; INTEG_RERUN=0 fails on
+# the first failure. INTEG_CLI is the srs-integ to run, such as the .exe the
+# Windows runner builds.
+INTEG_RERUN ?= 2
+INTEG_CLI ?= bin/srs-integ
 integ: integ-prepare
 	@$(MAKE) --no-print-directory -j2 integ-timer integ-main
 
@@ -80,12 +86,12 @@ integ-prepare: bin/srs-integ
 # The SRT timer cases run after the others, as their own process: each starts
 # its own SRS and loads it with impaired and many clients, which on a CI runner
 # makes the other cases' timers late.
-integ-timer: bin/srs-proxy
-	go -C cmd/integ/cases test -count=1 -run '^TestTimer_' -skip '^TestTimer_Srt_' -parallel 256 -args -integ.timer -integ.settle=2s $(INTEG_ARGS)
-	go -C cmd/integ/cases test -count=1 -run '^TestTimer_Srt_' -parallel 256 -args -integ.timer -integ.settle=2s $(INTEG_ARGS)
+integ-timer: bin/srs-proxy $(INTEG_CLI)
+	$(INTEG_CLI) test -rerun $(INTEG_RERUN) -- -count=1 -run '^TestTimer_' -skip '^TestTimer_Srt_' -parallel 256 -args -integ.timer -integ.settle=2s $(INTEG_ARGS)
+	$(INTEG_CLI) test -rerun $(INTEG_RERUN) -- -count=1 -run '^TestTimer_Srt_' -parallel 256 -args -integ.timer -integ.settle=2s $(INTEG_ARGS)
 
-integ-main: bin/srs-proxy
-	go -C cmd/integ/cases test -count=1 -skip '^TestTimer_' -parallel 24 -args $(INTEG_ARGS)
+integ-main: bin/srs-proxy $(INTEG_CLI)
+	$(INTEG_CLI) test -rerun $(INTEG_RERUN) -- -count=1 -skip '^TestTimer_' -parallel 24 -args $(INTEG_ARGS)
 
 # The unit tests of the suite's own packages, every test outside the cases
 # directory. The media tests read the test media, so it is made first.

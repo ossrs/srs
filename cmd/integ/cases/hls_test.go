@@ -192,14 +192,13 @@ const pureAudioBatch = 800 * time.Millisecond
 // SRS, which the cases reach through cdnClient.
 const cdnHost = "cdn.example.com"
 
-// TestHls_Options is a variant with the HLS settings Common keeps at their
-// defaults: 2s fragments with hls_td_ratio 1.5, so segments of 3s on the 1s
-// GOP; hls_aof_ratio 2.5, so 5s segments with no video; a 7s window; the
-// files under ./hls, with the playlist and segments in a dir per stream; and
-// an entry prefix before each segment URI.
-func TestHls_Options(t *testing.T) {
-	t.Parallel()
-	cfg := server.HLSConfig(server.HLS{
+// hlsOptionsConfig is the config of a variant with the HLS settings Common
+// keeps at their defaults: 2s fragments with hls_td_ratio 1.5, so segments
+// of 3s on the 1s GOP; hls_aof_ratio 2.5, so 5s segments with no video; a 7s
+// window; the files under ./hls, with the playlist and segments in a dir per
+// stream; and an entry prefix before each segment URI.
+func hlsOptionsConfig() server.Config {
+	return server.HLSConfig(server.HLS{
 		Fragment:    2 * time.Second,
 		TDRatio:     1.5,
 		AOFRatio:    2.5,
@@ -209,6 +208,12 @@ func TestHls_Options(t *testing.T) {
 		TSFile:      "[app]/[stream]/seg-[seq].ts",
 		EntryPrefix: "http://" + cdnHost,
 	})
+}
+
+// TestHls_Options plays the settings of hlsOptionsConfig.
+func TestHls_Options(t *testing.T) {
+	t.Parallel()
+	cfg := hlsOptionsConfig()
 	// Every hook on a mock, for the sessions' on_play.
 	cfg.Hooks = true
 	srs := server.Group(t, cfg)
@@ -287,38 +292,6 @@ func TestHls_Options(t *testing.T) {
 		checkPlayed(c, r, "h264", "aac")
 	})
 
-	// A republish starts a new segment with a discontinuity, and the sequence
-	// numbers go on; the first publish has one at its first segment too.
-	// This variant has no HTTP remux, so the republish doesn't wait while SRS
-	// tears down an HTTP-FLV mount, which Common does on one worker for every
-	// stream.
-	check.Case(t, "RepublishDiscontinuity", check.Normal, func(c *check.C) {
-		stream := "live/" + streamName(c)
-		client := cdnClient(c, srs)
-		pub := publishThrough(c, srs, stream, media.H264HighAAC, 5*time.Second)
-		_, mediaURL := waitPlaylist(c, client, flvURL(srs, stream+"/index.m3u8"), hasSegment(0))
-
-		// The unpublish closes the last segment, 2s, which ends the first
-		// publish.
-		pub.Close()
-		waitPlaylist(c, client, mediaURL, hasSegment(1))
-		pub = republish(c, rtmpURL(srs, stream), 300*time.Millisecond)
-		publishTagsOn(c, srs, pub, readTags(c, media.H264HighAAC, 0, 3*time.Second+time.Millisecond))
-		pl, _ := waitPlaylist(c, client, mediaURL, hasSegment(2))
-
-		c.CheckEqual(pl.MediaSequence, 0, "media sequence")
-		var seqs []int
-		for _, s := range pl.Segments {
-			seqs = append(seqs, s.Sequence)
-			c.CheckEqual(s.Discontinuity, s.Sequence != 1, fmt.Sprintf("discontinuity of segment %v", s.Sequence))
-		}
-		c.CheckEqual(fmt.Sprint(seqs), "[0 1 2]", "segment sequences")
-		if len(pl.Segments) == 3 {
-			c.Check(near(pl.Segments[1].Duration, 2*time.Second, 100*time.Millisecond), "segment 1 lasts %v, want the 2s left at the unpublish", pl.Segments[1].Duration)
-			checkPlayed(c, segmentReport(c, client, pl.Segments[2].URI), "h264", "aac")
-		}
-	})
-
 	// With the playlist in a dir per stream, an HLS session is of the stream
 	// it plays: its on_play and its API client name the app and the stream
 	// the playlist was published with, not the playlist's dir and file name.
@@ -360,6 +333,47 @@ func TestHls_Options(t *testing.T) {
 		pl, _ := waitPlaylist(c, cdnClient(c, srs), flvURL(srs, stream+"/index.m3u8"), hasSegment(4))
 		checkDurations(c, pl, 5*time.Second, 5*time.Second+pureAudioBatch)
 		c.CheckEqual(pl.TargetDuration, 6, "target duration, the longest segment rounded up")
+	})
+}
+
+// TestHls_Republish publishes a stream again on a server of its own, with
+// the settings of hlsOptionsConfig. Its case waits on SRS several times in a
+// row, so it does not share SRS's one thread with the bursts of the
+// TestHls_Options cases.
+func TestHls_Republish(t *testing.T) {
+	t.Parallel()
+	srs := server.Group(t, hlsOptionsConfig())
+
+	// A republish starts a new segment with a discontinuity, and the sequence
+	// numbers go on; the first publish has one at its first segment too.
+	// This variant has no HTTP remux, so the republish doesn't wait while SRS
+	// tears down an HTTP-FLV mount, which Common does on one worker for every
+	// stream.
+	check.Case(t, "Discontinuity", check.Normal, func(c *check.C) {
+		stream := "live/" + streamName(c)
+		client := cdnClient(c, srs)
+		pub := publishThrough(c, srs, stream, media.H264HighAAC, 5*time.Second)
+		_, mediaURL := waitPlaylist(c, client, flvURL(srs, stream+"/index.m3u8"), hasSegment(0))
+
+		// The unpublish closes the last segment, 2s, which ends the first
+		// publish.
+		pub.Close()
+		waitPlaylist(c, client, mediaURL, hasSegment(1))
+		pub = republish(c, rtmpURL(srs, stream), 300*time.Millisecond)
+		publishTagsOn(c, srs, pub, readTags(c, media.H264HighAAC, 0, 3*time.Second+time.Millisecond))
+		pl, _ := waitPlaylist(c, client, mediaURL, hasSegment(2))
+
+		c.CheckEqual(pl.MediaSequence, 0, "media sequence")
+		var seqs []int
+		for _, s := range pl.Segments {
+			seqs = append(seqs, s.Sequence)
+			c.CheckEqual(s.Discontinuity, s.Sequence != 1, fmt.Sprintf("discontinuity of segment %v", s.Sequence))
+		}
+		c.CheckEqual(fmt.Sprint(seqs), "[0 1 2]", "segment sequences")
+		if len(pl.Segments) == 3 {
+			c.Check(near(pl.Segments[1].Duration, 2*time.Second, 100*time.Millisecond), "segment 1 lasts %v, want the 2s left at the unpublish", pl.Segments[1].Duration)
+			checkPlayed(c, segmentReport(c, client, pl.Segments[2].URI), "h264", "aac")
+		}
 	})
 }
 

@@ -61,6 +61,20 @@ Flags, after `-args`:
 make integ-main INTEG_ARGS="-integ.scale=56"
 ```
 
+They run go test through `srs-integ test`, which runs the cases that failed
+again, each time only the ones that failed the time before, at most
+`INTEG_RERUN` more times, 2 by default. Among about 1,500 cases on a CI
+runner, a whole run fails one or two cases about half the time, a different
+one each time, from the load of every case at once; alone, such a case
+passes. A case that passes when run again is named in a `srs-integ test:
+flaky, failed and then passed:` line; the run passes. A run that panicked,
+timed out or failed outside a case is not run again. `INTEG_RERUN=0` fails
+at the first failure:
+
+```bash
+make integ-main INTEG_RERUN=0
+```
+
 CI runs the suite in the `trunk/Dockerfile.test` image, as the `integ` job of
 `.github/workflows/test.yml` does, with the media directory mounted so the
 media is made once, and the main and timer cases one after the other, since a
