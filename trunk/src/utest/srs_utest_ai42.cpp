@@ -810,6 +810,121 @@ VOID TEST(ProtocolSrtTest, PublisherWithRightPassphrase_NoRejectLog)
     EXPECT_EQ("", srt_utest_find_rejected_warn(warns));
 }
 
+static void srt_utest_hs_put32(string &b, size_t at, uint32_t v)
+{
+    b[at] = (char)(v >> 24);
+    b[at + 1] = (char)(v >> 16);
+    b[at + 2] = (char)(v >> 8);
+    b[at + 3] = (char)v;
+}
+
+// An SRT handshake packet as a caller writes it by hand: the control header of the handshake type, then the
+// handshake, every field a 32-bit big-endian word.
+static string srt_utest_hs_packet(uint32_t version, uint32_t type, uint32_t req_type, uint32_t socket_id, uint32_t cookie)
+{
+    string b(16 + 48, 0);
+    srt_utest_hs_put32(b, 0, 0x80000000);
+    srt_utest_hs_put32(b, 16, version);
+    srt_utest_hs_put32(b, 20, type);
+    srt_utest_hs_put32(b, 24, 1);
+    srt_utest_hs_put32(b, 28, 1500);
+    srt_utest_hs_put32(b, 32, 8192);
+    srt_utest_hs_put32(b, 36, req_type);
+    srt_utest_hs_put32(b, 40, socket_id);
+    srt_utest_hs_put32(b, 44, cookie);
+    return b;
+}
+
+// The packet the listener answered with within 3 seconds, or empty for none.
+static string srt_utest_hs_recv(srs_socket_t fd)
+{
+    fd_set fds;
+    FD_ZERO(&fds);
+    FD_SET(fd, &fds);
+    timeval tv;
+    tv.tv_sec = 3;
+    tv.tv_usec = 0;
+    if (::select((int)fd + 1, &fds, NULL, NULL, &tv) <= 0) {
+        return "";
+    }
+    char buf[2048];
+    int nn = (int)::recv(fd, buf, sizeof(buf), 0);
+    return nn > 0 ? string(buf, nn) : "";
+}
+
+// A publisher is accepted, then a caller sends a handshake that libsrt rejects without calling the listen callback,
+// one whose streamid block is empty. The line that reports this rejection must not name the accepted publisher, or a
+// tool that bans the address in it bans that publisher, and its streamid, which may carry a secret, reaches the log.
+VOID TEST(ProtocolSrtTest, RejectedWithoutCallback_RejectLogNotNamePreviousPeer)
+{
+    srs_error_t err;
+
+    MockLogForSignal log;
+    ISrsLog *original_log = _srs_log;
+    _srs_log = &log;
+
+    srt_setloglevel(LOG_WARNING);
+    HELPER_EXPECT_SUCCESS(srs_srt_log_initialize());
+
+    int port = 0;
+    HELPER_EXPECT_SUCCESS(srs_utest_free_port(SOCK_DGRAM, &port));
+
+    srs_srt_t lfd = srs_srt_socket_invalid();
+    HELPER_EXPECT_SUCCESS(srs_srt_socket(&lfd));
+    HELPER_EXPECT_SUCCESS(srs_srt_listen(lfd, "127.0.0.1", port));
+    SrsSrtSocket listener(_srs_srt_eventloop->poller(), lfd);
+
+    srs_srt_t cfd = srs_srt_socket_invalid();
+    HELPER_EXPECT_SUCCESS(srs_srt_socket_with_default_option(&cfd));
+    HELPER_EXPECT_SUCCESS(srs_srt_set_streamid(cfd, "#!::r=live/accepted,m=publish"));
+    SrsSrtSocket client(_srs_srt_eventloop->poller(), cfd);
+    client.set_send_timeout(3 * SRS_UTIME_SECONDS);
+    HELPER_EXPECT_SUCCESS(client.connect("127.0.0.1", port));
+
+    srs_socket_t fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    EXPECT_TRUE(fd != SRS_INVALID_SOCKET);
+    sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    EXPECT_EQ(0, ::connect(fd, (sockaddr *)&addr, sizeof(addr)));
+
+    // The induction, version 4 and the UDT socket type DGRAM, is answered with the cookie.
+    string pkt = srt_utest_hs_packet(4, 2, 1, 0x5678, 0);
+    ::send(fd, pkt.data(), (int)pkt.size(), 0);
+    string answer = srt_utest_hs_recv(fd);
+    EXPECT_GE((int)answer.size(), 48);
+    uint32_t cookie = 0;
+    if (answer.size() >= 48) {
+        const uint8_t *p = (const uint8_t *)answer.data() + 44;
+        cookie = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+    }
+
+    // The conclusion, version 5 with the extension flag of config blocks, whose streamid block has no bytes.
+    pkt = srt_utest_hs_packet(5, 4, 0xffffffff, 0x5678, cookie);
+    pkt += string(8, 0);
+    srt_utest_hs_put32(pkt, 64, 5 << 16);
+    ::send(fd, pkt.data(), (int)pkt.size(), 0);
+    srt_utest_hs_recv(fd);
+    srs_close_socket(fd);
+
+    // libsrt calls the handler under its log lock, so no libsrt thread logs to the mock after this.
+    srt_setloghandler(NULL, srt_utest_quiet_log);
+    srt_setloglevel(LOG_CRIT);
+    _srs_log = original_log;
+
+    bool rejected = false;
+    for (int i = 0; i < (int)log.warns_.size(); i++) {
+        const string &line = log.warns_[i];
+        if (line.find("connection rejected due to") != string::npos) {
+            rejected = true;
+        }
+        EXPECT_TRUE(line.find("live/accepted") == string::npos) << line;
+    }
+    EXPECT_TRUE(rejected);
+}
+
 // A player downloads an HLS segment, or a static file, then stops reading but keeps the connection,
 // as a paused or stuck client does. The server writes the body with its length; when the socket
 // buffers are full, the write waits for the send timeout and fails with a timeout, so the server

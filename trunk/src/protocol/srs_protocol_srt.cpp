@@ -60,10 +60,12 @@ using namespace std;
 #endif
 static SRS_SRT_THREAD_LOCAL char srt_handshake_peer[NI_MAXHOST + NI_MAXSERV + 8];
 static SRS_SRT_THREAD_LOCAL char srt_handshake_streamid[512 + 1];
+static SRS_SRT_THREAD_LOCAL SRTSOCKET srt_handshake_socket;
 
 static int srs_srt_on_listen_callback(void *opaque, SRTSOCKET ns, int hsversion, const struct sockaddr *peeraddr, const char *streamid)
 {
     srt_handshake_peer[0] = srt_handshake_streamid[0] = '\0';
+    srt_handshake_socket = ns;
 
     char host[NI_MAXHOST];
     char port[NI_MAXSERV];
@@ -137,9 +139,14 @@ static void srs_srt_log_handler(void *opaque, int level, const char *file, int l
 
     // libsrt ends a rejected handshake, such as one with a wrong or missing passphrase, with this line. Name the peer.
     if (level == srt_logging::LogLevel::warning && srt_handshake_peer[0] != '\0' && srs_strings_contains(message, "connection rejected due to")) {
-        srs_warn2(TAG_SRT, "handshake rejected, peer=%s, streamid=%s # %s", srt_handshake_peer, srt_handshake_streamid, message);
-        srt_handshake_peer[0] = srt_handshake_streamid[0] = '\0';
-        return;
+        // libsrt names the socket of the handshake as @id: in the line.
+        char conid[32];
+        snprintf(conid, sizeof(conid), "@%d:", (int)srt_handshake_socket);
+        if (srs_strings_contains(message, conid)) {
+            srs_warn2(TAG_SRT, "handshake rejected, peer=%s, streamid=%s # %s", srt_handshake_peer, srt_handshake_streamid, message);
+            srt_handshake_peer[0] = srt_handshake_streamid[0] = '\0';
+            return;
+        }
     }
 
     switch (level) {
