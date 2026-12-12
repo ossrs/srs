@@ -239,9 +239,26 @@ set<string> discover_candidates(ISrsProtocolUtility *utility, ISrsAppConfig *con
         srs_freep(err);
     }
 
+    // Support multiple candidates separated by space, for example "192.168.1.10 2001:db8:1001::2".
     string candidate = config->get_rtc_server_candidates();
-    if (candidate != "*" && candidate != "0.0.0.0") {
-        candidate_ips.insert(candidate);
+    vector<string> candidates = srs_strings_split(candidate, " ");
+    int nb_exposed = 0;
+    for (int i = 0; i < (int)candidates.size(); i++) {
+        string ip = candidates.at(i);
+
+        // Strip the brackets of IPv6 address, for example [2001:db8:1001::2].
+        if (ip.length() >= 2 && ip.at(0) == '[' && ip.at(ip.length() - 1) == ']') {
+            ip = ip.substr(1, ip.length() - 2);
+        }
+
+        if (ip.empty() || ip == "*" || ip == "0.0.0.0") {
+            continue;
+        }
+
+        candidate_ips.insert(ip);
+        nb_exposed++;
+    }
+    if (nb_exposed > 0) {
         return candidate_ips;
     }
 
