@@ -3949,6 +3949,42 @@ VOID TEST(AppRtcConnTest, AnswerCandidatesAndDtlsRole)
     }
 }
 
+// The answer has one candidate for each address of a candidate list in the configuration: the brackets of an IPv6
+// address are removed, an address with a port keeps the port, and an address without one uses the listen port.
+VOID TEST(AppRtcConnTest, AnswerCandidatesOfConfiguredList)
+{
+    srs_error_t err;
+
+    RtcConnUtestServer server;
+    HELPER_ASSERT_SUCCESS(server.initialize("rtc_server { enabled on; listen 8000; candidate 192.168.1.100 [2001:db8::1] "
+                                            "[2001:db8::2]:8080; }"));
+
+    RtcConnUtestClient publisher(&server);
+    HELPER_ASSERT_SUCCESS(publisher.publish(rtc_conn_utest_offer("0 1", rtc_conn_utest_opus_publisher() + rtc_conn_utest_h264_publisher())));
+
+    ASSERT_FALSE(publisher.answer_.media_descs_.empty());
+    std::vector<SrsCandidate> &candidates = publisher.answer_.media_descs_[0].candidates_;
+    ASSERT_EQ(3, (int)candidates.size());
+
+    std::set<std::string> ips;
+    for (int i = 0; i < (int)candidates.size(); i++) {
+        SrsCandidate &candidate = candidates[i];
+        ips.insert(candidate.ip_);
+        EXPECT_STREQ("udp", candidate.protocol_.c_str());
+
+        if (candidate.ip_ == "192.168.1.100") {
+            EXPECT_EQ(8000, candidate.port_);
+        } else if (candidate.ip_ == "2001:db8::1") {
+            EXPECT_EQ(8000, candidate.port_);
+        } else if (candidate.ip_ == "2001:db8::2") {
+            EXPECT_EQ(8080, candidate.port_);
+        } else {
+            ADD_FAILURE() << "unexpected candidate " << candidate.ip_;
+        }
+    }
+    EXPECT_EQ(3, (int)ips.size());
+}
+
 // A publisher's packet as the source gives it to each player, by default of the publisher's video SSRC 2001 and payload
 // type 106.
 static SrsRtpPacket *rtc_conn_utest_source_packet(uint16_t seq, uint32_t ssrc = 2001, uint8_t pt = 106, bool audio = false)
