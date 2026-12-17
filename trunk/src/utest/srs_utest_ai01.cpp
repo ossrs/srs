@@ -3086,6 +3086,17 @@ VOID TEST(ConfigVhostTest, CheckChunkSize)
         EXPECT_EQ(16384, conf.get_chunk_size("test2.com"));
         EXPECT_EQ(4096, conf.get_chunk_size("other.com")); // Should use global for non-configured vhost
     }
+
+    // Test chunk_size of the vhost directive
+    if (true) {
+        MockSrsConfig conf;
+        HELPER_ASSERT_SUCCESS(conf.mock_parse("rtmp{listen 1935; chunk_size 4096;} vhost test1.com{chunk_size 8192;} vhost test2.com{hls{enabled on;}}"));
+
+        SrsConfDirective *none = NULL;
+        EXPECT_EQ(8192, conf.get_chunk_size(conf.get_vhost("test1.com")));
+        EXPECT_EQ(4096, conf.get_chunk_size(conf.get_vhost("test2.com")));
+        EXPECT_EQ(4096, conf.get_chunk_size(none));
+    }
 }
 
 VOID TEST(ConfigVhostTest, CheckMwMsgs)
