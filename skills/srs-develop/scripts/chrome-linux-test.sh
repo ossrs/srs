@@ -11,8 +11,9 @@
 #     and the local trunk/objs keeps its own flags. --build stops after this step.
 #   - Then chrome-lane-test.sh --cases-only runs the four cases in parallel on SRS_TEST_PORT_BASE (default
 #     16000), 16100, 16200 and 16300. Each SRS of a case runs in its own container of the build volume
-#     (chrome-test-lib.sh CHROME_SRS_DOCKER): TCP ports on 127.0.0.1, the RTC UDP port on the host's own
-#     IPv4, the WebRTC candidate. Logs are in /tmp/srs-chrome-linux.
+#     (chrome-test-lib.sh CHROME_SRS_DOCKER): on Linux on the host's network, elsewhere with the TCP ports on
+#     127.0.0.1 and the RTC UDP port on the host's own IPv4, the WebRTC candidate. Logs are in
+#     /tmp/srs-chrome-linux.
 #   - Google Chrome has no Linux arm64 build, so on the Mac Chrome runs on the host; on Linux, such as the
 #     GitHub Actions job, the same script runs the host's Chrome against SRS in Docker.
 #

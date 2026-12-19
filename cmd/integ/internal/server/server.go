@@ -1162,6 +1162,10 @@ type RTC struct {
 	// stream to RTMP, with its Opus transcoded to AAC, so the RTMP, HTTP and
 	// segment players play it.
 	RTCToRTMP bool
+	// SeqJitterWindow is the vhost's seq_jitter_window when not zero: how many
+	// packets late a packet can be and keep its place in a player's sequence
+	// numbers.
+	SeqJitterWindow int
 	// InitRateFromSDP turns the vhost's init_rate_from_sdp on: SRS maps a
 	// publisher's RTP times by the SDP clock rate from the first Sender
 	// Report of a track, not the second.
@@ -1201,6 +1205,9 @@ func WithRTC(cfg Config, r RTC) Config {
 	}
 	if r.RTCToRTMP {
 		env["SRS_VHOST_RTC_RTC_TO_RTMP"] = "on"
+	}
+	if r.SeqJitterWindow > 0 {
+		env["SRS_VHOST_RTC_SEQ_JITTER_WINDOW"] = strconv.Itoa(r.SeqJitterWindow)
 	}
 	if r.InitRateFromSDP {
 		env["SRS_VHOST_RTC_INIT_RATE_FROM_SDP"] = "on"

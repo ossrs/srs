@@ -384,6 +384,7 @@ public:
     bool rtc_nack_enabled_;
     bool rtc_nack_no_copy_;
     bool rtc_nack_prefer_rtx_;
+    int rtc_seq_jitter_window_;
     int rtc_drop_for_pt_;
     bool rtc_twcc_enabled_;
     bool srt_enabled_;
@@ -417,6 +418,7 @@ public:
         rtc_nack_enabled_ = true;
         rtc_nack_no_copy_ = false;
         rtc_nack_prefer_rtx_ = false;
+        rtc_seq_jitter_window_ = 128;
         rtc_drop_for_pt_ = 0;
         rtc_twcc_enabled_ = true;
         srt_enabled_ = false;
@@ -620,6 +622,7 @@ public:
     virtual bool get_rtc_nack_enabled(std::string vhost) { return rtc_nack_enabled_; }
     virtual bool get_rtc_nack_no_copy(std::string vhost) { return rtc_nack_no_copy_; }
     virtual bool get_rtc_nack_prefer_rtx(std::string vhost) { return rtc_nack_prefer_rtx_; }
+    virtual int get_rtc_seq_jitter_window(std::string vhost) { return rtc_seq_jitter_window_; }
     virtual bool get_realtime_enabled(std::string vhost, bool is_rtc) { return true; }
     virtual int get_mw_msgs(std::string vhost, bool is_realtime, bool is_rtc) { return mw_msgs_; }
     virtual int get_rtc_drop_for_pt(std::string vhost) { return rtc_drop_for_pt_; }
