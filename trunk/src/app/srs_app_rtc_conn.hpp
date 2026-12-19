@@ -305,6 +305,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
     // Keyed by the publisher's SSRC, not the player's.
     std::map<uint32_t, SrsRtcAudioSendTrack *> audio_tracks_;
     std::map<uint32_t, SrsRtcVideoSendTrack *> video_tracks_;
+    std::vector<SrsRtcVideoSendTrack *> dropped_video_tracks_;
     SrsErrorPithyPrint *nack_epp_;
 
 // clang-format off

@@ -248,6 +248,13 @@ void SrsRtcConsumer::wait(int nb_msgs)
 
 void SrsRtcConsumer::on_stream_change(SrsRtcSourceDescription *desc)
 {
+    vector<SrsRtpPacket *>::iterator it;
+    for (it = queue_.begin(); it != queue_.end(); ++it) {
+        SrsRtpPacket *pkt = *it;
+        srs_freep(pkt);
+    }
+    queue_.clear();
+
     if (handler_) {
         handler_->on_stream_change(desc);
     }

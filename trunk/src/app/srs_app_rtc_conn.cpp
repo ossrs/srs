@@ -551,6 +551,11 @@ SrsRtcPlayStream::~SrsRtcPlayStream()
         }
     }
 
+    for (int i = 0; i < (int)dropped_video_tracks_.size(); i++) {
+        SrsRtcVideoSendTrack *track = dropped_video_tracks_.at(i);
+        srs_freep(track);
+    }
+
     // TODO: FIXME: Should finger out the err.
     if (stat_) {
         stat_->on_disconnect(cid_.c_str(), srs_success);
@@ -679,6 +684,12 @@ void SrsRtcPlayStream::on_stream_change(SrsRtcSourceDescription *desc)
             if (vdesc->red_ && track->track_desc_->red_ &&
                 track->track_desc_->red_->pt_of_publisher_ != vdesc->red_->pt_) {
                 track->track_desc_->red_->pt_of_publisher_ = vdesc->red_->pt_;
+            }
+
+            map<uint32_t, SrsRtcVideoSendTrack *>::iterator it = video_tracks_.begin();
+            for (++it; it != video_tracks_.end(); ++it) {
+                SrsRtcVideoSendTrack *dropped = it->second;
+                dropped_video_tracks_.push_back(dropped);
             }
 
             video_tracks_.clear();

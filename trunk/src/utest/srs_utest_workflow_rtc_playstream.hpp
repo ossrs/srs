@@ -12,4 +12,19 @@
 */
 #include <srs_utest.hpp>
 
+#include <srs_utest_manual_mock.hpp>
+
+class MockRtcPacketSenderStalled : public MockRtcPacketSender
+{
+public:
+    bool stalled_;
+
+public:
+    MockRtcPacketSenderStalled();
+    virtual ~MockRtcPacketSenderStalled();
+
+public:
+    virtual srs_error_t do_send_packet(SrsRtpPacket *pkt);
+};
+
 #endif

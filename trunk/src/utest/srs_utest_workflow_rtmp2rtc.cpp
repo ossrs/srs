@@ -43,6 +43,7 @@
 #include <srs_utest_ai22.hpp>
 #include <srs_utest_manual_mock.hpp>
 #include <srs_utest_manual_service.hpp>
+#include <srs_utest_workflow_rtc_playstream.hpp>
 
 
 // Mock app factory for RTMP to RTC workflow testing
@@ -297,7 +298,7 @@ public:
     MockRtcAsyncCallRequest req_;
     MockRtcAsyncTaskExecutor exec_;
     MockExpire expire_;
-    MockRtcPacketSender sender_;
+    MockRtcPacketSenderStalled sender_;
     SrsContextId cid_;
     SrsSharedPtr<SrsRtmpSource> rtmp_;
     SrsUniquePtr<SrsRtcPlayStream> player_;
@@ -380,7 +381,13 @@ public:
             return srs_error_wrap(err, "video sh");
         }
 
-        for (int i = 0; i < nn_frames; i++) {
+        return send_frames(0, nn_frames);
+    }
+    srs_error_t send_frames(int start, int nn_frames)
+    {
+        srs_error_t err = srs_success;
+
+        for (int i = start; i < start + nn_frames; i++) {
             if ((err = send(true, i * 20, rtmp2rtc_aac_frame, sizeof(rtmp2rtc_aac_frame))) != srs_success) {
                 return srs_error_wrap(err, "audio");
             }
@@ -476,4 +483,52 @@ VOID TEST(Rtmp2RtcRepublishTest, DefaultWindow_LongFirstPublish)
 VOID TEST(Rtmp2RtcRepublishTest, LargeWindow_FirstPublishInWindow)
 {
     rtmp2rtc_expect_republish(1000, 400);
+}
+
+static void rtmp2rtc_expect_new_numbers(Rtmp2RtcRepublishScenario &s, int nn_min)
+{
+    uint32_t ssrcs[] = {s.audio_ssrc_, s.video_ssrc_};
+    for (int i = 0; i < 2; i++) {
+        int packets, repeated, backward;
+        s.received(ssrcs[i], packets, repeated, backward);
+
+        const char *track = i == 0 ? "audio" : "video";
+        EXPECT_GE(packets, nn_min) << track;
+        EXPECT_EQ(0, repeated) << track << " repeated, packets=" << packets;
+        EXPECT_EQ(0, backward) << track << " back in time";
+    }
+}
+
+VOID TEST(Rtmp2RtcRepublishTest, MergedWrite_PacketsLeftInQueue)
+{
+    srs_error_t err;
+
+    Rtmp2RtcRepublishScenario s(128);
+    s.config_.mw_msgs_ = 8;
+    HELPER_ASSERT_SUCCESS(s.play());
+
+    HELPER_ASSERT_SUCCESS(s.publish(60));
+    HELPER_ASSERT_SUCCESS(s.send_frames(60, 2));
+    s.unpublish();
+    HELPER_ASSERT_SUCCESS(s.publish(50));
+
+    rtmp2rtc_expect_new_numbers(s, 110);
+}
+
+VOID TEST(Rtmp2RtcRepublishTest, StalledPlayer_PacketsLeftInQueue)
+{
+    srs_error_t err;
+
+    Rtmp2RtcRepublishScenario s(128);
+    HELPER_ASSERT_SUCCESS(s.play());
+
+    HELPER_ASSERT_SUCCESS(s.publish(60));
+    s.sender_.stalled_ = true;
+    HELPER_ASSERT_SUCCESS(s.send_frames(60, 2));
+    s.unpublish();
+    HELPER_ASSERT_SUCCESS(s.publish(50));
+
+    s.sender_.stalled_ = false;
+    srs_usleep(5 * SRS_UTIME_MILLISECONDS);
+    rtmp2rtc_expect_new_numbers(s, 110);
 }
