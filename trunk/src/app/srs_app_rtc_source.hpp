@@ -945,6 +945,11 @@ public:
     }
 
 public:
+    void set_threshold(ST v)
+    {
+        threshold_ = v;
+    }
+
     void restart()
     {
         restart_ = init_;
@@ -1014,6 +1019,7 @@ public:
     virtual ~SrsRtcSeqJitter();
 
 public:
+    void set_window(int v);
     void restart();
     uint16_t correct(uint16_t value);
 };
@@ -1092,6 +1098,7 @@ public:
 public:
     void set_nack_no_copy(bool v) { nack_no_copy_ = v; }
     void set_keep_original_ssrc(bool v) { keep_original_ssrc_ = v; }
+    void set_seq_jitter_window(int v);
     void on_stream_change();
     bool has_ssrc(uint32_t ssrc);
     SrsRtpPacket *fetch_rtp_packet(uint16_t seq);

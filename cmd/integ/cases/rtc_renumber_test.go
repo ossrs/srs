@@ -6,6 +6,7 @@ package cases
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,9 +20,14 @@ import (
 
 const opusMime = "audio/opus"
 
-// rtcShortPublish is the media of each publish of a republish case: fewer
-// packets of a track than the 128 that SRS takes as a late packet, not a new stream.
-const rtcShortPublish = time.Second
+const (
+	// rtcShortPublish is the media of each publish of a republish case: fewer
+	// packets of a track than the default seq_jitter_window of 128.
+	rtcShortPublish = time.Second
+	// rtcLateBurst is how many packets a publisher sends after a lost one
+	// before it sends that one again: more than the default window.
+	rtcLateBurst = 200
+)
 
 // whepRepublish adds to TestConvert_TsMount the case of an RTMP stream
 // published again to a WHEP player that stays.
@@ -59,5 +65,45 @@ func whepRepublish(t *testing.T, srs *server.Server) {
 		c.Check(err == nil, "packets of the second publish: video %v of %v, audio %v of %v", v.Packets-video, video, a.Packets-audio, audio)
 		c.CheckEqual(len(v.Repeated), 0, "video sequence numbers that came again")
 		c.CheckEqual(len(a.Repeated), 0, "audio sequence numbers that came again")
+	})
+}
+
+// TestRtc_SeqJitterWindow tests a seq_jitter_window of 1000. It shares the
+// Fmp4Keys server, whose HLS and DASH settings don't touch WebRTC sessions.
+func TestRtc_SeqJitterWindow(t *testing.T) {
+	t.Parallel()
+	srs := server.Shared(t, "Fmp4Keys", sharedFmp4Keys())
+
+	// LateResendFillsHole loses a packet of a publisher of a high bitrate,
+	// which has sent rtcLateBurst more packets when SRS's NACK comes: the
+	// player gets the resend where it belongs, and nothing else is missing.
+	check.Case(t, "LateResendFillsHole", check.Normal, func(c *check.C) {
+		d := &rtc.Dropper{}
+		pub, player := rtcConnectBoth(c, srs, streamName(c), &rtc.Options{Dropper: d}, nil)
+		samples := rtcVideoSamples(c)
+		lead := 0
+		for samples[lead].DTS < rtcLead {
+			lead++
+		}
+		stop := sendRTCSamples(c, samples[:lead], pub, player)
+		waitPlayed(c, player, report.Until{VideoHeader: true, Keyframes: 1, VideoFrames: 5})
+		stop()
+
+		ssrc, before := pub.Recorder.Record().Sent(h264Mime).SSRC, pub.Recorder.Record().Sent(h264Mime).Packets
+		free := srs.Burst(c)
+		defer free()
+		d.Drop(ssrc, 1, 1)
+		for _, s := range samples[lead:] {
+			c.Must(pub.Write(s), "send the burst")
+			if pub.Recorder.Record().Sent(h264Mime).Packets > before+rtcLateBurst {
+				break
+			}
+		}
+
+		rec := waitPlayerLate(c, player, 1)
+		v := rec.Received(h264Mime)
+		c.Check(len(v.Missed) == 1 && slices.Equal(v.Late, v.Missed), "missed %v, late %v, want the lost packet late", v.Missed, v.Late)
+		c.CheckEqual(len(v.Repeated), 0, "sequence numbers that came again")
+		c.CheckEqual(v.Packets, pub.Recorder.Record().Sent(h264Mime).Packets-1, "packets the player got, of those that left the publisher")
 	})
 }

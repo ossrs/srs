@@ -246,6 +246,8 @@ func newPeerConnection(opts *Options) (*webrtc.PeerConnection, *Recorder, error)
 		network = webrtc.NetworkTypeTCP4
 	}
 	se.SetNetworkTypes([]webrtc.NetworkType{network})
+	// Chrome takes a packet up to 1024 late, and pion 64 by default.
+	se.SetSRTPReplayProtectionWindow(1024)
 	se.SetIncludeLoopbackCandidate(true)
 	se.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)

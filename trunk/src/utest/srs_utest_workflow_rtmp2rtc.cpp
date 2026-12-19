@@ -305,12 +305,13 @@ public:
     uint32_t video_ssrc_;
 
 public:
-    Rtmp2RtcRepublishScenario() : player_(new SrsRtcPlayStream(&exec_, &expire_, &sender_, cid_))
+    Rtmp2RtcRepublishScenario(int window) : player_(new SrsRtcPlayStream(&exec_, &expire_, &sender_, cid_))
     {
         config_.mw_msgs_ = 0;
         config_.rtc_server_enabled_ = true;
         config_.rtc_enabled_ = true;
         config_.rtc_from_rtmp_ = true;
+        config_.rtc_seq_jitter_window_ = window;
 
         MockRtmpSourceForRtmp2Rtc *source = new MockRtmpSourceForRtmp2Rtc();
         source->config_ = &config_;
@@ -439,11 +440,11 @@ private:
 
 // The bridge numbers each publish from 0. A WebRTC client drops a packet whose sequence number it already got, so the
 // player must get new numbers for the second publish, however short the first one was.
-static void rtmp2rtc_expect_republish(int nn_first)
+static void rtmp2rtc_expect_republish(int window, int nn_first)
 {
     srs_error_t err;
 
-    Rtmp2RtcRepublishScenario s;
+    Rtmp2RtcRepublishScenario s(window);
     HELPER_ASSERT_SUCCESS(s.play());
 
     HELPER_ASSERT_SUCCESS(s.publish(nn_first));
@@ -456,18 +457,23 @@ static void rtmp2rtc_expect_republish(int nn_first)
         s.received(ssrcs[i], packets, repeated, backward);
 
         const char *track = i == 0 ? "audio" : "video";
-        EXPECT_GE(packets, nn_first + 50) << track << ", first=" << nn_first;
-        EXPECT_EQ(0, repeated) << track << " repeated, first=" << nn_first << ", packets=" << packets;
-        EXPECT_EQ(0, backward) << track << " back in time, first=" << nn_first;
+        EXPECT_GE(packets, nn_first + 50) << track << ", window=" << window << ", first=" << nn_first;
+        EXPECT_EQ(0, repeated) << track << " repeated, window=" << window << ", first=" << nn_first << ", packets=" << packets;
+        EXPECT_EQ(0, backward) << track << " back in time, window=" << window << ", first=" << nn_first;
     }
 }
 
-VOID TEST(Rtmp2RtcRepublishTest, ShortFirstPublish)
+VOID TEST(Rtmp2RtcRepublishTest, DefaultWindow_ShortFirstPublish)
 {
-    rtmp2rtc_expect_republish(60);
+    rtmp2rtc_expect_republish(128, 60);
 }
 
-VOID TEST(Rtmp2RtcRepublishTest, LongFirstPublish)
+VOID TEST(Rtmp2RtcRepublishTest, DefaultWindow_LongFirstPublish)
 {
-    rtmp2rtc_expect_republish(400);
+    rtmp2rtc_expect_republish(128, 400);
+}
+
+VOID TEST(Rtmp2RtcRepublishTest, LargeWindow_FirstPublishInWindow)
+{
+    rtmp2rtc_expect_republish(1000, 400);
 }

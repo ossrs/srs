@@ -1971,6 +1971,7 @@ void SrsConfig::print_help(char **argv)
         "      SRS_VHOST_RTC_NACK=on                         Support NACK.\n"
         "      SRS_VHOST_RTC_NACK_NO_COPY=on                 Resend NACKed packets without copy.\n"
         "      SRS_VHOST_RTC_NACK_PREFER_RTX=off             Prefer RTX to answer NACK.\n"
+        "      SRS_VHOST_RTC_SEQ_JITTER_WINDOW=128           Packets a late packet can be behind, 1 to 32767.\n"
         "      SRS_VHOST_RTC_TWCC=on                         Support TWCC.\n"
         "      SRS_VHOST_RTC_STUN_TIMEOUT=30                 Seconds without STUN to close a session.\n"
         "      SRS_VHOST_RTC_STUN_STRICT_CHECK=off           Strict STUN check.\n"
@@ -2156,16 +2157,19 @@ static const char *srs_config_hls_ratios[][2] = {
 };
 
 // The MPD lists the last dash_window_size segments, so it needs at least 1, and hls_nb_notify is the size to read
-// of the notify response, so it can not be negative.
-static const char *srs_config_vhost_mins[][3] = {
+// of the notify response, so it can not be negative. The distance of two 16 bits sequence numbers is
+// at most 32767, so seq_jitter_window can not be larger.
+static const char *srs_config_vhost_ranges[][3] = {
     {"dash", "dash_window_size", "SRS_VHOST_DASH_DASH_WINDOW_SIZE"},
     {"hls", "hls_nb_notify", "SRS_VHOST_HLS_HLS_NB_NOTIFY"},
+    {"rtc", "seq_jitter_window", "SRS_VHOST_RTC_SEQ_JITTER_WINDOW"},
 };
-static const int srs_config_vhost_min_values[] = {1, 0};
+static const int srs_config_vhost_min_values[] = {1, 0, 1};
+static const int srs_config_vhost_max_values[] = {INT_MAX, INT_MAX, 32767};
 
 // The getter reads the value with atoi, which gives another number for a value out of the int range, such as 0 for
 // 4294967296, or for one it stops reading early, such as 0 for 0x10.
-static bool srs_config_min_valid(const string &value, int min)
+static bool srs_config_range_valid(const string &value, int min, int max)
 {
     const char *s = value.c_str();
     char *end = NULL;
@@ -2174,7 +2178,7 @@ static bool srs_config_min_valid(const string &value, int min)
     if (end == s || *end != '\0' || errno == ERANGE) {
         return false;
     }
-    return v >= min && v <= INT_MAX;
+    return v >= min && v <= max;
 }
 
 // The MPD writer names the segments of a fragment, and a fragment of zero has no segment.
@@ -2524,16 +2528,17 @@ srs_error_t SrsConfig::check_normal_config()
         }
     }
 
-    // Check the integers with a lowest value and the DASH fragment, from the file and the env, before any getter
+    // Check the integers with a range and the DASH fragment, from the file and the env, before any getter
     // reads them.
     if (true) {
-        for (int i = 0; i < (int)(sizeof(srs_config_vhost_mins) / sizeof(srs_config_vhost_mins[0])); i++) {
-            string env = srs_config_vhost_mins[i][2];
+        for (int i = 0; i < (int)(sizeof(srs_config_vhost_ranges) / sizeof(srs_config_vhost_ranges[0])); i++) {
+            string env = srs_config_vhost_ranges[i][2];
             string value = srs_getenv(env);
             int min = srs_config_vhost_min_values[i];
-            if (!value.empty() && !srs_config_min_valid(value, min)) {
-                return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "invalid %s=%s, not a number of at least %d",
-                                     env.c_str(), value.c_str(), min);
+            int max = srs_config_vhost_max_values[i];
+            if (!value.empty() && !srs_config_range_valid(value, min, max)) {
+                return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "invalid %s=%s, not a number in [%d, %d]",
+                                     env.c_str(), value.c_str(), min, max);
             }
         }
 
@@ -2547,13 +2552,14 @@ srs_error_t SrsConfig::check_normal_config()
         get_vhosts(vhosts);
         for (int i = 0; i < (int)vhosts.size(); i++) {
             SrsConfDirective *vhost = vhosts.at(i);
-            for (int j = 0; j < (int)(sizeof(srs_config_vhost_mins) / sizeof(srs_config_vhost_mins[0])); j++) {
-                SrsConfDirective *section = vhost->get(srs_config_vhost_mins[j][0]);
-                SrsConfDirective *conf = section ? section->get(srs_config_vhost_mins[j][1]) : NULL;
+            for (int j = 0; j < (int)(sizeof(srs_config_vhost_ranges) / sizeof(srs_config_vhost_ranges[0])); j++) {
+                SrsConfDirective *section = vhost->get(srs_config_vhost_ranges[j][0]);
+                SrsConfDirective *conf = section ? section->get(srs_config_vhost_ranges[j][1]) : NULL;
                 int min = srs_config_vhost_min_values[j];
-                if (conf && !conf->arg0().empty() && !srs_config_min_valid(conf->arg0(), min)) {
-                    return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "invalid vhost %s %s %s=%s, not a number of at least %d",
-                                         vhost->arg0().c_str(), srs_config_vhost_mins[j][0], srs_config_vhost_mins[j][1], conf->arg0().c_str(), min);
+                int max = srs_config_vhost_max_values[j];
+                if (conf && !conf->arg0().empty() && !srs_config_range_valid(conf->arg0(), min, max)) {
+                    return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "invalid vhost %s %s %s=%s, not a number in [%d, %d]",
+                                         vhost->arg0().c_str(), srs_config_vhost_ranges[j][0], srs_config_vhost_ranges[j][1], conf->arg0().c_str(), min, max);
                 }
             }
 
@@ -2905,7 +2911,7 @@ srs_error_t SrsConfig::check_normal_config()
             } else if (n == "rtc") {
                 for (int j = 0; j < (int)conf->directives_.size(); j++) {
                     string m = conf->at(j)->name_;
-                    if (m != "enabled" && m != "nack" && m != "twcc" && m != "nack_no_copy" && m != "nack_prefer_rtx" && m != "bframe" && m != "aac" && m != "stun_timeout" && m != "stun_strict_check" && m != "dtls_role" && m != "dtls_version" && m != "drop_for_pt" && m != "rtc_to_rtmp" && m != "pli_for_rtmp" && m != "rtmp_to_rtc" && m != "keep_bframe" && m != "opus_bitrate" && m != "aac_bitrate" && m != "keep_avc_nalu_sei" && m != "init_rate_from_sdp" && m != "keep_original_ssrc") {
+                    if (m != "enabled" && m != "nack" && m != "twcc" && m != "nack_no_copy" && m != "nack_prefer_rtx" && m != "seq_jitter_window" && m != "bframe" && m != "aac" && m != "stun_timeout" && m != "stun_strict_check" && m != "dtls_role" && m != "dtls_version" && m != "drop_for_pt" && m != "rtc_to_rtmp" && m != "pli_for_rtmp" && m != "rtmp_to_rtc" && m != "keep_bframe" && m != "opus_bitrate" && m != "aac_bitrate" && m != "keep_avc_nalu_sei" && m != "init_rate_from_sdp" && m != "keep_original_ssrc") {
                         return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "illegal vhost.rtc.%s of %s", m.c_str(), vhost->arg0().c_str());
                     }
                 }
@@ -4526,6 +4532,25 @@ bool SrsConfig::get_rtc_nack_prefer_rtx(string vhost)
     }
 
     return SRS_CONF_PREFER_FALSE(conf->arg0());
+}
+
+int SrsConfig::get_rtc_seq_jitter_window(string vhost)
+{
+    SRS_OVERWRITE_BY_ENV_INT("srs.vhost.rtc.seq_jitter_window"); // SRS_VHOST_RTC_SEQ_JITTER_WINDOW
+
+    static int DEFAULT = 128;
+
+    SrsConfDirective *conf = get_rtc(vhost);
+    if (!conf) {
+        return DEFAULT;
+    }
+
+    conf = conf->get("seq_jitter_window");
+    if (!conf || conf->arg0().empty()) {
+        return DEFAULT;
+    }
+
+    return ::atoi(conf->arg0().c_str());
 }
 
 bool SrsConfig::get_rtc_twcc_enabled(string vhost)

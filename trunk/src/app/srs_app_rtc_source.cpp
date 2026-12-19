@@ -3577,6 +3577,11 @@ SrsRtcSeqJitter::~SrsRtcSeqJitter()
     srs_freep(jitter_);
 }
 
+void SrsRtcSeqJitter::set_window(int v)
+{
+    jitter_->set_threshold((int16_t)v);
+}
+
 void SrsRtcSeqJitter::restart()
 {
     jitter_->restart();
@@ -3685,6 +3690,11 @@ SrsRtcSendTrack::~SrsRtcSendTrack()
     srs_freep(jitter_seq_);
     srs_freep(rand_);
     srs_freep(sender_info_);
+}
+
+void SrsRtcSendTrack::set_seq_jitter_window(int v)
+{
+    jitter_seq_->set_window(v);
 }
 
 void SrsRtcSendTrack::on_stream_change()
