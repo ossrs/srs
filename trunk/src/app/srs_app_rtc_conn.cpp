@@ -541,6 +541,11 @@ SrsRtcPlayStream::~SrsRtcPlayStream()
         }
     }
 
+    for (int i = 0; i < (int)dropped_video_tracks_.size(); i++) {
+        SrsRtcVideoSendTrack *track = dropped_video_tracks_.at(i);
+        srs_freep(track);
+    }
+
     // update the statistic when client coveried.
     // TODO: FIXME: Should finger out the err.
     if (stat_) {
@@ -615,6 +620,16 @@ void SrsRtcPlayStream::on_stream_change(SrsRtcSourceDescription *desc)
     cache_ssrc0_ = cache_ssrc1_ = cache_ssrc2_ = 0;
     cache_track0_ = cache_track1_ = cache_track2_ = NULL;
 
+    for (map<uint32_t, SrsRtcAudioSendTrack *>::iterator it = audio_tracks_.begin(); it != audio_tracks_.end(); ++it) {
+        SrsRtcAudioSendTrack *track = it->second;
+        track->on_stream_change();
+    }
+
+    for (map<uint32_t, SrsRtcVideoSendTrack *>::iterator it = video_tracks_.begin(); it != video_tracks_.end(); ++it) {
+        SrsRtcVideoSendTrack *track = it->second;
+        track->on_stream_change();
+    }
+
     // Refresh the relation for audio.
     // TODO: FIXME: Match by label?
     if (desc && desc->audio_track_desc_ && audio_tracks_.size() == 1) {
@@ -651,6 +666,12 @@ void SrsRtcPlayStream::on_stream_change(SrsRtcSourceDescription *desc)
             if (vdesc->red_ && track->track_desc_->red_ &&
                 track->track_desc_->red_->pt_of_publisher_ != vdesc->red_->pt_) {
                 track->track_desc_->red_->pt_of_publisher_ = vdesc->red_->pt_;
+            }
+
+            map<uint32_t, SrsRtcVideoSendTrack *>::iterator it = video_tracks_.begin();
+            for (++it; it != video_tracks_.end(); ++it) {
+                SrsRtcVideoSendTrack *dropped = it->second;
+                dropped_video_tracks_.push_back(dropped);
             }
 
             video_tracks_.clear();

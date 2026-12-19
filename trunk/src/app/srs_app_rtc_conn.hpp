@@ -312,6 +312,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
     // key: publish_ssrc, value: send track to process rtp/rtcp
     std::map<uint32_t, SrsRtcAudioSendTrack *> audio_tracks_;
     std::map<uint32_t, SrsRtcVideoSendTrack *> video_tracks_;
+    std::vector<SrsRtcVideoSendTrack *> dropped_video_tracks_;
     // The pithy print for special stage.
     SrsErrorPithyPrint *nack_epp_;
 

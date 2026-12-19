@@ -23,19 +23,28 @@
 
 #include <srs_utest_workflow_rtmp2rtc.hpp>
 
+#include <string.h>
+
+#include <set>
+
 #include <srs_app_factory.hpp>
 #include <srs_app_rtc_codec.hpp>
+#include <srs_app_rtc_conn.hpp>
 #include <srs_app_rtmp_conn.hpp>
+#include <srs_app_stream_bridge.hpp>
+#include <srs_kernel_rtc_rtp.hpp>
 #include <srs_protocol_conn.hpp>
 #include <srs_protocol_io.hpp>
 #include <srs_protocol_rtmp_stack.hpp>
 #include <srs_protocol_st.hpp>
+#include <srs_utest_ai08.hpp>
 #include <srs_utest_ai11.hpp>
 #include <srs_utest_ai15.hpp>
 #include <srs_utest_ai18.hpp>
 #include <srs_utest_ai22.hpp>
 #include <srs_utest_manual_mock.hpp>
 #include <srs_utest_manual_service.hpp>
+#include <srs_utest_workflow_rtc_playstream.hpp>
 
 #include <sys/socket.h>
 #include <unistd.h>
@@ -247,4 +256,257 @@ VOID TEST(BasicWorkflowRtmp2RtcTest, ManuallyVerifyTypicalScenario)
 
     // Stop the RTMP connection.
     conn->stop();
+}
+
+static const uint8_t rtmp2rtc_aac_sh[] = {0xaf, 0x00, 0x12, 0x10};
+static const uint8_t rtmp2rtc_aac_frame[] = {0xaf, 0x01, 0x21, 0x00};
+static const uint8_t rtmp2rtc_avc_sh[] = {
+    0x17, 0x00, 0x00, 0x00, 0x00, 0x01, 0x64, 0x00, 0x20, 0xff, 0xe1, 0x00, 0x19, 0x67, 0x64, 0x00, 0x20, 0xac,
+    0xd9, 0x40, 0xc0, 0x29, 0xb0, 0x11, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x00, 0x03, 0x00, 0x32, 0x0f, 0x18,
+    0x31, 0x96, 0x01, 0x00, 0x05, 0x68, 0xeb, 0xec, 0xb2, 0x2c};
+static const uint8_t rtmp2rtc_avc_idr[] = {0x17, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x65, 0x88, 0x84, 0x00, 0x10};
+
+class Rtmp2RtcRepublishScenario
+{
+public:
+    MockAppFactoryForRtmp2Rtc factory_;
+    MockAppConfig config_;
+    MockAppStatistic stat_;
+    MockRtcSourceManager rtc_sources_;
+    MockRtcAsyncCallRequest req_;
+    MockRtcAsyncTaskExecutor exec_;
+    MockExpire expire_;
+    MockRtcPacketSenderStalled sender_;
+    MockLiveSourceHandler handler_;
+    SrsContextId cid_;
+    SrsSharedPtr<SrsLiveSource> rtmp_;
+    SrsUniquePtr<SrsRtcPlayStream> player_;
+    uint32_t audio_ssrc_;
+    uint32_t video_ssrc_;
+
+public:
+    Rtmp2RtcRepublishScenario() : player_(new SrsRtcPlayStream(&exec_, &expire_, &sender_, cid_))
+    {
+        config_.mw_msgs_ = 0;
+        config_.rtc_server_enabled_ = true;
+        config_.rtc_enabled_ = true;
+        config_.rtc_from_rtmp_ = true;
+
+        SrsLiveSource *source = new SrsLiveSource();
+        source->config_ = &config_;
+        source->app_factory_ = &factory_;
+        source->stat_ = &stat_;
+        source->handler_ = &handler_;
+        rtmp_ = SrsSharedPtr<SrsLiveSource>(source);
+
+        player_->config_ = &config_;
+        player_->rtc_sources_ = &rtc_sources_;
+        player_->stat_ = &stat_;
+
+        audio_ssrc_ = video_ssrc_ = 0;
+    }
+    virtual ~Rtmp2RtcRepublishScenario()
+    {
+        player_->stop();
+        rtmp_->on_unpublish();
+    }
+
+public:
+    srs_error_t play()
+    {
+        srs_error_t err = srs_success;
+
+        if ((err = rtmp_->initialize(rtmp_, &req_)) != srs_success) {
+            return srs_error_wrap(err, "rtmp source");
+        }
+
+        SrsSharedPtr<SrsRtcSource> rtc;
+        if ((err = rtc_sources_.fetch_or_create(&req_, rtc)) != srs_success) {
+            return srs_error_wrap(err, "rtc source");
+        }
+
+        SrsRtcTrackDescription *audio = rtc->get_track_desc("audio", "opus").at(0);
+        SrsRtcTrackDescription *video = rtc->get_track_desc("video", "H264").at(0);
+        audio_ssrc_ = audio->ssrc_;
+        video_ssrc_ = video->ssrc_;
+
+        std::map<uint32_t, SrsRtcTrackDescription *> relations;
+        relations[audio_ssrc_] = audio;
+        relations[video_ssrc_] = video;
+        if ((err = player_->initialize(&req_, relations)) != srs_success) {
+            return srs_error_wrap(err, "player");
+        }
+        player_->set_all_tracks_status(true);
+
+        if ((err = player_->start()) != srs_success) {
+            return srs_error_wrap(err, "start");
+        }
+
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        return err;
+    }
+    srs_error_t publish(int nn_frames)
+    {
+        srs_error_t err = srs_success;
+
+        SrsRtmpBridge *bridge = new SrsRtmpBridge(&factory_);
+        bridge->enable_rtmp2rtc(rtc_sources_.fetch(&req_));
+        if ((err = bridge->initialize(&req_)) != srs_success) {
+            srs_freep(bridge);
+            return srs_error_wrap(err, "bridge");
+        }
+        rtmp_->set_bridge(bridge);
+
+        if ((err = rtmp_->on_publish()) != srs_success) {
+            return srs_error_wrap(err, "publish");
+        }
+        if ((err = send(true, 0, rtmp2rtc_aac_sh, sizeof(rtmp2rtc_aac_sh))) != srs_success) {
+            return srs_error_wrap(err, "audio sh");
+        }
+        if ((err = send(false, 0, rtmp2rtc_avc_sh, sizeof(rtmp2rtc_avc_sh))) != srs_success) {
+            return srs_error_wrap(err, "video sh");
+        }
+
+        return send_frames(0, nn_frames);
+    }
+    srs_error_t send_frames(int start, int nn_frames)
+    {
+        srs_error_t err = srs_success;
+
+        for (int i = start; i < start + nn_frames; i++) {
+            if ((err = send(true, i * 20, rtmp2rtc_aac_frame, sizeof(rtmp2rtc_aac_frame))) != srs_success) {
+                return srs_error_wrap(err, "audio");
+            }
+            if ((err = send(false, i * 20, rtmp2rtc_avc_idr, sizeof(rtmp2rtc_avc_idr))) != srs_success) {
+                return srs_error_wrap(err, "video");
+            }
+        }
+
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        return err;
+    }
+    void unpublish()
+    {
+        rtmp_->on_unpublish();
+    }
+    void received(uint32_t ssrc, int &packets, int &repeated, int &backward)
+    {
+        std::set<uint16_t> seqs;
+        uint32_t last = 0;
+
+        packets = repeated = backward = 0;
+        for (int i = 0; i < (int)sender_.sent_packets_.size(); i++) {
+            std::string &p = sender_.sent_packets_.at(i);
+            if (srs_rtp_fast_parse_ssrc((char *)p.data(), (int)p.size()) != ssrc) {
+                continue;
+            }
+
+            SrsBuffer buf((char *)p.data() + 4, 4);
+            uint32_t timestamp = buf.read_4bytes();
+            if (packets > 0 && srs_rtp_ts_distance(last, timestamp) < 0) {
+                backward++;
+            }
+            last = timestamp;
+
+            packets++;
+            if (!seqs.insert(srs_rtp_fast_parse_seq((char *)p.data(), (int)p.size())).second) {
+                repeated++;
+            }
+        }
+    }
+
+private:
+    srs_error_t send(bool audio, uint32_t timestamp, const uint8_t *data, int size)
+    {
+        SrsRtmpCommonMessage msg;
+        if (audio) {
+            msg.header_.initialize_audio(size, timestamp, 1);
+        } else {
+            msg.header_.initialize_video(size, timestamp, 1);
+        }
+        msg.create_payload(size);
+        memcpy(msg.payload(), data, size);
+        return audio ? rtmp_->on_audio(&msg) : rtmp_->on_video(&msg);
+    }
+};
+
+static void rtmp2rtc_expect_republish(int nn_first)
+{
+    srs_error_t err;
+
+    Rtmp2RtcRepublishScenario s;
+    HELPER_ASSERT_SUCCESS(s.play());
+
+    HELPER_ASSERT_SUCCESS(s.publish(nn_first));
+    s.unpublish();
+    HELPER_ASSERT_SUCCESS(s.publish(50));
+
+    uint32_t ssrcs[] = {s.audio_ssrc_, s.video_ssrc_};
+    for (int i = 0; i < 2; i++) {
+        int packets, repeated, backward;
+        s.received(ssrcs[i], packets, repeated, backward);
+
+        const char *track = i == 0 ? "audio" : "video";
+        EXPECT_GE(packets, nn_first + 50) << track << ", first=" << nn_first;
+        EXPECT_EQ(0, repeated) << track << " repeated, first=" << nn_first << ", packets=" << packets;
+        EXPECT_EQ(0, backward) << track << " back in time, first=" << nn_first;
+    }
+}
+
+VOID TEST(Rtmp2RtcRepublishTest, ShortFirstPublish)
+{
+    rtmp2rtc_expect_republish(60);
+}
+
+VOID TEST(Rtmp2RtcRepublishTest, LongFirstPublish)
+{
+    rtmp2rtc_expect_republish(400);
+}
+
+static void rtmp2rtc_expect_new_numbers(Rtmp2RtcRepublishScenario &s, int nn_min)
+{
+    uint32_t ssrcs[] = {s.audio_ssrc_, s.video_ssrc_};
+    for (int i = 0; i < 2; i++) {
+        int packets, repeated, backward;
+        s.received(ssrcs[i], packets, repeated, backward);
+
+        const char *track = i == 0 ? "audio" : "video";
+        EXPECT_GE(packets, nn_min) << track;
+        EXPECT_EQ(0, repeated) << track << " repeated, packets=" << packets;
+        EXPECT_EQ(0, backward) << track << " back in time";
+    }
+}
+
+VOID TEST(Rtmp2RtcRepublishTest, MergedWrite_PacketsLeftInQueue)
+{
+    srs_error_t err;
+
+    Rtmp2RtcRepublishScenario s;
+    s.config_.mw_msgs_ = 8;
+    HELPER_ASSERT_SUCCESS(s.play());
+
+    HELPER_ASSERT_SUCCESS(s.publish(60));
+    HELPER_ASSERT_SUCCESS(s.send_frames(60, 2));
+    s.unpublish();
+    HELPER_ASSERT_SUCCESS(s.publish(50));
+
+    rtmp2rtc_expect_new_numbers(s, 110);
+}
+
+VOID TEST(Rtmp2RtcRepublishTest, StalledPlayer_PacketsLeftInQueue)
+{
+    srs_error_t err;
+
+    Rtmp2RtcRepublishScenario s;
+    HELPER_ASSERT_SUCCESS(s.play());
+
+    HELPER_ASSERT_SUCCESS(s.publish(60));
+    s.sender_.stalled_ = true;
+    HELPER_ASSERT_SUCCESS(s.send_frames(60, 2));
+    s.unpublish();
+    HELPER_ASSERT_SUCCESS(s.publish(50));
+
+    s.sender_.stalled_ = false;
+    srs_usleep(5 * SRS_UTIME_MILLISECONDS);
+    rtmp2rtc_expect_new_numbers(s, 110);
 }

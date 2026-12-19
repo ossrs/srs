@@ -986,11 +986,12 @@ SRS_DECLARE_PRIVATE: // clang-format on
     T pkt_last_;
     // The value after corrected.
     T correct_base_;
-    T correct_last_;
+    T correct_newest_;
     // The base timestamp by config, start from it.
     T base_;
     // Whether initialized. Note that we should not use correct_base_(0) as init state, because it might flip back.
     bool init_;
+    bool restart_;
 
 public:
     SrsRtcJitter(T base, ST threshold, PFN distance)
@@ -1000,14 +1001,22 @@ public:
         base_ = base;
 
         pkt_base_ = pkt_last_ = 0;
-        correct_last_ = correct_base_ = 0;
+        correct_base_ = correct_newest_ = 0;
         init_ = false;
+        restart_ = false;
     }
     virtual ~SrsRtcJitter()
     {
     }
 
 public:
+    void restart()
+    {
+        if (init_) {
+            restart_ = true;
+        }
+    }
+
     T correct(T value)
     {
         if (!init_) {
@@ -1017,20 +1026,32 @@ public:
             srs_trace("RTC: Jitter init base=%u, value=%u", base_, value);
         }
 
+        if (restart_) {
+            srs_trace("RTC: Jitter restart value=%u, last=%u, pkt-base=%u, correct-base=%u, correct-newest=%u",
+                      value, pkt_last_, pkt_base_, correct_base_, correct_newest_);
+            restart_ = false;
+            pkt_base_ = pkt_last_ = value;
+            correct_base_ = correct_newest_ + 1;
+        }
+
         if (true) {
             ST distance = distance_(value, pkt_last_);
             if (distance > threshold_ || distance < -1 * threshold_) {
                 srs_trace("RTC: Jitter rebase value=%u, last=%u, distance=%d, pkt-base=%u/%u, correct-base=%u/%u",
-                          value, pkt_last_, distance, pkt_base_, value, correct_base_, correct_last_);
+                          value, pkt_last_, distance, pkt_base_, value, correct_base_, correct_newest_);
                 pkt_base_ = value;
-                correct_base_ = correct_last_;
+                correct_base_ = correct_newest_;
             }
         }
 
         pkt_last_ = value;
-        correct_last_ = correct_base_ + value - pkt_base_;
 
-        return correct_last_;
+        T corrected = correct_base_ + value - pkt_base_;
+        if (distance_(correct_newest_, corrected) > 0) {
+            correct_newest_ = corrected;
+        }
+
+        return corrected;
     }
 };
 
@@ -1046,6 +1067,7 @@ public:
     virtual ~SrsRtcTsJitter();
 
 public:
+    void restart();
     uint32_t correct(uint32_t value);
 };
 
@@ -1061,6 +1083,7 @@ public:
     virtual ~SrsRtcSeqJitter();
 
 public:
+    void restart();
     uint16_t correct(uint16_t value);
 };
 
@@ -1112,6 +1135,7 @@ public:
     void set_nack_no_copy(bool v) { nack_no_copy_ = v; }
     // SrsRtcSendTrack::set_keep_original_ssrc
     void set_keep_original_ssrc(bool v) { keep_original_ssrc_ = v; }
+    void on_stream_change();
     bool has_ssrc(uint32_t ssrc);
     SrsRtpPacket *fetch_rtp_packet(uint16_t seq);
     bool set_track_status(bool active);

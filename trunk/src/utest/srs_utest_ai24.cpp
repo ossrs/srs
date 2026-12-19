@@ -2239,3 +2239,92 @@ VOID TEST(HlsFmp4MuxerKeysTest, InitFileKidIsZero)
     }
     EXPECT_EQ(2, tencs);
 }
+
+VOID TEST(RtcJitterWrapTest, SentNumbersWrap_LateFillHolesThenRepublishContinues)
+{
+    SrsRtcSeqJitter jitter(100);
+
+    int mismatched = 0;
+    for (int seq = 0; seq <= 65435; seq++) {
+        if (jitter.correct((uint16_t)seq) != (uint16_t)(seq + 100)) {
+            mismatched++;
+        }
+    }
+    EXPECT_EQ(0, mismatched);
+    EXPECT_EQ(65535, jitter.correct(65435));
+
+    EXPECT_EQ(10, jitter.correct(65446));
+    EXPECT_EQ(0, jitter.correct(65436));
+    EXPECT_EQ(9, jitter.correct(65445));
+    EXPECT_EQ(65534, jitter.correct(65434));
+
+    jitter.restart();
+    EXPECT_EQ(11, jitter.correct(0));
+    EXPECT_EQ(12, jitter.correct(1));
+}
+
+VOID TEST(RtcJitterWrapTest, RepublishAtLastNumberBeforeWrap_ContinuesFromZero)
+{
+    SrsRtcSeqJitter jitter(100);
+
+    for (int seq = 0; seq <= 65435; seq++) {
+        jitter.correct((uint16_t)seq);
+    }
+    EXPECT_EQ(65535, jitter.correct(65435));
+
+    jitter.restart();
+    EXPECT_EQ(0, jitter.correct(0));
+    EXPECT_EQ(1, jitter.correct(1));
+}
+
+VOID TEST(RtcJitterWrapTest, PublisherNumbersWrapWithLoss_HolesKeptForLatePackets)
+{
+    SrsRtcSeqJitter jitter(100);
+
+    EXPECT_EQ(100, jitter.correct(65534));
+    EXPECT_EQ(101, jitter.correct(65535));
+    EXPECT_EQ(112, jitter.correct(10));
+    EXPECT_EQ(102, jitter.correct(0));
+    EXPECT_EQ(111, jitter.correct(9));
+    EXPECT_EQ(113, jitter.correct(11));
+}
+
+VOID TEST(RtcJitterWrapTest, RepublishLooksLikePublisherWrap_NoHoleLeft)
+{
+    SrsRtcSeqJitter jitter(100);
+
+    EXPECT_EQ(100, jitter.correct(65534));
+    EXPECT_EQ(101, jitter.correct(65535));
+
+    jitter.restart();
+    EXPECT_EQ(102, jitter.correct(10));
+    EXPECT_EQ(103, jitter.correct(11));
+}
+
+VOID TEST(RtcJitterWrapTest, SentTimestampWraps_RepublishContinues)
+{
+    SrsRtcTsJitter jitter(4294966000u);
+
+    EXPECT_EQ(4294966000u, jitter.correct(0));
+    EXPECT_EQ(1704u, jitter.correct(3000));
+    EXPECT_EQ(4294966000u, jitter.correct(0));
+
+    jitter.restart();
+    EXPECT_EQ(1705u, jitter.correct(90000));
+    EXPECT_EQ(4705u, jitter.correct(93000));
+}
+
+VOID TEST(RtcJitterTest, PublisherNumbersJumpAfterLatePacket_SentNumbersNotReused)
+{
+    SrsRtcSeqJitter jitter(100);
+
+    for (int seq = 0; seq <= 100; seq++) {
+        if (seq != 50) {
+            jitter.correct((uint16_t)seq);
+        }
+    }
+    EXPECT_EQ(150, jitter.correct(50));
+
+    EXPECT_EQ(200, jitter.correct(9000));
+    EXPECT_EQ(201, jitter.correct(9001));
+}
