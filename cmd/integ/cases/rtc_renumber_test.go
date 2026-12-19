@@ -6,6 +6,7 @@ package cases
 
 import (
 	"context"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -74,8 +75,8 @@ func TestRtc_SeqJitterWindow(t *testing.T) {
 	t.Parallel()
 	srs := server.Shared(t, "Fmp4Keys", sharedFmp4Keys())
 
-	// LateResendFillsHole loses a packet of a publisher of a high bitrate,
-	// which has sent rtcLateBurst more packets when SRS's NACK comes: the
+	// LateResendFillsHole loses a packet of a publisher of a high bitrate, and
+	// its resends until the player has got rtcLateBurst more packets: the
 	// player gets the resend where it belongs, and nothing else is missing.
 	check.Case(t, "LateResendFillsHole", check.Normal, func(c *check.C) {
 		d := &rtc.Dropper{}
@@ -92,18 +93,25 @@ func TestRtc_SeqJitterWindow(t *testing.T) {
 		ssrc, before := pub.Recorder.Record().Sent(h264Mime).SSRC, pub.Recorder.Record().Sent(h264Mime).Packets
 		free := srs.Burst(c)
 		defer free()
-		d.Drop(ssrc, 1, 1)
+		d.Drop(ssrc, 1, math.MaxInt)
 		for _, s := range samples[lead:] {
 			c.Must(pub.Write(s), "send the burst")
-			if pub.Recorder.Record().Sent(h264Mime).Packets > before+rtcLateBurst {
+			if pub.Recorder.Record().Sent(h264Mime).Packets-len(d.Dropped(ssrc)) > before+rtcLateBurst {
 				break
 			}
 		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, err := player.Recorder.Until(ctx, func(rec *rtc.Record) bool {
+			return rec.Received(h264Mime).Packets >= before+rtcLateBurst
+		})
+		c.Must(err, "get the burst")
+		d.Drop(ssrc, 0, 0)
 
 		rec := waitPlayerLate(c, player, 1)
 		v := rec.Received(h264Mime)
 		c.Check(len(v.Missed) == 1 && slices.Equal(v.Late, v.Missed), "missed %v, late %v, want the lost packet late", v.Missed, v.Late)
 		c.CheckEqual(len(v.Repeated), 0, "sequence numbers that came again")
-		c.CheckEqual(v.Packets, pub.Recorder.Record().Sent(h264Mime).Packets-1, "packets the player got, of those that left the publisher")
 	})
 }

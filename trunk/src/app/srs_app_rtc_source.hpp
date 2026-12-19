@@ -951,7 +951,9 @@ public:
 
     void restart()
     {
-        restart_ = init_;
+        if (init_) {
+            restart_ = true;
+        }
     }
 
     T correct(T value)
