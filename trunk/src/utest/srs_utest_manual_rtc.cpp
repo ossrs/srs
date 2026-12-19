@@ -1998,31 +1998,30 @@ VOID TEST(KernelRTCTest, JitterTimestamp)
     EXPECT_EQ((uint32_t)1020, jitter.correct(20 + 90 * 3 * 1000 + 1));
 
     // Rollback the timestamp.
-    EXPECT_EQ((uint32_t)1020, jitter.correct(20));
-    EXPECT_EQ((uint32_t)1021, jitter.correct(20 + 1));
-    EXPECT_EQ((uint32_t)1021, jitter.correct(21));
+    EXPECT_EQ((uint32_t)1021, jitter.correct(20));
+    EXPECT_EQ((uint32_t)1022, jitter.correct(20 + 1));
+    EXPECT_EQ((uint32_t)1022, jitter.correct(21));
 
     // Reset for jitter again.
-    EXPECT_EQ((uint32_t)1021, jitter.correct(21 + 90 * 3 * 1000 + 1));
-    EXPECT_EQ((uint32_t)1021, jitter.correct(21));
+    EXPECT_EQ((uint32_t)1022, jitter.correct(21 + 90 * 3 * 1000 + 1));
+    EXPECT_EQ((uint32_t)1022, jitter.correct(21));
 
     // No jitter at edge.
-    EXPECT_EQ((uint32_t)(1021 + 90 * 3 * 1000), jitter.correct(21 + 90 * 3 * 1000));
-    EXPECT_EQ((uint32_t)(1021 + 90 * 3 * 1000 + 1), jitter.correct(21 + 90 * 3 * 1000 + 1));
-    EXPECT_EQ((uint32_t)(1021 + 1), jitter.correct(21 + 1));
+    EXPECT_EQ((uint32_t)(1022 + 90 * 3 * 1000), jitter.correct(21 + 90 * 3 * 1000));
+    EXPECT_EQ((uint32_t)(1022 + 90 * 3 * 1000 + 1), jitter.correct(21 + 90 * 3 * 1000 + 1));
+    EXPECT_EQ((uint32_t)(1022 + 1), jitter.correct(21 + 1));
 
     // Also safety to decrease the value.
-    EXPECT_EQ((uint32_t)1021, jitter.correct(21));
-    EXPECT_EQ((uint32_t)1010, jitter.correct(10));
+    EXPECT_EQ((uint32_t)1022, jitter.correct(21));
+    EXPECT_EQ((uint32_t)1011, jitter.correct(10));
 
-    // Try to reset to 0 base.
-    EXPECT_EQ((uint32_t)1010, jitter.correct(10 + 90 * 3 * 1000 + 1010));
-    EXPECT_EQ((uint32_t)0, jitter.correct(10 + 90 * 3 * 1000));
-    EXPECT_EQ((uint32_t)0, jitter.correct(0));
-
-    // Also safety to start from zero.
-    EXPECT_EQ((uint32_t)10, jitter.correct(10));
-    EXPECT_EQ((uint32_t)11, jitter.correct(11));
+    // Reset from the newest, not from the decreased value.
+    uint32_t newest = 1022 + 90 * 3 * 1000 + 1;
+    EXPECT_EQ(newest, jitter.correct(10 + 90 * 3 * 1000 + 1010));
+    EXPECT_EQ(newest - 1010, jitter.correct(10 + 90 * 3 * 1000));
+    EXPECT_EQ(newest, jitter.correct(0));
+    EXPECT_EQ(newest + 10, jitter.correct(10));
+    EXPECT_EQ(newest + 11, jitter.correct(11));
 }
 
 VOID TEST(KernelRTCTest, JitterSequence)
@@ -2062,14 +2061,13 @@ VOID TEST(KernelRTCTest, JitterSequence)
     EXPECT_EQ((uint32_t)111, jitter.correct(11));
     EXPECT_EQ((uint32_t)110, jitter.correct(10));
 
-    // Try to reset to 0 base.
-    EXPECT_EQ((uint32_t)110, jitter.correct(10 + 128 + 110));
-    EXPECT_EQ((uint32_t)0, jitter.correct(10 + 128));
-    EXPECT_EQ((uint32_t)0, jitter.correct(0));
-
-    // Also safety to start from zero.
-    EXPECT_EQ((uint32_t)10, jitter.correct(10));
-    EXPECT_EQ((uint32_t)11, jitter.correct(11));
+    // Reset from the newest, not from the decreased value.
+    uint32_t newest = 111 + 128 + 1;
+    EXPECT_EQ(newest, jitter.correct(10 + 128 + 110));
+    EXPECT_EQ(newest - 110, jitter.correct(10 + 128));
+    EXPECT_EQ(newest, jitter.correct(0));
+    EXPECT_EQ(newest + 10, jitter.correct(10));
+    EXPECT_EQ(newest + 11, jitter.correct(11));
 }
 
 VOID TEST(KernelRTCTest, H265SDPParsing)
