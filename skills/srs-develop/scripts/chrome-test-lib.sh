@@ -17,9 +17,10 @@
 #   under trunk (default objs/srs).
 # - CHROME_SRS_DOCKER: a Docker volume with a Linux build in /build/srs/trunk.
 #   Each SRS then runs in its own container of CHROME_SRS_IMAGE (default
-#   ossrs/srs:ubuntu20), named srs-chrome-<case>-<srs>-<slot>, with its TCP
-#   ports on 127.0.0.1 and its RTC port on the candidate address. CHROME_DOCKER
-#   names the docker command.
+#   ossrs/srs:ubuntu20), named srs-chrome-<case>-<srs>-<slot>, on the
+#   host's network on Linux, and elsewhere with its TCP ports on 127.0.0.1 and
+#   its RTC port on the candidate address. CHROME_DOCKER names the docker
+#   command.
 # - CHROME_TEST_EIP overrides the candidate address.
 # - CHROME_NODE and CHROME_NPM name the node and npm commands; CHROME_PATH
 #   picks the browser (see the internal-chrome-control skill).
@@ -305,10 +306,17 @@ chrome_test_start_srs() {
   if [[ -n "${CHROME_SRS_DOCKER:-}" ]]; then
     # The case's directory is mounted at the same path, so the settings are
     # the same as for a local SRS.
-    docker=(run --rm --name "$(chrome_test_container)" -p "127.0.0.1:$CHROME_RTMP_PORT:$CHROME_RTMP_PORT"
-      -p "127.0.0.1:$CHROME_HTTP_PORT:$CHROME_HTTP_PORT" -p "127.0.0.1:$CHROME_API_PORT:$CHROME_API_PORT"
-      -p "$CHROME_EIP:$CHROME_RTC_PORT:$CHROME_RTC_PORT/udp" -v "$CHROME_SRS_DOCKER:/build:ro"
-      -v "$CHROME_TEST_DIR:$CHROME_TEST_DIR" -w /build/srs/trunk)
+    docker=(run --rm --name "$(chrome_test_container)")
+    if [[ "$(uname)" == Linux ]]; then
+      # A container on a bridge adds an interface to the host, whose IPv6 address comes about a second later. Chrome
+      # then fails the requests that are connecting, of every case, with ERR_NETWORK_CHANGED.
+      docker+=(--network host)
+    else
+      docker+=(-p "127.0.0.1:$CHROME_RTMP_PORT:$CHROME_RTMP_PORT"
+        -p "127.0.0.1:$CHROME_HTTP_PORT:$CHROME_HTTP_PORT" -p "127.0.0.1:$CHROME_API_PORT:$CHROME_API_PORT"
+        -p "$CHROME_EIP:$CHROME_RTC_PORT:$CHROME_RTC_PORT/udp")
+    fi
+    docker+=(-v "$CHROME_SRS_DOCKER:/build:ro" -v "$CHROME_TEST_DIR:$CHROME_TEST_DIR" -w /build/srs/trunk)
     for setting in "$@"; do docker+=(-e "$setting"); done
     "${CHROME_DOCKER:-docker}" "${docker[@]}" "${CHROME_SRS_IMAGE:-ossrs/srs:ubuntu20}" "./${CHROME_SRS_BIN:-objs/srs}" -e \
       </dev/null >"$CHROME_TEST_DIR/$CHROME_SRS_NAME.log" 2>&1 &
