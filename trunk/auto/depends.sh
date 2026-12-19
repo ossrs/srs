@@ -147,6 +147,7 @@ if [[ -d /usr/local/srs-cache/srs/trunk/objs && $(pwd) != "/usr/local/srs-cache/
         TARGET_DIR=${SRS_OBJS}/${SRS_PLATFORM} &&
         echo "Build from cache, source=$SOURCE_DIR, target=$TARGET_DIR" &&
         rm -rf $TARGET_DIR && mkdir -p ${SRS_OBJS} && cp -R $SOURCE_DIR $TARGET_DIR &&
+        rm -rf $TARGET_DIR/3rdparty/st &&
         du -sh /usr/local/srs-cache/srs/trunk/objs/Platform-* &&
         du -sh /usr/local/srs-cache/srs/trunk/objs/Platform-*/* &&
         du -sh objs/Platform-* &&

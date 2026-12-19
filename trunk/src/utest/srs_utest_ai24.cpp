@@ -27,6 +27,10 @@
 #include <srs_utest_manual_kernel.hpp>
 #include <srs_utest_manual_mock.hpp>
 
+#ifdef __linux__
+#include <link.h>
+#endif
+
 #ifdef SRS_FFMPEG_FIT
 #include <srs_app_rtc_codec.hpp>
 
@@ -2328,3 +2332,25 @@ VOID TEST(RtcJitterTest, PublisherNumbersJumpAfterLatePacket_SentNumbersNotReuse
     EXPECT_EQ(200, jitter.correct(9000));
     EXPECT_EQ(201, jitter.correct(9001));
 }
+
+#ifdef __linux__
+static int utest_main_program_stack_is_executable(struct dl_phdr_info *info, size_t size, void *data)
+{
+    bool *executable = (bool *)data;
+
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        if (info->dlpi_phdr[i].p_type == PT_GNU_STACK) {
+            *executable = (info->dlpi_phdr[i].p_flags & PF_X) != 0;
+        }
+    }
+
+    return 1;
+}
+
+VOID TEST(StateThreadsTest, LinuxProcessStackIsNotExecutable)
+{
+    bool executable = true;
+    EXPECT_EQ(1, dl_iterate_phdr(utest_main_program_stack_is_executable, &executable));
+    EXPECT_FALSE(executable);
+}
+#endif
