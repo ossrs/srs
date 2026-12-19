@@ -920,8 +920,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
     T pkt_base_;
     T pkt_last_;
     T correct_base_;
-    T correct_last_;
-    T correct_max_;
+    T correct_newest_;
     // The corrected values start from it.
     T base_;
     // Not correct_base_ == 0, since the value may wrap back to 0.
@@ -936,7 +935,7 @@ public:
         base_ = base;
 
         pkt_base_ = pkt_last_ = 0;
-        correct_last_ = correct_base_ = correct_max_ = 0;
+        correct_base_ = correct_newest_ = 0;
         init_ = false;
         restart_ = false;
     }
@@ -965,31 +964,31 @@ public:
         }
 
         if (restart_) {
-            srs_trace("RTC: Jitter restart value=%u, last=%u, pkt-base=%u, correct-base=%u, correct-max=%u",
-                      value, pkt_last_, pkt_base_, correct_base_, correct_max_);
+            srs_trace("RTC: Jitter restart value=%u, last=%u, pkt-base=%u, correct-base=%u, correct-newest=%u",
+                      value, pkt_last_, pkt_base_, correct_base_, correct_newest_);
             restart_ = false;
             pkt_base_ = pkt_last_ = value;
-            correct_base_ = correct_max_ + 1;
+            correct_base_ = correct_newest_ + 1;
         }
 
         if (true) {
             ST distance = distance_(value, pkt_last_);
             if (distance > threshold_ || distance < -1 * threshold_) {
                 srs_trace("RTC: Jitter rebase value=%u, last=%u, distance=%d, pkt-base=%u/%u, correct-base=%u/%u",
-                          value, pkt_last_, distance, pkt_base_, value, correct_base_, correct_last_);
+                          value, pkt_last_, distance, pkt_base_, value, correct_base_, correct_newest_);
                 pkt_base_ = value;
-                correct_base_ = correct_last_;
+                correct_base_ = correct_newest_;
             }
         }
 
         pkt_last_ = value;
-        correct_last_ = correct_base_ + value - pkt_base_;
 
-        if (distance_(correct_max_, correct_last_) > 0) {
-            correct_max_ = correct_last_;
+        T corrected = correct_base_ + value - pkt_base_;
+        if (distance_(correct_newest_, corrected) > 0) {
+            correct_newest_ = corrected;
         }
 
-        return correct_last_;
+        return corrected;
     }
 };
 
