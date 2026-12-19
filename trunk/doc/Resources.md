@@ -19,8 +19,11 @@ For optional HTTPS services, which might be provided by other web servers:
 For optional stream caster services, to push streams to SRS:
 
 * `udp://8935`, Stream Caster: [Push MPEGTS over UDP](https://ossrs.net/lts/zh-cn/docs/v4/doc/streamer#push-mpeg-ts-over-udp) server.
-* `tcp://554`, Stream Caster: [Push RTSP](https://ossrs.net/lts/zh-cn/docs/v4/doc/streamer#push-rtsp-to-srs) server.
-* `udp://10080`, Stream Caster: [Push SRT Media](https://github.com/ossrs/srs/issues/1147#issuecomment-577469119) server.
+
+For optional servers, enabled by `srt_server` and `rtsp_server` in [full.conf](../conf/full.conf):
+
+* `udp://10080`, SRT server, to [push SRT Media](https://github.com/ossrs/srs/issues/1147#issuecomment-577469119) to SRS.
+* `tcp://554`, RTSP server, to play streams over RTSP. It does not accept pushed streams.
 
 For external services to work with SRS:
 
