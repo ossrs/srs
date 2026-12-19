@@ -3557,6 +3557,11 @@ SrsRtcTsJitter::~SrsRtcTsJitter()
     srs_freep(jitter_);
 }
 
+void SrsRtcTsJitter::restart()
+{
+    jitter_->restart();
+}
+
 uint32_t SrsRtcTsJitter::correct(uint32_t value)
 {
     return jitter_->correct(value);
@@ -3570,6 +3575,11 @@ SrsRtcSeqJitter::SrsRtcSeqJitter(uint16_t base)
 SrsRtcSeqJitter::~SrsRtcSeqJitter()
 {
     srs_freep(jitter_);
+}
+
+void SrsRtcSeqJitter::restart()
+{
+    jitter_->restart();
 }
 
 uint16_t SrsRtcSeqJitter::correct(uint16_t value)
@@ -3675,6 +3685,12 @@ SrsRtcSendTrack::~SrsRtcSendTrack()
     srs_freep(jitter_seq_);
     srs_freep(rand_);
     srs_freep(sender_info_);
+}
+
+void SrsRtcSendTrack::on_stream_change()
+{
+    jitter_ts_->restart();
+    jitter_seq_->restart();
 }
 
 bool SrsRtcSendTrack::has_ssrc(uint32_t ssrc)

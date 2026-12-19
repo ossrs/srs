@@ -397,6 +397,36 @@ VOID TEST(BasicWorkflowRtcPlayStreamTest, PlainRetransmitsOnNackWithoutRtx)
     EXPECT_EQ(media, s.sender_.sent_packets_[1]);
 }
 
+// The last packet of a publisher is a retransmitted one, then the stream is published again. The player must get new
+// numbers after the highest one it got, not after the retransmitted one.
+VOID TEST(BasicWorkflowRtcPlayStreamTest, RepublishAfterLateRetransmit)
+{
+    srs_error_t err;
+
+    MockRtcPlayStreamRtxScenario s;
+    HELPER_ASSERT_SUCCESS(s.start(0, 0));
+    HELPER_ASSERT_SUCCESS(s.play_stream_->source_->on_publish());
+
+    for (int seq = 5000; seq <= 5100; seq++) {
+        if (seq != 5050) {
+            HELPER_ASSERT_SUCCESS(s.push_video(seq));
+        }
+    }
+    HELPER_ASSERT_SUCCESS(s.push_video(5050));
+
+    s.play_stream_->source_->on_unpublish();
+    HELPER_ASSERT_SUCCESS(s.play_stream_->source_->on_publish());
+    HELPER_ASSERT_SUCCESS(s.push_video(5010));
+    HELPER_ASSERT_SUCCESS(s.push_video(5011));
+
+    std::vector<std::string> &sent = s.sender_.sent_packets_;
+    ASSERT_EQ(103, (int)sent.size());
+
+    uint16_t highest = rtp_seq_of(sent[99]);
+    EXPECT_EQ((uint16_t)(highest + 1), rtp_seq_of(sent[101]));
+    EXPECT_EQ((uint16_t)(highest + 2), rtp_seq_of(sent[102]));
+}
+
 #ifdef SRS_NACK_DEBUG_LOG_ENABLED
 // The simulator build logs the play side packet by packet, so RTX is verified from the log alone: the NACK a player
 // sends, with the media SSRC and the sequences, and the RTX packet that answers it, with the RTX SSRC, payload type

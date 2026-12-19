@@ -921,10 +921,12 @@ SRS_DECLARE_PRIVATE: // clang-format on
     T pkt_last_;
     T correct_base_;
     T correct_last_;
+    T correct_max_;
     // The corrected values start from it.
     T base_;
     // Not correct_base_ == 0, since the value may wrap back to 0.
     bool init_;
+    bool restart_;
 
 public:
     SrsRtcJitter(T base, ST threshold, PFN distance)
@@ -934,14 +936,20 @@ public:
         base_ = base;
 
         pkt_base_ = pkt_last_ = 0;
-        correct_last_ = correct_base_ = 0;
+        correct_last_ = correct_base_ = correct_max_ = 0;
         init_ = false;
+        restart_ = false;
     }
     virtual ~SrsRtcJitter()
     {
     }
 
 public:
+    void restart()
+    {
+        restart_ = init_;
+    }
+
     T correct(T value)
     {
         if (!init_) {
@@ -949,6 +957,14 @@ public:
             correct_base_ = base_;
             pkt_base_ = value;
             srs_trace("RTC: Jitter init base=%u, value=%u", base_, value);
+        }
+
+        if (restart_) {
+            srs_trace("RTC: Jitter restart value=%u, last=%u, pkt-base=%u, correct-base=%u, correct-max=%u",
+                      value, pkt_last_, pkt_base_, correct_base_, correct_max_);
+            restart_ = false;
+            pkt_base_ = pkt_last_ = value;
+            correct_base_ = correct_max_ + 1;
         }
 
         if (true) {
@@ -963,6 +979,10 @@ public:
 
         pkt_last_ = value;
         correct_last_ = correct_base_ + value - pkt_base_;
+
+        if (distance_(correct_max_, correct_last_) > 0) {
+            correct_max_ = correct_last_;
+        }
 
         return correct_last_;
     }
@@ -979,6 +999,7 @@ public:
     virtual ~SrsRtcTsJitter();
 
 public:
+    void restart();
     uint32_t correct(uint32_t value);
 };
 
@@ -993,6 +1014,7 @@ public:
     virtual ~SrsRtcSeqJitter();
 
 public:
+    void restart();
     uint16_t correct(uint16_t value);
 };
 
@@ -1070,6 +1092,7 @@ public:
 public:
     void set_nack_no_copy(bool v) { nack_no_copy_ = v; }
     void set_keep_original_ssrc(bool v) { keep_original_ssrc_ = v; }
+    void on_stream_change();
     bool has_ssrc(uint32_t ssrc);
     SrsRtpPacket *fetch_rtp_packet(uint16_t seq);
     bool set_track_status(bool active);

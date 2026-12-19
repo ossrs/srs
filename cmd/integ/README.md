@@ -439,7 +439,7 @@ checks are in the test files under `cases/`.
 | Rtsp | Common, Options, VhostOff | RTSP play from RTMP, its options |
 | Gb | Common, Reconnect, MediaTimeout, RtmpOutput | GB28181 publish over TCP, reconnects, media timeouts, its RTMP output |
 | Caster | UdpTs, UdpTsRepush, UdpTsOutput | The MPEG-TS over UDP caster |
-| Convert | Common, RtcToRtmp, GbSegments, TsMount, Mp3Mount, AacMount, Fmp4, Reports | The conversion matrix (see Conversion matrix) and WebRTC Sender Reports |
+| Convert | Common, RtcToRtmp, GbSegments, TsMount, Mp3Mount, AacMount, Fmp4, Reports | The conversion matrix (see Conversion matrix), a republish to a WHEP player that stays, and WebRTC Sender Reports |
 | Hooks | Common, TsMount, Mp3Mount, AacMount, Down, Several, HlsSession | Every HTTP hook's payload, the client's type in the publish and play hooks, refusals, a hook that is down, several hook URLs, HLS sessions |
 | Security | DenyPublish, DenyPlay, AllowOthers, NoRules, Common | Allow and deny rules for each protocol, a second publisher over another protocol |
 | Forward | Destination, OneDestination, Off, Backend, Retry | Forward to destinations, by a backend, and its retry |
