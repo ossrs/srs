@@ -3009,10 +3009,19 @@ srs_error_t SrsConfig::check_normal_config()
         srs_warn("chunk_size=%d should be in [%d, %d]", get_global_chunk_size(),
                  SRS_CONSTS_RTMP_MIN_CHUNK_SIZE, SRS_CONSTS_RTMP_MAX_CHUNK_SIZE);
     }
+    map<string, SrsConfDirective *> first_vhosts;
     for (int i = 0; i < (int)vhosts.size(); i++) {
         SrsConfDirective *vhost = vhosts[i];
-        if (get_chunk_size(vhost->arg0()) < SRS_CONSTS_RTMP_MIN_CHUNK_SIZE || get_chunk_size(vhost->arg0()) > SRS_CONSTS_RTMP_MAX_CHUNK_SIZE) {
-            srs_warn("chunk_size=%d of %s should be in [%d, %d]", get_chunk_size(vhost->arg0()), vhost->arg0().c_str(),
+        string name = vhost->arg0();
+
+        SrsConfDirective *conf = NULL;
+        if (!name.empty()) {
+            conf = first_vhosts.insert(make_pair(name, vhost)).first->second;
+        }
+
+        int chunk_size = get_chunk_size(conf);
+        if (chunk_size < SRS_CONSTS_RTMP_MIN_CHUNK_SIZE || chunk_size > SRS_CONSTS_RTMP_MAX_CHUNK_SIZE) {
+            srs_warn("chunk_size=%d of %s should be in [%d, %d]", chunk_size, name.c_str(),
                      SRS_CONSTS_RTMP_MIN_CHUNK_SIZE, SRS_CONSTS_RTMP_MAX_CHUNK_SIZE);
         }
     }
@@ -4923,13 +4932,15 @@ int SrsConfig::get_out_ack_size(string vhost)
 
 int SrsConfig::get_chunk_size(string vhost)
 {
+    SrsConfDirective *conf = vhost.empty() ? NULL : get_vhost(vhost);
+
+    return get_chunk_size(conf);
+}
+
+int SrsConfig::get_chunk_size(SrsConfDirective *conf)
+{
     SRS_OVERWRITE_BY_ENV_INT("srs.vhost.chunk_size"); // SRS_VHOST_CHUNK_SIZE
 
-    if (vhost.empty()) {
-        return get_global_chunk_size();
-    }
-
-    SrsConfDirective *conf = get_vhost(vhost);
     if (!conf) {
         return get_global_chunk_size();
     }

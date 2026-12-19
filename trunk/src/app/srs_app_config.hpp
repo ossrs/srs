@@ -804,6 +804,7 @@ public:
     virtual int get_in_ack_size(std::string vhost);
     virtual int get_out_ack_size(std::string vhost);
     virtual int get_chunk_size(std::string vhost);
+    virtual int get_chunk_size(SrsConfDirective *conf);
     virtual bool get_parse_sps(std::string vhost);
     virtual bool try_annexb_first(std::string vhost);
     virtual bool get_mr_enabled(std::string vhost);
