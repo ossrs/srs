@@ -12,6 +12,7 @@ using namespace std;
 #include <srs_kernel_consts.hpp>
 #include <srs_kernel_error.hpp>
 #include <srs_kernel_utility.hpp>
+#include <srs_utest_manual_mock.hpp>
 
 VOID TEST(ConfigRtcTest, CheckRtcPliForRtmpDefault)
 {
@@ -3141,6 +3142,48 @@ VOID TEST(ConfigVhostTest, CheckChunkSize)
         EXPECT_EQ(8192, conf.get_chunk_size("test1.com"));
         EXPECT_EQ(16384, conf.get_chunk_size("test2.com"));
         EXPECT_EQ(4096, conf.get_chunk_size("other.com")); // Should use global for non-configured vhost
+    }
+}
+
+VOID TEST(ConfigVhostTest, WarnInvalidChunkSize)
+{
+    srs_error_t err;
+
+    if (true) {
+        MockLogForNack log;
+        MockSrsConfig conf;
+        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost bad.com{chunk_size 10;} vhost good.com{chunk_size 4096;} vhost none.com{}"));
+
+        EXPECT_EQ(1, log.count("should be in"));
+        EXPECT_EQ(1, log.count("chunk_size=10 of bad.com should be in"));
+    }
+
+    if (true) {
+        MockLogForNack log;
+        MockSrsConfig conf;
+        HELPER_ASSERT_SUCCESS(conf.mock_parse("rtmp{listen 1935; chunk_size 10;} vhost none.com{} vhost good.com{chunk_size 4096;}"));
+
+        EXPECT_EQ(2, log.count("should be in"));
+        EXPECT_EQ(1, log.count("chunk_size=10 should be in"));
+        EXPECT_EQ(1, log.count("chunk_size=10 of none.com should be in"));
+    }
+
+    if (true) {
+        MockLogForNack log;
+        MockSrsConfig conf;
+        SrsSetEnvConfig(conf, chunk_size, "SRS_VHOST_CHUNK_SIZE", "4096");
+        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost bad.com{chunk_size 10;}"));
+
+        EXPECT_EQ(0, log.count("should be in"));
+    }
+
+    if (true) {
+        MockLogForNack log;
+        MockSrsConfig conf;
+        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost twice.com{chunk_size 4096;} vhost twice.com{chunk_size 10;}"));
+
+        EXPECT_EQ(4096, conf.get_chunk_size("twice.com"));
+        EXPECT_EQ(1, log.count("chunk_size=10 of twice.com should be in"));
     }
 }
 
