@@ -2641,3 +2641,106 @@ VOID TEST(ClientTypeTest, EachTypeNamesItsProtocol)
     EXPECT_FALSE(srs_client_type_is_publish(SrsRtspConnPlay));
     EXPECT_TRUE(srs_client_type_is_publish(SrsRtcConnPublish));
 }
+
+static std::string mock_join_args(SrsConfDirective *conf)
+{
+    return conf ? srs_strings_join(conf->args_, ",") : "";
+}
+
+static std::string mock_join_rules(SrsConfDirective *conf)
+{
+    std::vector<std::string> rules;
+    for (int i = 0; conf && i < (int)conf->directives_.size(); i++) {
+        rules.push_back(conf->directives_.at(i)->arg1());
+    }
+    return srs_strings_join(rules, ",");
+}
+
+// The value of each setting that takes a list, by the name of its env variable.
+static std::string mock_list_setting(SrsConfig &conf, const std::string &env)
+{
+    std::vector<std::string> v;
+    std::string vhost = "__defaultVhost__";
+
+    if (env == "SRS_RTMP_LISTEN" || env == "SRS_LISTEN") {
+        v = conf.get_listens();
+    } else if (env == "SRS_RTMPS_LISTEN") {
+        v = conf.get_rtmps_listen();
+    } else if (env == "SRS_HTTP_API_LISTEN") {
+        v = conf.get_http_api_listens();
+    } else if (env == "SRS_HTTP_API_HTTPS_LISTEN") {
+        v = conf.get_https_api_listens();
+    } else if (env == "SRS_HTTP_SERVER_LISTEN") {
+        v = conf.get_http_stream_listens();
+    } else if (env == "SRS_HTTP_SERVER_HTTPS_LISTEN") {
+        v = conf.get_https_stream_listens();
+    } else if (env == "SRS_SRT_SERVER_LISTEN") {
+        v = conf.get_srt_listens();
+    } else if (env == "SRS_RTSP_SERVER_LISTEN") {
+        v = conf.get_rtsp_server_listens();
+    } else if (env == "SRS_RTC_SERVER_LISTEN") {
+        v = conf.get_rtc_server_listens();
+    } else if (env == "SRS_RTC_SERVER_TCP_LISTEN") {
+        v = conf.get_rtc_server_tcp_listens();
+    } else if (env == "SRS_VHOST_CLUSTER_COWORKERS") {
+        v = conf.get_vhost_coworkers(vhost);
+    } else if (env == "SRS_VHOST_DVR_DVR_APPLY") {
+        return mock_join_args(conf.get_dvr_apply(vhost));
+    } else if (env == "SRS_VHOST_FORWARD_DESTINATION") {
+        return mock_join_args(conf.get_forwards(vhost));
+    } else if (env == "SRS_VHOST_FORWARD_BACKEND") {
+        return mock_join_args(conf.get_forward_backend(vhost));
+    } else if (env == "SRS_VHOST_HTTP_HOOKS_ON_PUBLISH") {
+        return mock_join_args(conf.get_vhost_on_publish(vhost));
+    } else if (env == "SRS_VHOST_SECURITY_ALLOW_PLAY") {
+        return mock_join_rules(conf.get_security_rules(vhost));
+    } else if (env == "SRS_STATS_DISK") {
+        return mock_join_args(conf.get_stats_disk_device());
+    } else {
+        return "unknown " + env;
+    }
+
+    return srs_strings_join(v, ",");
+}
+
+// A list in an env variable takes any whitespace between and around its items, as a directive of the config file does:
+// two spaces, a trailing space, or one item per line, as the output of a command has. Blank is the same as not set.
+VOID TEST(ConfigEnvTest, ListTakesAnyWhitespace)
+{
+    srs_error_t err;
+
+    const char *envs[] = {
+        "SRS_RTMP_LISTEN", "SRS_LISTEN", "SRS_RTMPS_LISTEN", "SRS_HTTP_API_LISTEN", "SRS_HTTP_API_HTTPS_LISTEN",
+        "SRS_HTTP_SERVER_LISTEN", "SRS_HTTP_SERVER_HTTPS_LISTEN", "SRS_SRT_SERVER_LISTEN", "SRS_RTSP_SERVER_LISTEN",
+        "SRS_RTC_SERVER_LISTEN", "SRS_RTC_SERVER_TCP_LISTEN", "SRS_VHOST_CLUSTER_COWORKERS", "SRS_VHOST_DVR_DVR_APPLY",
+        "SRS_VHOST_FORWARD_DESTINATION", "SRS_VHOST_FORWARD_BACKEND", "SRS_VHOST_HTTP_HOOKS_ON_PUBLISH",
+        "SRS_VHOST_SECURITY_ALLOW_PLAY", "SRS_STATS_DISK"};
+    const char *lists[] = {"10.0.0.1 10.0.0.2", "10.0.0.1  10.0.0.2", " 10.0.0.1 10.0.0.2 ", "10.0.0.1\n10.0.0.2\n", "10.0.0.1\t10.0.0.2"};
+
+    for (int i = 0; i < (int)(sizeof(envs) / sizeof(envs[0])); i++) {
+        SCOPED_TRACE(envs[i]);
+
+        MockSrsConfig conf;
+        HELPER_ASSERT_SUCCESS(conf.mock_parse("rtmp{listen 1935;} vhost __defaultVhost__ {}"));
+        std::string not_set = mock_list_setting(conf, envs[i]);
+
+        for (int j = 0; j < (int)(sizeof(lists) / sizeof(lists[0])); j++) {
+            SrsSetEnvConfig(conf, list, envs[i], lists[j]);
+            EXPECT_STREQ("10.0.0.1,10.0.0.2", mock_list_setting(conf, envs[i]).c_str()) << "[" << lists[j] << "]";
+        }
+
+        SrsSetEnvConfig(conf, blank, envs[i], " \n");
+        EXPECT_STREQ(not_set.c_str(), mock_list_setting(conf, envs[i]).c_str()) << "blank";
+    }
+}
+
+VOID TEST(ConfigEnvTest, BlankStatsDiskKeepsConfigFile)
+{
+    srs_error_t err;
+
+    MockSrsConfig conf;
+    HELPER_ASSERT_SUCCESS(conf.mock_parse("rtmp{listen 1935;} stats{disk sda sdb;}"));
+
+    SrsSetEnvConfig(conf, disk, "SRS_STATS_DISK", " \n");
+    EXPECT_STREQ("sda,sdb", mock_join_args(conf.get_stats_disk_device()).c_str());
+}

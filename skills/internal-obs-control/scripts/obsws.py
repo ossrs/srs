@@ -614,6 +614,38 @@ def instance_env(name):
     return env
 
 
+# Replace this Python with argv[1:], responsible for its own macOS permissions (TCC). A child otherwise has the
+# Input Monitoring of the terminal, and OBS then opens a keyboard event tap for its hotkeys. macOS delivers the keys
+# queued for a stuck tap again when its process dies, so they reach the app the user is in.
+DISCLAIM_EXEC = """
+import ctypes, os, sys
+POSIX_SPAWN_SETEXEC = 0x40
+libc = ctypes.CDLL(None)
+attr = ctypes.c_void_p()
+libc.posix_spawnattr_init(ctypes.byref(attr))
+libc.posix_spawnattr_setflags(ctypes.byref(attr), ctypes.c_short(POSIX_SPAWN_SETEXEC))
+code = libc.responsibility_spawnattrs_setdisclaim(ctypes.byref(attr), 1)
+if code == 0:
+    args = [os.fsencode(a) for a in sys.argv[1:]]
+    env = [k + b"=" + v for k, v in os.environb.items()]
+    argv = (ctypes.c_char_p * (len(args) + 1))(*args, None)
+    envp = (ctypes.c_char_p * (len(env) + 1))(*env, None)
+    code = libc.posix_spawn(None, args[0], None, ctypes.byref(attr), argv, envp)
+sys.exit(code or 1)
+"""
+
+
+def popen_disclaimed(argv, **kwargs):
+    """Popen for OBS on macOS without the permissions of the terminal; returns once the process is OBS."""
+    proc = subprocess.Popen([sys.executable, "-c", DISCLAIM_EXEC] + argv, **kwargs)
+    end = time.time() + 5
+    while time.time() < end and not pid_is_obs(proc.pid):
+        if proc.poll() is not None:
+            raise LocalStateError("could not start %s without inherited permissions, code %s" % (argv[0], proc.returncode))
+        time.sleep(0.05)
+    return proc
+
+
 def new_instance():
     """Claim a fresh instance id: "t" plus 5 random hex digits. The claim is the atomic mkdir of its
     directory, so an id already taken on this machine is skipped and tests started at the same moment
@@ -1229,7 +1261,8 @@ def cmd_launch(args):
         kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         kwargs["start_new_session"] = True
-    proc = subprocess.Popen(argv, **kwargs)
+    popen = popen_disclaimed if INSTANCE and system() == "Darwin" else subprocess.Popen
+    proc = popen(argv, **kwargs)
     if INSTANCE:
         with open(os.path.join(instance_dir(INSTANCE), "obs.pid"), "w", encoding="utf-8") as f:
             f.write("%d\n" % proc.pid)

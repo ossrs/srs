@@ -136,6 +136,10 @@ type Config struct {
 	// ListenAlias sets RTMP's port by SRS_LISTEN, the alias of
 	// SRS_RTMP_LISTEN.
 	ListenAlias bool
+	// ListenMore is text after a listener's port in its listen variable, such
+	// as " 14005", for a listener on several ports, each one ReservePort
+	// handed out.
+	ListenMore map[Listener]string
 	// WorkDir is a dir in the server's own dir, which the adapter makes, for
 	// SRS to change to, SRS_WORK_DIR: SRS's relative paths, such as its pid
 	// file, log file and recordings, are then in it. Empty leaves SRS in the
@@ -256,6 +260,7 @@ func BuildEnv(cfg Config, ports map[Listener]int, dir string, tls TLSFiles) ([]s
 				env[listen] += " " + strconv.Itoa(p)
 			}
 		}
+		env[listen] += cfg.ListenMore[l]
 
 		if info.tls != "" {
 			if tls.Key == "" || tls.Cert == "" {

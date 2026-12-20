@@ -328,3 +328,19 @@ func TestBuildEnvWorkDirTZ(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildEnvListenMore checks ListenMore goes after its listener's port as
+// it is, and leaves the other listeners alone.
+func TestBuildEnvListenMore(t *testing.T) {
+	env, err := BuildEnv(Config{
+		Listeners:  []Listener{RTMP, HTTPAPI},
+		ListenMore: map[Listener]string{RTMP: " \n14002 "},
+	}, map[Listener]int{RTMP: 14000, HTTPAPI: 14001}, "/w", TLSFiles{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := envMap(env)
+	if m["SRS_RTMP_LISTEN"] != "14000 \n14002 " || m["SRS_HTTP_API_LISTEN"] != "14001" {
+		t.Errorf("SRS_RTMP_LISTEN=%q SRS_HTTP_API_LISTEN=%q, want the text after only the RTMP port", m["SRS_RTMP_LISTEN"], m["SRS_HTTP_API_LISTEN"])
+	}
+}

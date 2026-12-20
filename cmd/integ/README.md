@@ -434,7 +434,7 @@ checks are in the test files under `cases/`.
 | Https | Common | The HTTPS server's TLS |
 | Hls | Common, Options, Fmp4, Fmp4Default, TsFloor, Keys, Fmp4Keys, Sessions, CtxOff, Dispose, Fmp4Dispose, Cleanup | HLS TS and fMP4, its options and file names, encryption, `hls_ctx` sessions, dispose and cleanup |
 | Dash | Common, Options, StreamDir, Dispose, Cleanup | DASH play, the MPD, its options, dispose and cleanup |
-| Rtc | Common, Transport, PreferRtx, NackTwccOff, TwccLoss, SeqJitterWindow, StartFails | WHIP and WHEP: signaling, media, transport, a client that moves to another port, NACK, RTX, TWCC and how right its feedback is, packets the client loses, a packet that comes late, a failed start |
+| Rtc | Common, Transport, CandidateList, PreferRtx, NackTwccOff, TwccLoss, SeqJitterWindow, StartFails | WHIP and WHEP: signaling, media, transport, several candidates, a client that moves to another port, NACK, RTX, TWCC and how right its feedback is, packets the client loses, a packet that comes late, a failed start |
 | Srt | Common, Latencies, LatencyOnly, Options, PeerIdle, Transport, TsbpdOff, TlpktdropOff, VhostOff, Impair, Failure, Concurrency, MaxConnections, Robust, Interop, Stats, Proxy | SRT publish and play, latencies, stream IDs, encryption, idle peers, listen ports and IPv6, the transport settings, SRT off on the vhost, a bad network and a client's failed link, many clients, hand-written packets, the interop of the libraries, stats under loss, the Go proxy (see [SRT](#srt)) |
 | Rtsp | Common, Options, VhostOff | RTSP play from RTMP, its options |
 | Gb | Common, Reconnect, MediaTimeout, RtmpOutput | GB28181 publish over TCP, reconnects, media timeouts, its RTMP output |
@@ -454,4 +454,4 @@ checks are in the test files under `cases/`.
 | Ingest | File | Ingest of a file by ffmpeg, as copy |
 | Transcode | Copy | Transcode by ffmpeg, as copy, and its stop with the source |
 | Exec | Publish | ffmpeg run on publish, writing the stream to a file |
-| Env | Global, Cli | Global `SRS_*` env settings, log settings at start |
+| Env | Global, Cli, Lists | Global `SRS_*` env settings, log settings at start, listeners on several ports |

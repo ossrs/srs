@@ -309,7 +309,7 @@ public:
     virtual bool get_api_as_candidates() = 0;
     virtual bool get_resolve_api_domain() = 0;
     virtual bool get_keep_api_domain() = 0;
-    virtual std::string get_rtc_server_candidates() = 0;
+    virtual std::vector<std::string> get_rtc_server_candidates() = 0;
     virtual bool get_use_auto_detect_network_ip() = 0;
     virtual std::string get_rtc_server_ip_family() = 0;
 
@@ -741,7 +741,7 @@ public:
     virtual bool get_rtc_server_enabled();
     virtual bool get_rtc_server_enabled(SrsConfDirective *conf);
     virtual std::vector<std::string> get_rtc_server_listens();
-    virtual std::string get_rtc_server_candidates();
+    virtual std::vector<std::string> get_rtc_server_candidates();
     virtual bool get_api_as_candidates();
     virtual bool get_resolve_api_domain();
     virtual bool get_keep_api_domain();

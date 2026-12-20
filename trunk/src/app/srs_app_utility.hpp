@@ -479,5 +479,6 @@ extern bool srs_is_boolean(std::string str);
 extern void srs_api_dump_summaries(ISrsAppConfig *config, SrsJsonObject *obj);
 
 extern std::string srs_getenv(const std::string &key);
+extern std::vector<std::string> srs_getenv_list(const std::string &key);
 
 #endif

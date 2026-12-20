@@ -42,7 +42,7 @@ setup() {
         proxy-e2e-srt-test proxy-e2e-whip-test proxy-e2e-bearer-auth-test proxy-e2e-rtc-session-test proxy-e2e-srt-impair-test \
         srt-libsrt-build srs-config-file-test gb28181-api-timeout-test \
         gb28181-tcp-disconnect-test srs-reload-test install-target-test rtc-rtx-whip-publish-test \
-        rtc-rtx-whep-play-test rtc-plain-whep-play-test rtc-plain-whip-publish-test; do
+        rtc-rtx-whep-play-test rtc-plain-whep-play-test rtc-plain-whip-publish-test srs-env-list-test; do
         fake $FAKE_SCRIPTS/$s.sh
     done
     touch $FAKE_SCRIPTS/browser-page-url-test.js

@@ -1489,3 +1489,16 @@ string srs_getenv(const string &key)
 
     return "";
 }
+
+vector<string> srs_getenv_list(const string &key)
+{
+    vector<string> items;
+
+    string item;
+    istringstream ss(srs_getenv(key));
+    while (ss >> item) {
+        items.push_back(item);
+    }
+
+    return items;
+}
