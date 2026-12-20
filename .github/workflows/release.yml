@@ -92,7 +92,7 @@ jobs:
           allowUpdates: true
           tag: ${{ github.ref }}
           draft: true
-          prerelease: true
+          prerelease: false
     runs-on: ubuntu-22.04
 
 
@@ -200,7 +200,6 @@ jobs:
             --build-arg CONFARGS='--sanitizer=off --gb28181=on --rtsp=on' \
             -f Dockerfile .
       # Docker alias images
-      # TODO: FIXME: If stable, please set the latest from 5.0 to 6.0
       - name: Docker alias images for ossrs/srs
         uses: akhilerm/tag-push-action@eadeefebd39db8a47e146115649adae1fce576a6 # v2.3.0
         with:
@@ -211,6 +210,7 @@ jobs:
             ossrs/srs:v${{ env.SRS_MAJOR }}
             ossrs/srs:${{ env.SRS_XYZ }}
             ossrs/srs:v${{ env.SRS_XYZ }}
+            ossrs/srs:latest
     runs-on: ubuntu-22.04
 
   release:
@@ -238,8 +238,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # Create release.
-      # TODO: FIXME: Refine the release when 6.0 released
-      # TODO: FIXME: Change prerelease to false and makeLatest to true when 6.0 released
       - name: Update release
         id: update_release
         uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
@@ -267,8 +265,8 @@ jobs:
             ## Usage
             * [AI Guide](https://github.com/ossrs/srs#ai-agent)
           draft: false
-          prerelease: true
-          makeLatest: false
+          prerelease: false
+          makeLatest: true
     runs-on: ubuntu-22.04
 
   release-done:
