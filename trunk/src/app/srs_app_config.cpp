@@ -81,15 +81,9 @@ const char *_srs_version = "XCORE-" RTMP_SIG_SRS_SERVER;
     {                                                                          \
         SrsConfDirective *dir = env_cache_->get(key);                          \
         if (!dir && !srs_getenv(key).empty()) {                                \
-            std::vector<string> vec = srs_strings_split(srs_getenv(key), " "); \
             dir = new SrsConfDirective();                                      \
             dir->name_ = key;                                                  \
-            for (size_t i = 0; i < vec.size(); ++i) {                          \
-                std::string value = vec[i];                                    \
-                if (!value.empty()) {                                          \
-                    dir->args_.push_back(value);                               \
-                }                                                              \
-            }                                                                  \
+            dir->args_ = srs_getenv_list(key);                                 \
             env_cache_->directives_.push_back(dir);                            \
         }                                                                      \
         if (dir)                                                               \
@@ -1947,7 +1941,7 @@ void SrsConfig::print_help(char **argv)
         "      SRS_RTC_SERVER_TCP_ENABLED=off                Enable WebRTC over TCP.\n"
         "      SRS_RTC_SERVER_TCP_LISTEN=8000                WebRTC TCP listen [ip:]port.\n"
         "      SRS_RTC_SERVER_PROTOCOL=udp                   Candidates to answer: udp, tcp or all.\n"
-        "      SRS_RTC_SERVER_CANDIDATE=*                    IP for clients to connect, * to detect, $NAME to read env NAME.\n"
+        "      SRS_RTC_SERVER_CANDIDATE=*                    IPs for clients to connect, split by space, * to detect.\n"
         "      SRS_RTC_SERVER_USE_AUTO_DETECT_NETWORK_IP=on  Detect the IP when the candidate is *.\n"
         "      SRS_RTC_SERVER_IP_FAMILY=ipv4                 Detected IPs: ipv4, ipv6 or all.\n"
         "      SRS_RTC_SERVER_API_AS_CANDIDATES=on           Also use the host of the API request as a candidate.\n"
@@ -1971,6 +1965,7 @@ void SrsConfig::print_help(char **argv)
         "      SRS_VHOST_RTC_NACK=on                         Support NACK.\n"
         "      SRS_VHOST_RTC_NACK_NO_COPY=on                 Resend NACKed packets without copy.\n"
         "      SRS_VHOST_RTC_NACK_PREFER_RTX=off             Prefer RTX to answer NACK.\n"
+        "      SRS_VHOST_RTC_SEQ_JITTER_WINDOW=128           Packets a late packet can be behind, 1 to 32767.\n"
         "      SRS_VHOST_RTC_TWCC=on                         Support TWCC.\n"
         "      SRS_VHOST_RTC_STUN_TIMEOUT=30                 Seconds without STUN to close a session.\n"
         "      SRS_VHOST_RTC_STUN_STRICT_CHECK=off           Strict STUN check.\n"
@@ -2156,16 +2151,19 @@ static const char *srs_config_hls_ratios[][2] = {
 };
 
 // The MPD lists the last dash_window_size segments, so it needs at least 1, and hls_nb_notify is the size to read
-// of the notify response, so it can not be negative.
-static const char *srs_config_vhost_mins[][3] = {
+// of the notify response, so it can not be negative. The distance of two 16 bits sequence numbers is
+// at most 32767, so seq_jitter_window can not be larger.
+static const char *srs_config_vhost_ranges[][3] = {
     {"dash", "dash_window_size", "SRS_VHOST_DASH_DASH_WINDOW_SIZE"},
     {"hls", "hls_nb_notify", "SRS_VHOST_HLS_HLS_NB_NOTIFY"},
+    {"rtc", "seq_jitter_window", "SRS_VHOST_RTC_SEQ_JITTER_WINDOW"},
 };
-static const int srs_config_vhost_min_values[] = {1, 0};
+static const int srs_config_vhost_min_values[] = {1, 0, 1};
+static const int srs_config_vhost_max_values[] = {INT_MAX, INT_MAX, 32767};
 
 // The getter reads the value with atoi, which gives another number for a value out of the int range, such as 0 for
 // 4294967296, or for one it stops reading early, such as 0 for 0x10.
-static bool srs_config_min_valid(const string &value, int min)
+static bool srs_config_range_valid(const string &value, int min, int max)
 {
     const char *s = value.c_str();
     char *end = NULL;
@@ -2174,7 +2172,7 @@ static bool srs_config_min_valid(const string &value, int min)
     if (end == s || *end != '\0' || errno == ERANGE) {
         return false;
     }
-    return v >= min && v <= INT_MAX;
+    return v >= min && v <= max;
 }
 
 // The MPD writer names the segments of a fragment, and a fragment of zero has no segment.
@@ -2524,16 +2522,17 @@ srs_error_t SrsConfig::check_normal_config()
         }
     }
 
-    // Check the integers with a lowest value and the DASH fragment, from the file and the env, before any getter
+    // Check the integers with a range and the DASH fragment, from the file and the env, before any getter
     // reads them.
     if (true) {
-        for (int i = 0; i < (int)(sizeof(srs_config_vhost_mins) / sizeof(srs_config_vhost_mins[0])); i++) {
-            string env = srs_config_vhost_mins[i][2];
+        for (int i = 0; i < (int)(sizeof(srs_config_vhost_ranges) / sizeof(srs_config_vhost_ranges[0])); i++) {
+            string env = srs_config_vhost_ranges[i][2];
             string value = srs_getenv(env);
             int min = srs_config_vhost_min_values[i];
-            if (!value.empty() && !srs_config_min_valid(value, min)) {
-                return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "invalid %s=%s, not a number of at least %d",
-                                     env.c_str(), value.c_str(), min);
+            int max = srs_config_vhost_max_values[i];
+            if (!value.empty() && !srs_config_range_valid(value, min, max)) {
+                return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "invalid %s=%s, not a number in [%d, %d]",
+                                     env.c_str(), value.c_str(), min, max);
             }
         }
 
@@ -2547,13 +2546,14 @@ srs_error_t SrsConfig::check_normal_config()
         get_vhosts(vhosts);
         for (int i = 0; i < (int)vhosts.size(); i++) {
             SrsConfDirective *vhost = vhosts.at(i);
-            for (int j = 0; j < (int)(sizeof(srs_config_vhost_mins) / sizeof(srs_config_vhost_mins[0])); j++) {
-                SrsConfDirective *section = vhost->get(srs_config_vhost_mins[j][0]);
-                SrsConfDirective *conf = section ? section->get(srs_config_vhost_mins[j][1]) : NULL;
+            for (int j = 0; j < (int)(sizeof(srs_config_vhost_ranges) / sizeof(srs_config_vhost_ranges[0])); j++) {
+                SrsConfDirective *section = vhost->get(srs_config_vhost_ranges[j][0]);
+                SrsConfDirective *conf = section ? section->get(srs_config_vhost_ranges[j][1]) : NULL;
                 int min = srs_config_vhost_min_values[j];
-                if (conf && !conf->arg0().empty() && !srs_config_min_valid(conf->arg0(), min)) {
-                    return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "invalid vhost %s %s %s=%s, not a number of at least %d",
-                                         vhost->arg0().c_str(), srs_config_vhost_mins[j][0], srs_config_vhost_mins[j][1], conf->arg0().c_str(), min);
+                int max = srs_config_vhost_max_values[j];
+                if (conf && !conf->arg0().empty() && !srs_config_range_valid(conf->arg0(), min, max)) {
+                    return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "invalid vhost %s %s %s=%s, not a number in [%d, %d]",
+                                         vhost->arg0().c_str(), srs_config_vhost_ranges[j][0], srs_config_vhost_ranges[j][1], conf->arg0().c_str(), min, max);
                 }
             }
 
@@ -2905,7 +2905,7 @@ srs_error_t SrsConfig::check_normal_config()
             } else if (n == "rtc") {
                 for (int j = 0; j < (int)conf->directives_.size(); j++) {
                     string m = conf->at(j)->name_;
-                    if (m != "enabled" && m != "nack" && m != "twcc" && m != "nack_no_copy" && m != "nack_prefer_rtx" && m != "bframe" && m != "aac" && m != "stun_timeout" && m != "stun_strict_check" && m != "dtls_role" && m != "dtls_version" && m != "drop_for_pt" && m != "rtc_to_rtmp" && m != "pli_for_rtmp" && m != "rtmp_to_rtc" && m != "keep_bframe" && m != "opus_bitrate" && m != "aac_bitrate" && m != "keep_avc_nalu_sei" && m != "init_rate_from_sdp" && m != "keep_original_ssrc") {
+                    if (m != "enabled" && m != "nack" && m != "twcc" && m != "nack_no_copy" && m != "nack_prefer_rtx" && m != "seq_jitter_window" && m != "bframe" && m != "aac" && m != "stun_timeout" && m != "stun_strict_check" && m != "dtls_role" && m != "dtls_version" && m != "drop_for_pt" && m != "rtc_to_rtmp" && m != "pli_for_rtmp" && m != "rtmp_to_rtc" && m != "keep_bframe" && m != "opus_bitrate" && m != "aac_bitrate" && m != "keep_avc_nalu_sei" && m != "init_rate_from_sdp" && m != "keep_original_ssrc") {
                         return srs_error_new(ERROR_SYSTEM_CONFIG_INVALID, "illegal vhost.rtc.%s of %s", m.c_str(), vhost->arg0().c_str());
                     }
                 }
@@ -3212,13 +3212,13 @@ vector<string> SrsConfig::get_listens()
 {
     std::vector<string> ports;
 
-    if (!srs_getenv("srs.rtmp.listen").empty()) { // SRS_RTMP_LISTEN
-        return srs_strings_split(srs_getenv("srs.rtmp.listen"), " ");
+    if (!srs_getenv_list("srs.rtmp.listen").empty()) { // SRS_RTMP_LISTEN
+        return srs_getenv_list("srs.rtmp.listen");
     }
 
     // SRS_LISTEN is the old name of SRS_RTMP_LISTEN, kept for compatibility.
-    if (!srs_getenv("srs.listen").empty()) { // SRS_LISTEN
-        return srs_strings_split(srs_getenv("srs.listen"), " ");
+    if (!srs_getenv_list("srs.listen").empty()) { // SRS_LISTEN
+        return srs_getenv_list("srs.listen");
     }
 
     SrsConfDirective *rtmp_conf = root_->get("rtmp");
@@ -3768,8 +3768,8 @@ vector<string> SrsConfig::get_rtsp_server_listens()
 {
     std::vector<string> listens;
 
-    if (!srs_getenv("srs.rtsp_server.listen").empty()) { // SRS_RTSP_SERVER_LISTEN
-        return srs_strings_split(srs_getenv("srs.rtsp_server.listen"), " ");
+    if (!srs_getenv_list("srs.rtsp_server.listen").empty()) { // SRS_RTSP_SERVER_LISTEN
+        return srs_getenv_list("srs.rtsp_server.listen");
     }
 
     static string DEFAULT = "554";
@@ -3871,8 +3871,8 @@ vector<string> SrsConfig::get_rtc_server_listens()
 {
     std::vector<string> listens;
 
-    if (!srs_getenv("srs.rtc_server.listen").empty()) { // SRS_RTC_SERVER_LISTEN
-        return srs_strings_split(srs_getenv("srs.rtc_server.listen"), " ");
+    if (!srs_getenv_list("srs.rtc_server.listen").empty()) { // SRS_RTC_SERVER_LISTEN
+        return srs_getenv_list("srs.rtc_server.listen");
     }
 
     SrsConfDirective *conf = root_->get("rtc_server");
@@ -3898,38 +3898,48 @@ vector<string> SrsConfig::get_rtc_server_listens()
     return listens;
 }
 
-std::string SrsConfig::get_rtc_server_candidates()
+vector<string> SrsConfig::get_rtc_server_candidates()
 {
-    // Note that the value content might be an environment variable.
-    std::string eval = srs_getenv("srs.rtc_server.candidate"); // SRS_RTC_SERVER_CANDIDATE
-    if (!eval.empty()) {
-        if (!srs_strings_starts_with(eval, "$"))
-            return eval;
-        SRS_OVERWRITE_BY_ENV_STRING(eval);
+    // The shell expands $CANDIDATE in SRS_RTC_SERVER_CANDIDATE=$CANDIDATE before SRS starts, so the value is always
+    // the addresses, never the name of another variable.
+    vector<string> candidates = srs_getenv_list("srs.rtc_server.candidate"); // SRS_RTC_SERVER_CANDIDATE
+    if (!candidates.empty()) {
+        return candidates;
     }
 
     static string DEFAULT = "*";
 
     SrsConfDirective *conf = root_->get("rtc_server");
     if (!conf) {
-        return DEFAULT;
+        candidates.push_back(DEFAULT);
+        return candidates;
     }
 
     conf = conf->get("candidate");
     if (!conf || conf->arg0().empty()) {
-        return DEFAULT;
+        candidates.push_back(DEFAULT);
+        return candidates;
     }
 
-    string eip = srs_getenv(conf->arg0());
-    if (!eip.empty()) {
-        return eip;
+    // Support multiple candidates separated by space, for example:
+    //      candidate 192.168.1.10 2001:db8:1001::2;
+    // No shell expands a config file, so SRS reads the variable itself for:
+    //      candidate $CANDIDATE;
+    for (int i = 0; i < (int)conf->args_.size(); i++) {
+        string arg = conf->args_.at(i);
+
+        vector<string> values = srs_getenv_list(arg);
+        if (!values.empty()) {
+            candidates.insert(candidates.end(), values.begin(), values.end());
+        } else if (srs_strings_starts_with(arg, "$")) {
+            // The variable is not set, so detect the IP, never answer with the text $CANDIDATE as an address.
+            candidates.push_back(DEFAULT);
+        } else {
+            candidates.push_back(arg);
+        }
     }
 
-    if (srs_strings_starts_with(conf->arg0(), "$")) {
-        return DEFAULT;
-    }
-
-    return conf->arg0();
+    return candidates;
 }
 
 bool SrsConfig::get_api_as_candidates()
@@ -4036,8 +4046,8 @@ vector<string> SrsConfig::get_rtc_server_tcp_listens()
 {
     std::vector<string> listens;
 
-    if (!srs_getenv("srs.rtc_server.tcp.listen").empty()) { // SRS_RTC_SERVER_TCP_LISTEN
-        return srs_strings_split(srs_getenv("srs.rtc_server.tcp.listen"), " ");
+    if (!srs_getenv_list("srs.rtc_server.tcp.listen").empty()) { // SRS_RTC_SERVER_TCP_LISTEN
+        return srs_getenv_list("srs.rtc_server.tcp.listen");
     }
 
     static string DEFAULT = "8000";
@@ -4535,6 +4545,25 @@ bool SrsConfig::get_rtc_nack_prefer_rtx(string vhost)
     }
 
     return SRS_CONF_PREFER_FALSE(conf->arg0());
+}
+
+int SrsConfig::get_rtc_seq_jitter_window(string vhost)
+{
+    SRS_OVERWRITE_BY_ENV_INT("srs.vhost.rtc.seq_jitter_window"); // SRS_VHOST_RTC_SEQ_JITTER_WINDOW
+
+    static int DEFAULT = 128;
+
+    SrsConfDirective *conf = get_rtc(vhost);
+    if (!conf) {
+        return DEFAULT;
+    }
+
+    conf = conf->get("seq_jitter_window");
+    if (!conf || conf->arg0().empty()) {
+        return DEFAULT;
+    }
+
+    return ::atoi(conf->arg0().c_str());
 }
 
 bool SrsConfig::get_rtc_twcc_enabled(string vhost)
@@ -5553,15 +5582,8 @@ bool SrsConfig::get_vhost_origin_cluster(SrsConfDirective *vhost)
 
 vector<string> SrsConfig::get_vhost_coworkers(string vhost)
 {
-    vector<string> coworkers;
-
     // SRS_VHOST_CLUSTER_COWORKERS, space separated; a value without any coworker overwrites nothing.
-    vector<string> envs = srs_strings_split(srs_getenv("srs.vhost.cluster.coworkers"), " ");
-    for (int i = 0; i < (int)envs.size(); i++) {
-        if (!envs.at(i).empty()) {
-            coworkers.push_back(envs.at(i));
-        }
-    }
+    vector<string> coworkers = srs_getenv_list("srs.vhost.cluster.coworkers");
     if (!coworkers.empty()) {
         return coworkers;
     }
@@ -5654,12 +5676,8 @@ SrsConfDirective *SrsConfig::get_security_rules_from_env()
     rules = new SrsConfDirective();
     rules->name_ = "srs.vhost.security";
     for (int i = 0; i < (int)(sizeof(envs) / sizeof(envs[0])); i++) {
-        std::vector<string> values = srs_strings_split(srs_getenv(envs[i][0]), " ");
+        std::vector<string> values = srs_getenv_list(envs[i][0]);
         for (int j = 0; j < (int)values.size(); j++) {
-            if (values[j].empty()) {
-                continue;
-            }
-
             SrsConfDirective *rule = new SrsConfDirective();
             rule->name_ = envs[i][1];
             rule->args_.push_back(envs[i][2]);
@@ -7181,19 +7199,11 @@ SrsConfDirective *SrsConfig::get_dvr_apply(string vhost)
 {
     // SRS_VHOST_DVR_DVR_APPLY, space separated all or app/stream; a value without any item overwrites nothing.
     SrsConfDirective *env = env_cache_->get("srs.vhost.dvr.dvr_apply");
-    if (!env) {
-        std::vector<string> values = srs_strings_split(srs_getenv("srs.vhost.dvr.dvr_apply"), " ");
-        for (int i = 0; i < (int)values.size(); i++) {
-            if (values[i].empty()) {
-                continue;
-            }
-            if (!env) {
-                env = new SrsConfDirective();
-                env->name_ = "srs.vhost.dvr.dvr_apply";
-                env_cache_->directives_.push_back(env);
-            }
-            env->args_.push_back(values[i]);
-        }
+    if (!env && !srs_getenv_list("srs.vhost.dvr.dvr_apply").empty()) {
+        env = new SrsConfDirective();
+        env->name_ = "srs.vhost.dvr.dvr_apply";
+        env->args_ = srs_getenv_list("srs.vhost.dvr.dvr_apply");
+        env_cache_->directives_.push_back(env);
     }
     if (env) {
         return env;
@@ -7338,8 +7348,8 @@ vector<string> SrsConfig::get_http_api_listens()
 {
     std::vector<string> listens;
 
-    if (!srs_getenv("srs.http_api.listen").empty()) { // SRS_HTTP_API_LISTEN
-        return srs_strings_split(srs_getenv("srs.http_api.listen"), " ");
+    if (!srs_getenv_list("srs.http_api.listen").empty()) { // SRS_HTTP_API_LISTEN
+        return srs_getenv_list("srs.http_api.listen");
     }
 
     static string DEFAULT = "1985";
@@ -7623,8 +7633,8 @@ vector<string> SrsConfig::get_https_api_listens()
 {
     std::vector<string> listens;
 
-    if (!srs_getenv("srs.http_api.https.listen").empty()) { // SRS_HTTP_API_HTTPS_LISTEN
-        return srs_strings_split(srs_getenv("srs.http_api.https.listen"), " ");
+    if (!srs_getenv_list("srs.http_api.https.listen").empty()) { // SRS_HTTP_API_HTTPS_LISTEN
+        return srs_getenv_list("srs.http_api.https.listen");
     }
 
     if (true) {
@@ -7721,8 +7731,8 @@ vector<string> SrsConfig::get_srt_listens()
 {
     std::vector<string> listens;
 
-    if (!srs_getenv("srs.srt_server.listen").empty()) { // SRS_SRT_SERVER_LISTEN
-        return srs_strings_split(srs_getenv("srs.srt_server.listen"), " ");
+    if (!srs_getenv_list("srs.srt_server.listen").empty()) { // SRS_SRT_SERVER_LISTEN
+        return srs_getenv_list("srs.srt_server.listen");
     }
 
     static string DEFAULT = "10080";
@@ -8130,8 +8140,8 @@ vector<string> SrsConfig::get_http_stream_listens()
 {
     std::vector<string> listens;
 
-    if (!srs_getenv("srs.http_server.listen").empty()) { // SRS_HTTP_SERVER_LISTEN
-        return srs_strings_split(srs_getenv("srs.http_server.listen"), " ");
+    if (!srs_getenv_list("srs.http_server.listen").empty()) { // SRS_HTTP_SERVER_LISTEN
+        return srs_getenv_list("srs.http_server.listen");
     }
 
     static string DEFAULT = "8080";
@@ -8230,8 +8240,8 @@ vector<string> SrsConfig::get_https_stream_listens()
 {
     std::vector<string> listens;
 
-    if (!srs_getenv("srs.http_server.https.listen").empty()) { // SRS_HTTP_SERVER_HTTPS_LISTEN
-        return srs_strings_split(srs_getenv("srs.http_server.https.listen"), " ");
+    if (!srs_getenv_list("srs.http_server.https.listen").empty()) { // SRS_HTTP_SERVER_HTTPS_LISTEN
+        return srs_getenv_list("srs.http_server.https.listen");
     }
 
     static string DEFAULT = "8088";
@@ -8778,6 +8788,10 @@ int SrsConfig::get_stats_network()
 
 SrsConfDirective *SrsConfig::get_stats_disk_device()
 {
+    if (!srs_getenv_list("srs.stats.disk").empty()) {
+        SRS_OVERWRITE_BY_ENV_DIRECTIVE("srs.stats.disk"); // SRS_STATS_DISK
+    }
+
     SrsConfDirective *conf = get_stats();
     if (!conf) {
         return NULL;
@@ -8822,8 +8836,8 @@ bool SrsConfig::get_rtmps_enabled()
 
 vector<string> SrsConfig::get_rtmps_listen()
 {
-    if (!srs_getenv("srs.rtmps.listen").empty()) { // SRS_RTMPS_LISTEN
-        return srs_strings_split(srs_getenv("srs.rtmps.listen"), " ");
+    if (!srs_getenv_list("srs.rtmps.listen").empty()) { // SRS_RTMPS_LISTEN
+        return srs_getenv_list("srs.rtmps.listen");
     }
 
     std::vector<string> ports;

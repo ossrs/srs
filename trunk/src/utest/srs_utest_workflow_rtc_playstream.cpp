@@ -21,6 +21,26 @@
 #include <srs_utest_manual_app.hpp>
 #include <srs_utest_manual_mock.hpp>
 
+MockRtcPacketSenderStalled::MockRtcPacketSenderStalled()
+{
+    stalled_ = false;
+}
+
+MockRtcPacketSenderStalled::~MockRtcPacketSenderStalled()
+{
+}
+
+srs_error_t MockRtcPacketSenderStalled::do_send_packet(SrsRtpPacket *pkt)
+{
+    srs_error_t err = MockRtcPacketSender::do_send_packet(pkt);
+
+    while (stalled_) {
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    }
+
+    return err;
+}
+
 // This test is used to verify the basic workflow of the RTC play stream.
 // It's finished with the help of AI, but each step is manually designed
 // and verified. So this is not dominated by AI, but by humanbeing.
@@ -397,6 +417,63 @@ VOID TEST(BasicWorkflowRtcPlayStreamTest, PlainRetransmitsOnNackWithoutRtx)
     EXPECT_EQ(media, s.sender_.sent_packets_[1]);
 }
 
+// A publisher of a high bitrate retransmits a lost packet after RTT, when 298 newer packets were sent already. With a
+// window over that, the player gets the packet by the number of its hole, and each packet has its own number.
+VOID TEST(BasicWorkflowRtcPlayStreamTest, LateRetransmitFillsHoleInWindow)
+{
+    srs_error_t err;
+
+    MockRtcPlayStreamRtxScenario s;
+    s.config_.rtc_seq_jitter_window_ = 1000;
+    HELPER_ASSERT_SUCCESS(s.start(0, 0));
+
+    for (int seq = 5000; seq <= 5300; seq++) {
+        if (seq != 5002) {
+            HELPER_ASSERT_SUCCESS(s.push_video(seq));
+        }
+    }
+    HELPER_ASSERT_SUCCESS(s.push_video(5002));
+    HELPER_ASSERT_SUCCESS(s.push_video(5301));
+
+    std::vector<std::string> &sent = s.sender_.sent_packets_;
+    ASSERT_EQ(302, (int)sent.size());
+
+    uint16_t first = rtp_seq_of(sent[0]);
+    EXPECT_EQ((uint16_t)(first + 300), rtp_seq_of(sent[299]));
+    EXPECT_EQ((uint16_t)(first + 2), rtp_seq_of(sent[300]));
+    EXPECT_EQ((uint16_t)(first + 301), rtp_seq_of(sent[301]));
+}
+
+// The last packet of a publisher is a retransmitted one, then the stream is published again. The player must get new
+// numbers after the highest one it got, not after the retransmitted one.
+VOID TEST(BasicWorkflowRtcPlayStreamTest, RepublishAfterLateRetransmit)
+{
+    srs_error_t err;
+
+    MockRtcPlayStreamRtxScenario s;
+    HELPER_ASSERT_SUCCESS(s.start(0, 0));
+    HELPER_ASSERT_SUCCESS(s.play_stream_->source_->on_publish());
+
+    for (int seq = 5000; seq <= 5100; seq++) {
+        if (seq != 5050) {
+            HELPER_ASSERT_SUCCESS(s.push_video(seq));
+        }
+    }
+    HELPER_ASSERT_SUCCESS(s.push_video(5050));
+
+    s.play_stream_->source_->on_unpublish();
+    HELPER_ASSERT_SUCCESS(s.play_stream_->source_->on_publish());
+    HELPER_ASSERT_SUCCESS(s.push_video(5010));
+    HELPER_ASSERT_SUCCESS(s.push_video(5011));
+
+    std::vector<std::string> &sent = s.sender_.sent_packets_;
+    ASSERT_EQ(103, (int)sent.size());
+
+    uint16_t highest = rtp_seq_of(sent[99]);
+    EXPECT_EQ((uint16_t)(highest + 1), rtp_seq_of(sent[101]));
+    EXPECT_EQ((uint16_t)(highest + 2), rtp_seq_of(sent[102]));
+}
+
 #ifdef SRS_NACK_DEBUG_LOG_ENABLED
 // The simulator build logs the play side packet by packet, so RTX is verified from the log alone: the NACK a player
 // sends, with the media SSRC and the sequences, and the RTX packet that answers it, with the RTX SSRC, payload type
@@ -468,3 +545,103 @@ VOID TEST(BasicWorkflowRtcPlayStreamTest, PlainRetransmitsOnNackLogsDetail)
     EXPECT_EQ(0, log.count("NACK: resend RTX"));
 }
 #endif
+
+class CountedVideoPayload : public SrsVideoPayload
+{
+public:
+    static int alive_;
+
+public:
+    CountedVideoPayload(uint8_t pt) : SrsVideoPayload(pt, "H264", 90000)
+    {
+        alive_++;
+    }
+    virtual ~CountedVideoPayload()
+    {
+        alive_--;
+    }
+};
+
+int CountedVideoPayload::alive_ = 0;
+
+static srs_error_t push_video_of(SrsRtcSource *source, uint32_t ssrc, uint16_t seq)
+{
+    srs_error_t err = srs_success;
+
+    SrsUniquePtr<SrsRtpPacket> pkt(new SrsRtpPacket());
+    pkt->frame_type_ = SrsFrameTypeVideo;
+    pkt->header_.set_sequence(seq);
+    pkt->header_.set_timestamp(5000);
+    pkt->header_.set_ssrc(ssrc);
+
+    if ((err = source->on_rtp(pkt.get())) != srs_success) {
+        return srs_error_wrap(err, "on rtp");
+    }
+
+    srs_usleep(2 * SRS_UTIME_MILLISECONDS);
+    return err;
+}
+
+VOID TEST(BasicWorkflowRtcPlayStreamTest, RepublishWithFewerVideoTracks)
+{
+    srs_error_t err;
+
+    if (true) {
+        MockAppConfig config;
+        config.mw_msgs_ = 0;
+        MockRtcSourceManager rtc_sources;
+        MockAppStatistic stat;
+        MockRtcAsyncCallRequest request("test.vhost", "live", "stream1");
+        MockRtcAsyncTaskExecutor exec;
+        MockExpire expire;
+        MockRtcPacketSenderStalled sender;
+        MockRtcTrackDescriptionFactory tracks;
+        SrsContextId cid;
+
+        SrsUniquePtr<SrsRtcPlayStream> player(new SrsRtcPlayStream(&exec, &expire, &sender, cid));
+        player->config_ = &config;
+        player->rtc_sources_ = &rtc_sources;
+        player->stat_ = &stat;
+
+        std::map<uint32_t, SrsRtcTrackDescription *> relations = tracks.create_audio_video_tracks();
+        err = player->initialize(&request, relations);
+        for (std::map<uint32_t, SrsRtcTrackDescription *>::iterator it = relations.begin(); it != relations.end(); ++it) {
+            SrsRtcTrackDescription *desc = it->second;
+            srs_freep(desc);
+        }
+        HELPER_ASSERT_SUCCESS(err);
+
+        for (std::map<uint32_t, SrsRtcVideoSendTrack *>::iterator it = player->video_tracks_.begin(); it != player->video_tracks_.end(); ++it) {
+            SrsRtcVideoSendTrack *track = it->second;
+            srs_freep(track->track_desc_->media_);
+            track->track_desc_->media_ = new CountedVideoPayload(96);
+        }
+        ASSERT_EQ(2, CountedVideoPayload::alive_);
+
+        HELPER_ASSERT_SUCCESS(player->start());
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+
+        SrsRtcSource *source = player->source_.get();
+        HELPER_ASSERT_SUCCESS(source->on_publish());
+        sender.stalled_ = true;
+        HELPER_ASSERT_SUCCESS(push_video_of(source, tracks.screen_ssrc_, 1000));
+        ASSERT_EQ(1, (int)sender.sent_packets_.size());
+
+        source->on_unpublish();
+        const uint32_t ssrc = 200001;
+        SrsUniquePtr<SrsRtcSourceDescription> desc(new SrsRtcSourceDescription());
+        desc->video_track_descs_.push_back(tracks.create_video_track(ssrc, "video-track-2", "1"));
+        source->set_stream_desc(desc.get());
+        HELPER_ASSERT_SUCCESS(source->on_publish());
+
+        sender.stalled_ = false;
+        HELPER_ASSERT_SUCCESS(push_video_of(source, ssrc, 1000));
+        ASSERT_EQ(2, (int)sender.sent_packets_.size());
+        std::string &sent = sender.sent_packets_.at(1);
+        EXPECT_EQ(tracks.video_ssrc_, srs_rtp_fast_parse_ssrc((char *)sent.data(), (int)sent.size()));
+
+        source->on_unpublish();
+    }
+
+    EXPECT_EQ(0, CountedVideoPayload::alive_);
+}

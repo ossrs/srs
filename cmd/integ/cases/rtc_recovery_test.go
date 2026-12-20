@@ -151,7 +151,7 @@ func rtcRecovery(t *testing.T) {
 }
 
 // sharedFmp4KeysRTC are the WebRTC settings of the shared Fmp4Keys server.
-var sharedFmp4KeysRTC = server.RTC{DTLSRole: "active", StunStrictCheck: true, NoAPICandidates: true, NackPreferRTX: true}
+var sharedFmp4KeysRTC = server.RTC{DTLSRole: "active", StunStrictCheck: true, NoAPICandidates: true, NackPreferRTX: true, SeqJitterWindow: 1000}
 
 // TestRtc_PreferRtx tests nack_prefer_rtx on: SRS sends a packet a player
 // asks for again on the RTX stream (RFC 4588) when the player offers RTX,

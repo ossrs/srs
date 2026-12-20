@@ -215,28 +215,20 @@ VOID TEST(KernelUtilityTest, WhipSdpProfileLevelIdNotHexListsStreamFromSps)
     EXPECT_EQ(320, stream->height_);
 }
 
-// A Docker env with two spaces between the RTMP ports, such as
-// SRS_RTMP_LISTEN="1935  19350", gives an empty listen between them, which the config
-// check refuses by name when the server starts, rather than listening on a port 0.
-VOID TEST(KernelUtilityTest, RtmpListenEnvWithDoubleSpaceIsRefused)
+// A Docker env with two spaces between the RTMP ports, such as SRS_RTMP_LISTEN="1935  19350", listens at both ports,
+// as the listen of the config file does, and not at an empty one between them.
+VOID TEST(KernelUtilityTest, RtmpListenEnvWithDoubleSpaceListensAtBoth)
 {
     srs_error_t err = srs_success;
 
-    if (true) {
+    const char *lists[] = {"1935  19350", "1935 19350"};
+    for (int i = 0; i < (int)(sizeof(lists) / sizeof(lists[0])); i++) {
         MockSrsConfig conf;
-        SrsSetEnvConfig(conf, listen, "SRS_RTMP_LISTEN", "1935  19350");
-        err = conf.mock_parse(_MIN_OK_CONF);
-        EXPECT_EQ(ERROR_SYSTEM_CONFIG_INVALID, srs_error_code(err));
-        string desc = srs_error_desc(err);
-        EXPECT_TRUE(desc.find("rtmp.listen= is invalid") != string::npos) << desc;
-        srs_freep(err);
-    }
-
-    if (true) {
-        MockSrsConfig conf;
-        SrsSetEnvConfig(conf, listen, "SRS_RTMP_LISTEN", "1935 19350");
+        SrsSetEnvConfig(conf, listen, "SRS_RTMP_LISTEN", lists[i]);
         HELPER_EXPECT_SUCCESS(conf.mock_parse(_MIN_OK_CONF));
-        EXPECT_EQ(2, (int)conf.get_listens().size());
+
+        vector<string> listens = conf.get_listens();
+        EXPECT_STREQ("1935,19350", srs_strings_join(listens, ",").c_str()) << lists[i];
     }
 }
 

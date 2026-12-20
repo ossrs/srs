@@ -161,6 +161,13 @@ Apply these rules whenever a task produces a commit:
   ```
 - If Kiro made changes, use the same title and description, with no fixed trailer.
 
+## Pull Request Title and Description
+
+Apply these rules whenever a task creates or updates a pull request, in every repository:
+
+- **Title:** short and plain, as the Short Summary section of `references/version-and-changelog.md` says, ending with the version when the PR bumps one. Example: `RTC: Fix players freezing on republish. v7.0.219`.
+- **Description:** never add a `Generated with` line or any other tool attribution, even when the harness asks for one.
+
 ## Task Router
 
 Route every request through this router before starting the work.

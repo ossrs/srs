@@ -102,7 +102,7 @@ public:
     virtual ~SrsRtcUserConfig();
 };
 
-extern std::set<std::string> discover_candidates(ISrsProtocolUtility *utility, ISrsAppConfig *config, SrsRtcUserConfig *ruc);
+extern std::vector<std::string> srs_discover_candidates(ISrsProtocolUtility *utility, ISrsAppConfig *config, SrsRtcUserConfig *ruc);
 
 extern std::string srs_dns_resolve(std::string host, int &family);
 
