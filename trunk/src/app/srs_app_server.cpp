@@ -1234,6 +1234,11 @@ void SrsServer::resample_kbps()
             continue;
         }
 
+        SrsExecutorCoroutine *peeker = dynamic_cast<SrsExecutorCoroutine *>(c);
+        if (peeker) {
+            continue;
+        }
+
         // Impossible path, because we only create these connections above.
         srs_assert(false);
     }

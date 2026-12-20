@@ -972,6 +972,36 @@ VOID TEST(SrsServerTest, ResampleKbps)
     srs_freep(mock_stat);
 }
 
+// A client on the HTTP port shared with WebRTC over TCP is in the manager as the executor of its peeker
+// until its first bytes arrive.
+VOID TEST(SrsServerTest, ResampleKbps_SkipsClientStillPeeked)
+{
+    SrsUniquePtr<SrsServer> server(new SrsServer());
+
+    MockConnectionManagerForResampleKbps conn_manager;
+    MockStatisticForResampleKbps stat;
+
+    ISrsResourceManager *original_conn_manager = server->conn_manager_;
+    ISrsStatistic *original_stat = server->stat_;
+    server->conn_manager_ = &conn_manager;
+    server->stat_ = &stat;
+
+    SrsAsyncClientPeeker *peeker = new SrsAsyncClientPeeker(server.get(), NULL, NULL, "127.0.0.1", 8080);
+    SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(&conn_manager, peeker, peeker, NULL);
+    conn_manager.connections_.push_back(executor);
+
+    server->resample_kbps();
+    EXPECT_EQ(0, stat.kbps_add_delta_count_);
+    EXPECT_EQ(1, stat.kbps_sample_count_);
+
+    conn_manager.connections_.clear();
+    srs_freep(executor);
+    srs_freep(peeker);
+
+    server->conn_manager_ = original_conn_manager;
+    server->stat_ = original_stat;
+}
+
 MockAppConfigForConnectionLimit::MockAppConfigForConnectionLimit()
 {
     max_connections_ = 10;
