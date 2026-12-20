@@ -170,7 +170,7 @@ Issue according to the requirements.
   > 1. If you still find high latency after following the steps, how to troubleshoot? Please refer to [#2742](https://github.com/ossrs/srs/issues/2742)
 * `HLS Latency`: How to reduce the latency of HLS.
   > 1. HLS has a large delay, and it takes a long time to watch after switching content. How to reduce HLS latency? Refer to the [link](https://video.stackexchange.com/a/36923/42693).
-  > 1. How to config SRS for [HLS Latency](./docs/v6/doc/hls#hls-low-latency)
+  > 1. How to config SRS for [HLS Latency](./docs/v7/doc/hls#hls-low-latency)
 * `Benchmark`: How to benchmark and testing latency.
   > 1. How to measure and optimize live streaming latency, latency in different stages and protocols, how to improve and measure latency, refer to this [link](https://stackoverflow.com/a/70402476/17679565).
 

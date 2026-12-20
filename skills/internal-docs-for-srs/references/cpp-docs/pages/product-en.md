@@ -17,6 +17,11 @@ For detail features of SRS, please see [FEATURES](https://github.com/ossrs/srs/b
 
 Let's briefly introduce the history of SRS in reverse order.
 
+In December 2026, SRS 7.0 was released and became the latest stable version, more than two years after its development
+started. New features include RTSP playback, RTMPS, HLS fMP4, IPv6 for all protocols, and the proxy cluster, and the
+server moved to a simpler single-thread architecture. In the last months before the release, the focus was on quality:
+AI audited the C++ code for memory bugs, wrote more unit tests, and fixed the crashes and protocol errors they found.
+
 From June to December 2025, AI became a major contributor to SRS development. AI was used extensively to cleanup
 issues, review pull requests, and improve unit test coverage from 40% to 88%. AI also helped implement new features
 and enhancements. While AI is now a major contributor, the human maintainer still reviews each line of code generated
@@ -106,15 +111,39 @@ Code name: Free. Development started in 2026, currently in progress.
 
 > Code Name Story: "Free" represents the new era of open source development empowered by AI. Both freedom and free — the AI agent is not just free labor, it is like a copy of myself, or even tens of copies, all deeply understanding this project, how to deliver high-quality code, and how to serve the community. AI handles all the dirty work — the boring tasks, the documentation, the coding — and often does it better than I could, with ten times the power. We built an AI robot for the community to answer questions and help users learn this project, and we used AI to almost entirely rewrite the SRS Proxy server — its structure, its workflow — so that AI agents can comprehensively manage and maintain it. With AI I have power, and I have choice: no longer waiting for other developers to contribute, I am free to manage this project, freed from the labor of maintaining it alone. This is a fantastic, amazing new era for building and sustaining open source projects and communities.
 
-SRS 8.0 development started at 2026.
+**Proxy & Edge**
+
+- [x] Proxy Edge - The edge is now a mode of the Go proxy, and the C++ edge (`cluster.mode remote`) is removed. [#4820](https://github.com/ossrs/srs/pull/4820)
+- [x] Proxy HTTP Hooks - Check publishers and players at the proxy, before they reach the origin. [#4814](https://github.com/ossrs/srs/pull/4814)
+- [x] Bearer Authentication - Support Bearer tokens for the SRS HTTP API and the proxy API. [#4726](https://github.com/ossrs/srs/pull/4726)
+
+**WebRTC Enhancements**
+
+- [x] RTX Retransmission - Support RFC 4588 RTX to recover lost packets, enabled by `nack_prefer_rtx`. [#4746](https://github.com/ossrs/srs/pull/4746)
+- [x] Multiple Candidates - Serve clients by several addresses, such as a LAN and a public IP, or IPv4 and IPv6. [#4825](https://github.com/ossrs/srs/pull/4825)
+
+**Live Streaming**
+
+- [x] Forward Status API - Query the state of each forwarder, and restart from a keyframe after a reconnect. [#4767](https://github.com/ossrs/srs/pull/4767)
+- [x] Keep HTTP Viewers - HTTP-FLV and HTTP-TS viewers stay connected when the publisher stops, and continue when it publishes again. [#4821](https://github.com/ossrs/srs/pull/4821)
 
 **Platforms**
 
-- [x] Windows - Native Windows x64 build with MSVC, a release zip, and the same black-box tests as Linux. [#4787](https://github.com/ossrs/srs/pull/4787)
+- [x] Windows - Native Windows x64 build with MSVC, a release zip, running in the background, and the same black-box tests as Linux. [#4787](https://github.com/ossrs/srs/pull/4787), [#4793](https://github.com/ossrs/srs/pull/4793)
+
+**AI & Quality**
+
+- [x] AI Agent Skills - Shared skills for Claude Code, Codex, Kiro, and OpenClaw to develop, test, and support SRS. [#4714](https://github.com/ossrs/srs/pull/4714), [#4764](https://github.com/ossrs/srs/pull/4764)
+- [x] Black-Box Tests - A new suite of about 1,450 cases, which found more than 120 bugs, all fixed. [#4772](https://github.com/ossrs/srs/pull/4772)
+- [x] Unit Test Coverage - Raised the C++ coverage from 90.75% to 95.6%, and fixed the bugs it found. [#4791](https://github.com/ossrs/srs/pull/4791)
+- [x] Real-World Tests - Automated tests with OBS, Chrome, and SRT over a bad network. [#4780](https://github.com/ossrs/srs/pull/4780), [#4792](https://github.com/ossrs/srs/pull/4792), [#4809](https://github.com/ossrs/srs/pull/4809)
+- [x] Performance Tools - Load and profile SRS and the proxy for every protocol. [#4785](https://github.com/ossrs/srs/pull/4785)
+
+SRS 8.0 development started at 2026.
 
 ## Release 7.0
 
-Code name: Kai. Named by TOC member [Haibo Chen](https://github.com/duiniuluantanqin). Development started August 2024, planned for release by the end of 2026.
+Code name: Kai. Named by TOC member [Haibo Chen](https://github.com/duiniuluantanqin). Development started August 2024. Released on December 20, 2026, now the latest stable version.
 
 > Code Name Story: I am Haibo Chen, a core maintainer of SRS and a TOC member. The code name Kai is inspired by my son Chen Kaiqi's name. As a father, I aim to set a good example by doing meaningful and interesting work. I appreciate the support and collaboration from everyone in the community, making it more vibrant and warm. This upgrade aims to provide users with more powerful features and a smoother experience, laying a strong foundation for SRS's future.
 
@@ -165,11 +194,11 @@ Code name: Kai. Named by TOC member [Haibo Chen](https://github.com/duiniuluanta
 - [x] GB28181 Changes - Removed embedded SIP server, enforce external SIP usage. [#4466](https://github.com/ossrs/srs/pull/4466)
 - [x] RTMP Config Section - Moved RTMP configs to rtmp{} section. [#4454](https://github.com/ossrs/srs/pull/4454)
 
-SRS 7.0 development started at 2024.08.
+SRS 7.0 development started at 2024.08. It was released at 2026.12, see [7.0-r0](https://github.com/ossrs/srs/releases/tag/v7.0-r0).
 
 ## Release 6.0
 
-Development codename: Hang. Named by TOC [John](https://github.com/xiaozhihong). Released on December 3, 2024, now the stable version replacing SRS 5.0.
+Development codename: Hang. Named by TOC [John](https://github.com/xiaozhihong). Released on December 3, 2025, replacing SRS 5.0. It is still a stable version, but SRS 7.0 is the latest.
 
 > Note: The development codename Hang is named by TOC [John](https://github.com/xiaozhihong), and the specific meaning
 > is left for everyone to appreciate and ponder.
@@ -209,7 +238,7 @@ Development codename: Hang. Named by TOC [John](https://github.com/xiaozhihong).
 - [x] Smart pointers (SrsUniquePtr and SrsSharedPtr) - Improved memory management and fixed multiple memory leak issues. [#4089](https://github.com/ossrs/srs/pull/4089), [#4109](https://github.com/ossrs/srs/pull/4109)
 - [x] GB28181 protocol - Support for external SIP servers. [#4101](https://github.com/ossrs/srs/pull/4101), [srs-sip](https://github.com/ossrs/srs-sip)
 
-SRS 6.0 was released at 2024.12, see [6.0-r0](https://github.com/ossrs/srs/releases/tag/v6.0-r0).
+SRS 6.0 was released at 2025.12, see [6.0-r0](https://github.com/ossrs/srs/releases/tag/v6.0-r0).
 
 # Release 5.0
 

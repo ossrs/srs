@@ -7,7 +7,7 @@ hide_table_of_contents: false
 
 # Introduction
 
-> Remark: SRS6 is developing and not stable.
+> Remark: SRS 7 is the latest stable version. SRS 8 is in development and not stable.
 
 SRS is a open-source ([MIT Licensed](../../../license)), simple, high-efficiency, real-time video server supporting RTMP, 
 WebRTC, HLS, HTTP-FLV, SRT, MPEG-DASH, and GB28181. SRS media server works with clients like [FFmpeg](https://ffmpeg.org),
@@ -107,15 +107,15 @@ the development version.
 
 SRS has branches based on versions, such as:
 
-* [develop](https://github.com/ossrs/srs/tree/develop) SRS 6.0, development branch, unstable, but with the most new features.
-* [5.0release](https://github.com/ossrs/srs/tree/5.0release#releases) SRS 5.0, currently stable, depending on the branch's status.
-* [4.0release](https://github.com/ossrs/srs/tree/4.0release#releases) SRS 4.0, currently the stable branch, and will become more stable over time.
+* [develop](https://github.com/ossrs/srs/tree/develop) SRS 8.0, development branch, unstable, but with the most new features.
+* [7.0release](https://github.com/ossrs/srs/tree/7.0release#releases) SRS 7.0, the latest stable version.
+* [6.0release](https://github.com/ossrs/srs/tree/6.0release#releases) SRS 6.0, the previous version, also stable.
 
-To determine if a branch is stable, check the Releases tag, such as [SRS 4.0](https://github.com/ossrs/srs/tree/4.0release#releases):
+To determine if a branch is stable, check the Releases tag, such as [SRS 7.0](https://github.com/ossrs/srs/tree/7.0release#releases):
 
-* 2022-06-11, Release v4.0-r0, this is a stable release version.
-* 2021-12-01, Release v4.0-b0, this is a relatively stable beta version, also known as a public test version.
-* 2021-11-15, Release v4.0.198, this version is an unstable development version.
+* 2026-12-20, Release v7.0-r0, this is a stable release version.
+* 2026-11-22, Release v7.0-b0, this is a relatively stable beta version, also known as a public test version.
+* 2026-08-12, Release v7.0-d0, this version is an unstable development version.
 
 > Note: In addition to beta versions, there are alpha versions, such as `v5.0-a0`, which are less stable internal 
 > test versions compared to beta.
