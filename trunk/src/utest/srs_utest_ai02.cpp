@@ -2733,3 +2733,14 @@ VOID TEST(ConfigEnvTest, ListTakesAnyWhitespace)
         EXPECT_STREQ(not_set.c_str(), mock_list_setting(conf, envs[i]).c_str()) << "blank";
     }
 }
+
+VOID TEST(ConfigEnvTest, BlankStatsDiskKeepsConfigFile)
+{
+    srs_error_t err;
+
+    MockSrsConfig conf;
+    HELPER_ASSERT_SUCCESS(conf.mock_parse("rtmp{listen 1935;} stats{disk sda sdb;}"));
+
+    SrsSetEnvConfig(conf, disk, "SRS_STATS_DISK", " \n");
+    EXPECT_STREQ("sda,sdb", mock_join_args(conf.get_stats_disk_device()).c_str());
+}

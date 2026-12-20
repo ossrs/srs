@@ -1941,7 +1941,7 @@ void SrsConfig::print_help(char **argv)
         "      SRS_RTC_SERVER_TCP_ENABLED=off                Enable WebRTC over TCP.\n"
         "      SRS_RTC_SERVER_TCP_LISTEN=8000                WebRTC TCP listen [ip:]port.\n"
         "      SRS_RTC_SERVER_PROTOCOL=udp                   Candidates to answer: udp, tcp or all.\n"
-        "      SRS_RTC_SERVER_CANDIDATE=*                    IP for clients to connect, * to detect, $NAME to read env NAME.\n"
+        "      SRS_RTC_SERVER_CANDIDATE=*                    IPs for clients to connect, split by space, * to detect.\n"
         "      SRS_RTC_SERVER_USE_AUTO_DETECT_NETWORK_IP=on  Detect the IP when the candidate is *.\n"
         "      SRS_RTC_SERVER_IP_FAMILY=ipv4                 Detected IPs: ipv4, ipv6 or all.\n"
         "      SRS_RTC_SERVER_API_AS_CANDIDATES=on           Also use the host of the API request as a candidate.\n"
@@ -8777,7 +8777,9 @@ int SrsConfig::get_stats_network()
 
 SrsConfDirective *SrsConfig::get_stats_disk_device()
 {
-    SRS_OVERWRITE_BY_ENV_DIRECTIVE("srs.stats.disk"); // SRS_STATS_DISK
+    if (!srs_getenv_list("srs.stats.disk").empty()) {
+        SRS_OVERWRITE_BY_ENV_DIRECTIVE("srs.stats.disk"); // SRS_STATS_DISK
+    }
 
     SrsConfDirective *conf = get_stats();
     if (!conf) {
