@@ -2554,8 +2554,8 @@ srs_error_t SrsRtcConnection::generate_local_sdp(SrsRtcUserConfig *ruc, SrsSdp &
         string protocol = config_->get_rtc_server_protocol();
 
         SrsUniquePtr<ISrsProtocolUtility> utility(app_factory_->create_protocol_utility());
-        set<string> candidates = discover_candidates(utility.get(), config_, ruc);
-        for (set<string>::iterator it = candidates.begin(); it != candidates.end(); ++it) {
+        vector<string> candidates = srs_discover_candidates(utility.get(), config_, ruc);
+        for (vector<string>::iterator it = candidates.begin(); it != candidates.end(); ++it) {
             string hostname;
             int uport = udp_port;
             srs_net_split_hostport(*it, hostname, uport);
@@ -2572,9 +2572,8 @@ srs_error_t SrsRtcConnection::generate_local_sdp(SrsRtcUserConfig *ruc, SrsSdp &
             }
         }
 
-        vector<string> v = vector<string>(candidates.begin(), candidates.end());
         srs_trace("RTC: Use candidates %s, protocol=%s, tcp_port=%d, udp_port=%d",
-                  srs_strings_join(v, ", ").c_str(), protocol.c_str(), tcp_port, udp_port);
+                  srs_strings_join(candidates, ", ").c_str(), protocol.c_str(), tcp_port, udp_port);
     }
 
     local_sdp.session_negotiate_ = local_sdp.session_config_;

@@ -7,6 +7,7 @@
 #include <srs_app_rtc_server.hpp>
 
 
+#include <algorithm>
 #include <set>
 using namespace std;
 
@@ -225,70 +226,88 @@ srs_error_t api_server_as_candidates(ISrsAppConfig *config, string api, set<stri
     return err;
 }
 
-set<string> discover_candidates(ISrsProtocolUtility *utility, ISrsAppConfig *config, SrsRtcUserConfig *ruc)
+static void srs_append_candidate(vector<string> &candidates, const string &ip)
+{
+    if (std::find(candidates.begin(), candidates.end(), ip) == candidates.end()) {
+        candidates.push_back(ip);
+    }
+}
+
+static void srs_detect_candidates(ISrsProtocolUtility *utility, ISrsAppConfig *config, set<string> &candidate_ips)
+{
+    if (!config->get_use_auto_detect_network_ip()) {
+        return;
+    }
+
+    vector<SrsIPAddress *> &ips = utility->local_ips();
+    string family = config->get_rtc_server_ip_family();
+    for (int i = 0; i < (int)ips.size(); ++i) {
+        SrsIPAddress *ip = ips[i];
+        if (ip->is_loopback_) {
+            continue;
+        }
+
+        if (family == "ipv4" && !ip->is_ipv4_) {
+            continue;
+        }
+        if (family == "ipv6" && ip->is_ipv4_) {
+            continue;
+        }
+
+        candidate_ips.insert(ip->ip_);
+        srs_trace("Best matched ip=%s, ifname=%s", ip->ip_.c_str(), ip->ifname_.c_str());
+    }
+}
+
+vector<string> srs_discover_candidates(ISrsProtocolUtility *utility, ISrsAppConfig *config, SrsRtcUserConfig *ruc)
 {
     srs_error_t err = srs_success;
 
-    set<string> candidate_ips;
+    // Some clients, such as the WHIP muxer of FFmpeg, only use the first candidate.
+    vector<string> candidates;
     if (!ruc->eip_.empty()) {
-        candidate_ips.insert(ruc->eip_);
+        srs_append_candidate(candidates, ruc->eip_);
     }
 
-    if ((err = api_server_as_candidates(config, ruc->req_->host_, candidate_ips)) != srs_success) {
+    bool configured = false;
+    vector<string> entries = config->get_rtc_server_candidates();
+    for (int i = 0; i < (int)entries.size(); ++i) {
+        string entry = entries.at(i);
+
+        // Strip the brackets of IPv6 address, for example [2001:db8:1001::2].
+        if (entry.length() >= 2 && entry.at(0) == '[' && entry.at(entry.length() - 1) == ']') {
+            entry = entry.substr(1, entry.length() - 2);
+        }
+
+        if (entry.empty() || entry == "*" || entry == SRS_CONSTS_LOOPBACK || entry == SRS_CONSTS_LOOPBACK6) {
+            continue;
+        }
+
+        srs_append_candidate(candidates, entry);
+        configured = true;
+    }
+
+    set<string> others;
+    if ((err = api_server_as_candidates(config, ruc->req_->host_, others)) != srs_success) {
         srs_warn("ignore discovering ip from api %s, err %s", ruc->req_->host_.c_str(), srs_error_summary(err).c_str());
         srs_freep(err);
     }
 
-    // Support multiple candidates separated by space, for example "192.168.1.10 2001:db8:1001::2".
-    string candidate = config->get_rtc_server_candidates();
-    vector<string> candidates = srs_strings_split(candidate, " ");
-    int nb_exposed = 0;
-    for (int i = 0; i < (int)candidates.size(); i++) {
-        string ip = candidates.at(i);
-
-        // Strip the brackets of IPv6 address, for example [2001:db8:1001::2].
-        if (ip.length() >= 2 && ip.at(0) == '[' && ip.at(ip.length() - 1) == ']') {
-            ip = ip.substr(1, ip.length() - 2);
-        }
-
-        if (ip.empty() || ip == "*" || ip == "0.0.0.0") {
-            continue;
-        }
-
-        candidate_ips.insert(ip);
-        nb_exposed++;
+    if (!configured) {
+        srs_detect_candidates(utility, config, others);
     }
-    if (nb_exposed > 0) {
-        return candidate_ips;
+
+    for (set<string>::iterator it = others.begin(); it != others.end(); ++it) {
+        srs_append_candidate(candidates, *it);
+    }
+
+    if (!candidates.empty()) {
+        return candidates;
     }
 
     vector<SrsIPAddress *> &ips = utility->local_ips();
     if (ips.empty()) {
-        return candidate_ips;
-    }
-
-    if (config->get_use_auto_detect_network_ip()) {
-        string family = config->get_rtc_server_ip_family();
-        for (int i = 0; i < (int)ips.size(); ++i) {
-            SrsIPAddress *ip = ips[i];
-            if (ip->is_loopback_) {
-                continue;
-            }
-
-            if (family == "ipv4" && !ip->is_ipv4_) {
-                continue;
-            }
-            if (family == "ipv6" && ip->is_ipv4_) {
-                continue;
-            }
-
-            candidate_ips.insert(ip->ip_);
-            srs_trace("Best matched ip=%s, ifname=%s", ip->ip_.c_str(), ip->ifname_.c_str());
-        }
-    }
-
-    if (!candidate_ips.empty()) {
-        return candidate_ips;
+        return candidates;
     }
 
     for (int i = 0; i < (int)ips.size(); ++i) {
@@ -297,19 +316,15 @@ set<string> discover_candidates(ISrsProtocolUtility *utility, ISrsAppConfig *con
             continue;
         }
 
-        candidate_ips.insert(ip->ip_);
+        candidates.push_back(ip->ip_);
         srs_trace("No best matched, use first ip=%s, ifname=%s", ip->ip_.c_str(), ip->ifname_.c_str());
-        return candidate_ips;
+        return candidates;
     }
 
-    if (candidate_ips.empty()) {
-        SrsIPAddress *ip = ips[0];
-        candidate_ips.insert(ip->ip_);
-        srs_warn("No best matched, use first ip=%s, ifname=%s", ip->ip_.c_str(), ip->ifname_.c_str());
-        return candidate_ips;
-    }
-
-    return candidate_ips;
+    SrsIPAddress *ip = ips[0];
+    candidates.push_back(ip->ip_);
+    srs_warn("No best matched, use first ip=%s, ifname=%s", ip->ip_.c_str(), ip->ifname_.c_str());
+    return candidates;
 }
 
 SrsRtcUserConfig::SrsRtcUserConfig()

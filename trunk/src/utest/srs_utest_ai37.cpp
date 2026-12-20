@@ -34,7 +34,7 @@ using namespace std;
 extern std::vector<SrsIPAddress *> _srs_system_ips;
 extern std::string _srs_public_internet_address;
 extern std::string _srs_system_hostname;
-extern std::set<std::string> discover_candidates(ISrsProtocolUtility *utility, ISrsAppConfig *config, SrsRtcUserConfig *ruc);
+extern std::vector<std::string> srs_discover_candidates(ISrsProtocolUtility *utility, ISrsAppConfig *config, SrsRtcUserConfig *ruc);
 extern srs_error_t api_server_as_candidates(ISrsAppConfig *config, std::string api, std::set<std::string> &candidate_ips);
 
 MockDtlsCallbackForHandshake::MockDtlsCallbackForHandshake()
@@ -1358,7 +1358,8 @@ VOID TEST(RtcServerTest, DiscoverCandidatesWithoutBestMatch)
         utility.add_ip("192.168.1.100", "eth0", true, false, false);
         utility.add_ip("10.0.0.1", "eth1", true, false, false);
 
-        set<string> candidates = discover_candidates(&utility, &config, &ruc);
+        vector<string> discovered = srs_discover_candidates(&utility, &config, &ruc);
+        set<string> candidates(discovered.begin(), discovered.end());
         ASSERT_EQ(1, (int)candidates.size());
         EXPECT_STREQ("192.168.1.100", candidates.begin()->c_str());
     }
@@ -1368,7 +1369,8 @@ VOID TEST(RtcServerTest, DiscoverCandidatesWithoutBestMatch)
         utility.add_ip("fe80::1", "eth0", false, false, false);
         utility.add_ip("fe80::2", "eth1", false, false, false);
 
-        set<string> candidates = discover_candidates(&utility, &config, &ruc);
+        vector<string> discovered = srs_discover_candidates(&utility, &config, &ruc);
+        set<string> candidates(discovered.begin(), discovered.end());
         ASSERT_EQ(1, (int)candidates.size());
         EXPECT_STREQ("fe80::1", candidates.begin()->c_str());
     }

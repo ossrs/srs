@@ -126,6 +126,8 @@ What an instance isolates, and why each part matters:
 - **OS isolation**: `CFFIXED_USER_HOME` on macOS and `XDG_CONFIG_HOME` on Linux select the private
   config. On Windows the instance runs OBS with `--portable` from its own `bin`, `data` and `obs-plugins`
   junctions to the install, so its config is `<id>\config\obs-studio`.
+- **macOS permissions**: an instance does not inherit the terminal's permissions, so it does not
+  listen to the user's keyboard, nor capture the display, unless OBS itself has Input Monitoring or Screen Recording.
 - **Windows desktop**: `launch` and `quit` run OBS and `taskkill` through scheduled tasks on the
   logged-in desktop, so they work over SSH; a user must be logged in.
 - **Websocket port and password**: allocated under a lock, skipping used ports, and saved in the

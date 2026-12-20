@@ -551,7 +551,7 @@ public:
     virtual bool get_api_as_candidates() { return api_as_candidates_; }
     virtual bool get_resolve_api_domain() { return resolve_api_domain_; }
     virtual bool get_keep_api_domain() { return keep_api_domain_; }
-    virtual std::string get_rtc_server_candidates() { return "*"; }
+    virtual std::vector<std::string> get_rtc_server_candidates() { return std::vector<std::string>(1, "*"); }
     virtual bool get_use_auto_detect_network_ip() { return true; }
     virtual std::string get_rtc_server_ip_family() { return "ipv4"; }
     virtual bool get_rtsp_server_enabled() { return false; }

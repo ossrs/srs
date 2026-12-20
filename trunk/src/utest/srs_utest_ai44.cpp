@@ -3985,6 +3985,122 @@ VOID TEST(AppRtcConnTest, AnswerCandidatesOfConfiguredList)
     EXPECT_EQ(3, (int)ips.size());
 }
 
+// The addresses that a WHIP publisher gets in the candidate lines of the answer, joined by comma.
+static std::string rtc_conn_utest_answer_addresses(RtcConnUtestServer *server, std::string eip = "")
+{
+    srs_error_t err = srs_success;
+
+    RtcConnUtestClient publisher(server);
+    publisher.ruc_.eip_ = eip;
+    if ((err = publisher.publish(rtc_conn_utest_offer("0 1", rtc_conn_utest_opus_publisher() + rtc_conn_utest_h264_publisher()))) != srs_success) {
+        std::string summary = srs_error_summary(err);
+        srs_freep(err);
+        return summary;
+    }
+
+    if (publisher.answer_.media_descs_.empty()) {
+        return "no media";
+    }
+
+    std::vector<std::string> ips;
+    std::vector<SrsCandidate> &candidates = publisher.answer_.media_descs_[0].candidates_;
+    for (int i = 0; i < (int)candidates.size(); i++) {
+        ips.push_back(candidates[i].ip_);
+    }
+    return srs_strings_join(ips, ",");
+}
+
+// An operator sets the list by SRS_RTC_SERVER_CANDIDATE, where each entry may be an IP or $ENV, as in the config file.
+VOID TEST(AppRtcConnTest, AnswerCandidatesOfEnvList)
+{
+    srs_error_t err;
+
+    const char *lists[] = {"203.0.113.10 $UTEST_CANDIDATE_B", "$UTEST_CANDIDATE_A $UTEST_CANDIDATE_B",
+                           "$UTEST_CANDIDATE_NOT_SET $UTEST_CANDIDATE_A $UTEST_CANDIDATE_B"};
+    for (int i = 0; i < (int)(sizeof(lists) / sizeof(lists[0])); i++) {
+        RtcConnUtestServer server;
+        HELPER_ASSERT_SUCCESS(server.initialize("rtc_server { enabled on; listen 8000; }"));
+
+        SrsSetEnvConfig(server.conf_, a, "UTEST_CANDIDATE_A", "203.0.113.10");
+        SrsSetEnvConfig(server.conf_, b, "UTEST_CANDIDATE_B", "198.51.100.20");
+        SrsSetEnvConfig(server.conf_, list, "SRS_RTC_SERVER_CANDIDATE", lists[i]);
+
+        EXPECT_STREQ("203.0.113.10,198.51.100.20", rtc_conn_utest_answer_addresses(&server).c_str()) << lists[i];
+    }
+}
+
+// When no variable of SRS_RTC_SERVER_CANDIDATE is set, the candidate of the config file is used.
+VOID TEST(AppRtcConnTest, AnswerCandidatesOfEnvListNotSet)
+{
+    srs_error_t err;
+
+    const char *lists[] = {"$UTEST_CANDIDATE_NOT_SET", "$UTEST_CANDIDATE_NOT_SET $UTEST_CANDIDATE_NOT_SET2"};
+    for (int i = 0; i < (int)(sizeof(lists) / sizeof(lists[0])); i++) {
+        RtcConnUtestServer server;
+        HELPER_ASSERT_SUCCESS(server.initialize("rtc_server { enabled on; listen 8000; candidate 203.0.113.10; }"));
+        SrsSetEnvConfig(server.conf_, list, "SRS_RTC_SERVER_CANDIDATE", lists[i]);
+
+        EXPECT_STREQ("203.0.113.10", rtc_conn_utest_answer_addresses(&server).c_str()) << lists[i];
+    }
+}
+
+// CANDIDATE=$(ifconfig eth0|grep 'inet '|awk '{print $2}') has one address per line when the interface has several.
+VOID TEST(AppRtcConnTest, AnswerCandidatesOfOnePerLine)
+{
+    srs_error_t err;
+
+    if (true) {
+        RtcConnUtestServer server;
+        HELPER_ASSERT_SUCCESS(server.initialize("rtc_server { enabled on; listen 8000; candidate $UTEST_CANDIDATE_A; }"));
+        SrsSetEnvConfig(server.conf_, a, "UTEST_CANDIDATE_A", "203.0.113.10\n198.51.100.20");
+
+        EXPECT_STREQ("203.0.113.10,198.51.100.20", rtc_conn_utest_answer_addresses(&server).c_str());
+    }
+
+    if (true) {
+        RtcConnUtestServer server;
+        HELPER_ASSERT_SUCCESS(server.initialize("rtc_server { enabled on; listen 8000; }"));
+        SrsSetEnvConfig(server.conf_, list, "SRS_RTC_SERVER_CANDIDATE", "203.0.113.10\r\n198.51.100.20\t192.0.2.30");
+
+        EXPECT_STREQ("203.0.113.10,198.51.100.20,192.0.2.30", rtc_conn_utest_answer_addresses(&server).c_str());
+    }
+}
+
+// The IPv6 any-address, written as in the listen directive, is not an address to connect to, so SRS detects the IP.
+VOID TEST(AppRtcConnTest, AnswerCandidatesOfIPv6AnyAddress)
+{
+    srs_error_t err;
+
+    std::string detected;
+    if (true) {
+        RtcConnUtestServer server;
+        HELPER_ASSERT_SUCCESS(server.initialize("rtc_server { enabled on; listen 8000; candidate *; }"));
+        detected = rtc_conn_utest_answer_addresses(&server);
+    }
+
+    const char *lists[] = {"* [::]", "0.0.0.0 ::", "[::]"};
+    for (int i = 0; i < (int)(sizeof(lists) / sizeof(lists[0])); i++) {
+        RtcConnUtestServer server;
+        HELPER_ASSERT_SUCCESS(server.initialize(std::string("rtc_server { enabled on; listen 8000; candidate ") + lists[i] + "; }"));
+
+        EXPECT_STREQ(detected.c_str(), rtc_conn_utest_answer_addresses(&server).c_str()) << lists[i];
+    }
+}
+
+// FFmpeg's WHIP publisher only tries the first candidate of the answer, so the answer keeps the order of the operator,
+// after the eip of the client. An address given twice is one candidate.
+VOID TEST(AppRtcConnTest, AnswerCandidatesKeepOrder)
+{
+    srs_error_t err;
+
+    RtcConnUtestServer server;
+    HELPER_ASSERT_SUCCESS(server.initialize("rtc_server { enabled on; listen 8000; candidate 203.0.113.10 10.0.0.5 203.0.113.10 [2001:db8::1]; }"));
+
+    EXPECT_STREQ("203.0.113.10,10.0.0.5,2001:db8::1", rtc_conn_utest_answer_addresses(&server).c_str());
+    EXPECT_STREQ("198.51.100.20,203.0.113.10,10.0.0.5,2001:db8::1", rtc_conn_utest_answer_addresses(&server, "198.51.100.20").c_str());
+    EXPECT_STREQ("10.0.0.5,203.0.113.10,2001:db8::1", rtc_conn_utest_answer_addresses(&server, "10.0.0.5").c_str());
+}
+
 // A publisher's packet as the source gives it to each player, by default of the publisher's video SSRC 2001 and payload
 // type 106.
 static SrsRtpPacket *rtc_conn_utest_source_packet(uint16_t seq, uint32_t ssrc = 2001, uint8_t pt = 106, bool audio = false)

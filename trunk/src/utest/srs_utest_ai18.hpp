@@ -241,7 +241,7 @@ public:
 // Note: MockProtocolUtility has been merged into MockProtocolUtility
 // in srs_utest_manual_mock.hpp. Use MockProtocolUtility instead.
 
-// Mock ISrsAppConfig for testing discover_candidates
+// Mock ISrsAppConfig for testing srs_discover_candidates
 class MockAppConfigForDiscoverCandidates : public MockAppConfig
 {
 public:
@@ -252,7 +252,7 @@ public:
 public:
     MockAppConfigForDiscoverCandidates();
     virtual ~MockAppConfigForDiscoverCandidates();
-    virtual std::string get_rtc_server_candidates();
+    virtual std::vector<std::string> get_rtc_server_candidates();
     virtual bool get_use_auto_detect_network_ip();
     virtual std::string get_rtc_server_ip_family();
 };

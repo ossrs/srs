@@ -2959,7 +2959,7 @@ VOID TEST(ApiServerAsCandidatesTest, MajorUseScenario)
 // Note: MockProtocolUtility has been merged into MockProtocolUtility
 // in srs_utest_manual_mock.hpp/cpp. All usages below now use MockProtocolUtility.
 
-// Mock ISrsAppConfig for discover_candidates implementation
+// Mock ISrsAppConfig for srs_discover_candidates implementation
 MockAppConfigForDiscoverCandidates::MockAppConfigForDiscoverCandidates()
 {
     rtc_server_candidates_ = "*";
@@ -2974,9 +2974,9 @@ MockAppConfigForDiscoverCandidates::~MockAppConfigForDiscoverCandidates()
 {
 }
 
-string MockAppConfigForDiscoverCandidates::get_rtc_server_candidates()
+vector<string> MockAppConfigForDiscoverCandidates::get_rtc_server_candidates()
 {
-    return rtc_server_candidates_;
+    return srs_strings_split(rtc_server_candidates_, " ");
 }
 
 bool MockAppConfigForDiscoverCandidates::get_use_auto_detect_network_ip()
@@ -3009,7 +3009,8 @@ VOID TEST(RtcServerTest, DiscoverCandidates_AutoDetectIPv4)
     ruc->req_->host_ = "example.com";
 
     // Test: Auto-detect should return non-loopback IPv4 addresses
-    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    vector<string> discovered = srs_discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    set<string> candidates(discovered.begin(), discovered.end());
 
     EXPECT_EQ(candidates.size(), 2);
     EXPECT_TRUE(candidates.find("192.168.1.100") != candidates.end());
@@ -3027,7 +3028,8 @@ VOID TEST(RtcServerTest, DiscoverCandidates_HostInterfaces)
     SrsUniquePtr<SrsRtcUserConfig> ruc(new SrsRtcUserConfig());
     ruc->req_->host_ = "example.com";
 
-    set<string> candidates = discover_candidates(utility.get(), mock_config.get(), ruc.get());
+    vector<string> discovered = srs_discover_candidates(utility.get(), mock_config.get(), ruc.get());
+    set<string> candidates(discovered.begin(), discovered.end());
     ASSERT_FALSE(candidates.empty());
 
     for (set<string>::iterator it = candidates.begin(); it != candidates.end(); ++it) {
@@ -3061,7 +3063,8 @@ VOID TEST(RtcServerTest, DiscoverCandidates_ExplicitCandidate)
     ruc->req_->host_ = "example.com";
 
     // Test: Explicit candidate should override auto-detection
-    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    vector<string> discovered = srs_discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    set<string> candidates(discovered.begin(), discovered.end());
 
     EXPECT_EQ(candidates.size(), 1);
     EXPECT_TRUE(candidates.find("203.0.113.10") != candidates.end());
@@ -3084,7 +3087,8 @@ VOID TEST(RtcServerTest, DiscoverCandidates_EipOverride)
     ruc->eip_ = "198.51.100.20"; // user-specified external IP
 
     // Test: User-specified eip should be included in candidates
-    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    vector<string> discovered = srs_discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    set<string> candidates(discovered.begin(), discovered.end());
 
     EXPECT_TRUE(candidates.find("198.51.100.20") != candidates.end());
     EXPECT_TRUE(candidates.find("192.168.1.100") != candidates.end());
@@ -3106,7 +3110,8 @@ VOID TEST(RtcServerTest, DiscoverCandidates_ExplicitMultipleCandidates)
     ruc->req_->host_ = "example.com";
 
     // Test: All explicit candidates should be returned, auto-detection skipped
-    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    vector<string> discovered = srs_discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    set<string> candidates(discovered.begin(), discovered.end());
 
     EXPECT_EQ(candidates.size(), 2);
     EXPECT_TRUE(candidates.find("203.0.113.10") != candidates.end());
@@ -3130,7 +3135,8 @@ VOID TEST(RtcServerTest, DiscoverCandidates_ExplicitIPv6WithBrackets)
     ruc->req_->host_ = "example.com";
 
     // Test: The brackets of IPv6 candidate should be stripped
-    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    vector<string> discovered = srs_discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    set<string> candidates(discovered.begin(), discovered.end());
 
     EXPECT_EQ(candidates.size(), 1);
     EXPECT_TRUE(candidates.find("2001:db8:1001::2") != candidates.end());
@@ -3152,7 +3158,8 @@ VOID TEST(RtcServerTest, DiscoverCandidates_MixedWildcardAndExplicit)
     ruc->req_->host_ = "example.com";
 
     // Test: The explicit candidate wins, wildcard is ignored without auto-detection
-    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    vector<string> discovered = srs_discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    set<string> candidates(discovered.begin(), discovered.end());
 
     EXPECT_EQ(candidates.size(), 1);
     EXPECT_TRUE(candidates.find("203.0.113.10") != candidates.end());
@@ -3175,7 +3182,8 @@ VOID TEST(RtcServerTest, DiscoverCandidates_AllWildcardsFallBackToAutoDetect)
     ruc->req_->host_ = "example.com";
 
     // Test: No explicit candidate, so fall back to auto-detection
-    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    vector<string> discovered = srs_discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    set<string> candidates(discovered.begin(), discovered.end());
 
     EXPECT_EQ(candidates.size(), 1);
     EXPECT_TRUE(candidates.find("192.168.1.100") != candidates.end());
@@ -3197,7 +3205,8 @@ VOID TEST(RtcServerTest, DiscoverCandidates_EmptyEntriesIgnored)
     ruc->req_->host_ = "example.com";
 
     // Test: The empty entries are ignored, the candidates are used without auto-detection
-    set<string> candidates = discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    vector<string> discovered = srs_discover_candidates(mock_utility.get(), mock_config.get(), ruc.get());
+    set<string> candidates(discovered.begin(), discovered.end());
 
     EXPECT_EQ(candidates.size(), 2);
     EXPECT_TRUE(candidates.find("203.0.113.10") != candidates.end());

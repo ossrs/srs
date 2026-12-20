@@ -4018,28 +4018,32 @@ VOID TEST(ConfigRtcServerTest, CheckRtcServerCandidates)
     if (true) {
         MockSrsConfig conf;
         HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF));
-        EXPECT_STREQ("*", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(1, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("*", conf.get_rtc_server_candidates().at(0).c_str());
     }
 
     // Test default value when rtc_server section exists but no candidate directive
     if (true) {
         MockSrsConfig conf;
         HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "rtc_server{enabled on;}"));
-        EXPECT_STREQ("*", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(1, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("*", conf.get_rtc_server_candidates().at(0).c_str());
     }
 
     // Test explicit candidate value
     if (true) {
         MockSrsConfig conf;
         HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "rtc_server{candidate 192.168.1.100;}"));
-        EXPECT_STREQ("192.168.1.100", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(1, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("192.168.1.100", conf.get_rtc_server_candidates().at(0).c_str());
     }
 
     // Test empty candidate value
     if (true) {
         MockSrsConfig conf;
         HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "rtc_server{candidate;}"));
-        EXPECT_STREQ("*", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(1, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("*", conf.get_rtc_server_candidates().at(0).c_str());
     }
 
     // Test environment variable reference with actual env var set
@@ -4048,14 +4052,16 @@ VOID TEST(ConfigRtcServerTest, CheckRtcServerCandidates)
         HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "rtc_server{candidate $MY_CANDIDATE;}"));
 
         SrsSetEnvConfig(conf, my_candidate, "MY_CANDIDATE", "10.0.0.1");
-        EXPECT_STREQ("10.0.0.1", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(1, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("10.0.0.1", conf.get_rtc_server_candidates().at(0).c_str());
     }
 
     // Test environment variable reference without env var set (should return default)
     if (true) {
         MockSrsConfig conf;
         HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "rtc_server{candidate $UNSET_VAR;}"));
-        EXPECT_STREQ("*", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(1, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("*", conf.get_rtc_server_candidates().at(0).c_str());
     }
 
     // Test environment variable override
@@ -4064,15 +4070,18 @@ VOID TEST(ConfigRtcServerTest, CheckRtcServerCandidates)
         HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "rtc_server{candidate 192.168.1.100;}"));
 
         SrsSetEnvConfig(conf, rtc_candidate, "SRS_RTC_SERVER_CANDIDATE", "10.0.0.2");
-        EXPECT_STREQ("10.0.0.2", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(1, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("10.0.0.2", conf.get_rtc_server_candidates().at(0).c_str());
     }
 
-    // Test multiple candidates in one directive, joined by space
+    // Test multiple candidates in one directive
     if (true) {
         MockSrsConfig conf;
         HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "rtc_server{candidate 192.168.1.100 2001:db8::1;}"));
 
-        EXPECT_STREQ("192.168.1.100 2001:db8::1", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(2, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("192.168.1.100", conf.get_rtc_server_candidates().at(0).c_str());
+        EXPECT_STREQ("2001:db8::1", conf.get_rtc_server_candidates().at(1).c_str());
     }
 
     // Test multiple candidates, each one may be an environment variable
@@ -4082,7 +4091,9 @@ VOID TEST(ConfigRtcServerTest, CheckRtcServerCandidates)
 
         SrsSetEnvConfig(conf, my_candidate, "MY_CANDIDATE", "10.0.0.1");
         SrsSetEnvConfig(conf, candidate_b, "CANDIDATE_B", "10.0.0.2");
-        EXPECT_STREQ("10.0.0.1 10.0.0.2", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(2, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("10.0.0.1", conf.get_rtc_server_candidates().at(0).c_str());
+        EXPECT_STREQ("10.0.0.2", conf.get_rtc_server_candidates().at(1).c_str());
     }
 
     // Test multiple candidates with an unset environment variable, which uses the default value
@@ -4091,7 +4102,9 @@ VOID TEST(ConfigRtcServerTest, CheckRtcServerCandidates)
         HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "rtc_server{candidate $MY_CANDIDATE $SRS_UTEST_CANDIDATE_NOT_SET;}"));
 
         SrsSetEnvConfig(conf, my_candidate, "MY_CANDIDATE", "10.0.0.1");
-        EXPECT_STREQ("10.0.0.1 *", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(2, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("10.0.0.1", conf.get_rtc_server_candidates().at(0).c_str());
+        EXPECT_STREQ("*", conf.get_rtc_server_candidates().at(1).c_str());
     }
 
     // Test environment variable override with multiple candidates
@@ -4100,7 +4113,9 @@ VOID TEST(ConfigRtcServerTest, CheckRtcServerCandidates)
         HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "rtc_server{candidate 192.168.1.100;}"));
 
         SrsSetEnvConfig(conf, rtc_candidate, "SRS_RTC_SERVER_CANDIDATE", "10.0.0.1 10.0.0.2");
-        EXPECT_STREQ("10.0.0.1 10.0.0.2", conf.get_rtc_server_candidates().c_str());
+        EXPECT_EQ(2, (int)conf.get_rtc_server_candidates().size());
+        EXPECT_STREQ("10.0.0.1", conf.get_rtc_server_candidates().at(0).c_str());
+        EXPECT_STREQ("10.0.0.2", conf.get_rtc_server_candidates().at(1).c_str());
     }
 }
 

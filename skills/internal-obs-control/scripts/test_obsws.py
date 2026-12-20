@@ -3,6 +3,7 @@ import os
 import io
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from argparse import Namespace
@@ -68,6 +69,49 @@ class ProcessSafetyTest(unittest.TestCase):
         self.assertEqual(run.call_args_list, [
             unittest.mock.call(["taskkill", "/PID", "123"], capture_output=True, timeout=15),
             unittest.mock.call(["taskkill", "/PID", "456"], capture_output=True, timeout=15)])
+
+
+class KeyboardPermissionTest(unittest.TestCase):
+    def launch(self, system, instance):
+        with tempfile.TemporaryDirectory(dir=TMP) as root, \
+                patch.object(obsws, "INSTANCE", instance), \
+                patch.object(obsws, "obs_pids", return_value=[]), \
+                patch.object(obsws, "all_obs_pids", return_value=[]), \
+                patch.object(obsws, "find_obs_binary", return_value=("/opt/OBS", None)), \
+                patch.object(obsws, "stale_sentinels", return_value=[]), \
+                patch.object(obsws, "seed_instance", return_value=15000), \
+                patch.object(obsws, "instance_dir", return_value=root), \
+                patch.object(obsws, "read_websocket_config", return_value={"server_enabled": True}), \
+                patch.object(obsws, "system", return_value=system), \
+                patch.object(obsws, "pid_is_obs", return_value=True), \
+                patch.object(obsws.subprocess, "Popen") as popen, redirect_stdout(io.StringIO()):
+            popen.return_value.pid = 4321
+            popen.return_value.poll.return_value = None
+            obsws.cmd_launch(Namespace(minimize_to_tray=True, wait=0))
+        return popen.call_args[0][0]
+
+    def test_macos_instance_drops_inherited_permissions(self):
+        argv = self.launch("Darwin", "t12345")
+        self.assertEqual(argv[:3], [sys.executable, "-c", obsws.DISCLAIM_EXEC])
+        self.assertEqual(argv[3], "/opt/OBS")
+        self.assertIn("--minimize-to-tray", argv)
+
+    def test_main_obs_and_linux_launch_directly(self):
+        self.assertEqual(self.launch("Darwin", None)[0], "/opt/OBS")
+        self.assertEqual(self.launch("Linux", "t12345")[0], "/opt/OBS")
+
+    def test_failed_start_is_reported(self):
+        with patch.object(obsws, "pid_is_obs", return_value=False), self.assertRaises(obsws.LocalStateError):
+            obsws.popen_disclaimed([os.path.join(TMP, "no-such-obs")], stderr=subprocess.DEVNULL)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS permissions")
+    def test_started_process_is_responsible_for_itself(self):
+        check = ("import ctypes, os; f = ctypes.CDLL(None).responsibility_get_pid_responsible_for_pid; "
+                 "print(os.getpid(), f(os.getpid()))")
+        proc = subprocess.Popen([sys.executable, "-c", obsws.DISCLAIM_EXEC, sys.executable, "-c", check],
+                                stdout=subprocess.PIPE, text=True)
+        pid, responsible = proc.communicate(timeout=20)[0].split()
+        self.assertEqual([int(pid), int(responsible)], [proc.pid, proc.pid])
 
 
 class DisplayPropertiesTest(unittest.TestCase):

@@ -224,7 +224,8 @@ VOID TEST(AppRtcServerTest, Candidates_LoopbackInterfaceSkipped)
     utility.add_ip("192.168.1.10", "eth0", true, false, false);
 
     SrsRtcUserConfig ruc;
-    set<string> candidates = discover_candidates(&utility, &conf, &ruc);
+    vector<string> discovered = srs_discover_candidates(&utility, &conf, &ruc);
+    set<string> candidates(discovered.begin(), discovered.end());
     ASSERT_EQ(1, (int)candidates.size());
     EXPECT_STREQ("192.168.1.10", candidates.begin()->c_str());
 }
@@ -243,14 +244,16 @@ VOID TEST(AppRtcServerTest, Candidates_NoLocalAddress_OnlyClientEip)
     if (true) {
         SrsRtcUserConfig ruc;
         ruc.eip_ = "203.0.113.5";
-        set<string> candidates = discover_candidates(&utility, &conf, &ruc);
+        vector<string> discovered = srs_discover_candidates(&utility, &conf, &ruc);
+        set<string> candidates(discovered.begin(), discovered.end());
         ASSERT_EQ(1, (int)candidates.size());
         EXPECT_STREQ("203.0.113.5", candidates.begin()->c_str());
     }
 
     if (true) {
         SrsRtcUserConfig ruc;
-        set<string> candidates = discover_candidates(&utility, &conf, &ruc);
+        vector<string> discovered = srs_discover_candidates(&utility, &conf, &ruc);
+        set<string> candidates(discovered.begin(), discovered.end());
         EXPECT_TRUE(candidates.empty());
     }
 }
@@ -271,7 +274,8 @@ VOID TEST(AppRtcServerTest, Candidates_ApiDomainNotResolved_DomainKept)
 
     SrsRtcUserConfig ruc;
     ruc.req_->host_ = "srs-utest.invalid";
-    set<string> candidates = discover_candidates(&utility, &conf, &ruc);
+    vector<string> discovered = srs_discover_candidates(&utility, &conf, &ruc);
+    set<string> candidates(discovered.begin(), discovered.end());
     ASSERT_EQ(2, (int)candidates.size());
     EXPECT_TRUE(candidates.find("srs-utest.invalid") != candidates.end());
     EXPECT_TRUE(candidates.find("192.168.1.10") != candidates.end());
