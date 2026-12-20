@@ -86,7 +86,7 @@ Chrome tests:
 
 They drive Chrome with `skills/internal-chrome-control/SKILL.md`. Each case uses its own SRS, owns its cleanup, has a 60 s budget, and needs Node.js 22.12+ and Chrome or Edge; `SRS_TEST_CHROME=0` skips. A `KNOWN F<n>` line is a known SRS defect the case tolerates. Each script's header lists its checks.
 
-- `chrome-webrtc-test.sh` — Chrome publishes H.264/Opus over WHIP and plays it back over WHEP and HTTP-FLV; it also plays FFmpeg's RTMP stream over WHEP.
+- `chrome-webrtc-test.sh` — Chrome publishes H.264/Opus over WHIP and plays it back over WHEP and HTTP-FLV; it also plays FFmpeg's RTMP stream over WHEP, and one published again while the player stays.
 - `chrome-loss-test.sh` — NACK under loss with the NACK simulator, downlink and uplink, with `nack_prefer_rtx` off and on. Needs `--simulator=on`.
 - `chrome-http-test.sh` — Chrome plays FFmpeg's RTMP stream over HTTP-FLV, HTTP-TS and HLS.
 - `chrome-codec-test.sh` — Chrome publishes and plays H.264, VP9, AV1 and H.265 over WebRTC; a codec the browser cannot encode is a `SKIP`.
@@ -386,11 +386,11 @@ Each test process binds ports only from its own range, so the parallel lanes nev
 | 15300–15399 | `obs-whip-publish-test.sh` at `SRS_TEST_PORT_BASE`: RTMP +0, HTTP +1, API +2, RTC UDP +3, SRT UDP +4 | 100 | 5 | 95, inside the existing slot |
 | 15400–15499 | `obs-linux-test.sh` at `SRS_TEST_PORT_BASE`: published from its SRS container on `127.0.0.1`, RTMP +0, HTTP +1, API +2, RTC UDP +3, SRT UDP +4 | 100 | 5 | 95, inside the existing slot |
 | 15500–15599 | `srs-windows-runner.sh` on the Windows test host, not the local machine: its `build` step starts `srs.exe` at `SRS_TEST_PORT_BASE` with RTMP +0, HTTP +1, API +2 | 100 | 3 | 97, inside the existing slot |
-| 15600–15699 | `chrome-webrtc-test.sh` and `chrome-test-lib-test.sh --live` at `SRS_TEST_PORT_BASE`: RTMP +0, HTTP +1, API +2, RTC UDP +3, the driver's page server +9 | 100 | 5 | 95, inside the existing slot |
+| 15600–15699 | `chrome-webrtc-test.sh` and `chrome-test-lib-test.sh --live` at `SRS_TEST_PORT_BASE`: two SRS, each with RTMP, HTTP, API and RTC UDP on +0..+3 and +4..+7; the driver's page server +9 | 100 | 9 | 91, inside the existing slot |
 | 15700–15799 | `chrome-loss-test.sh` at `SRS_TEST_PORT_BASE`: four SRS, each with RTMP, HTTP, API and RTC UDP on +0..+3, +4..+7, +10..+13 and +14..+17; the driver's page server +9 | 100 | 17 | 83, inside the existing slot |
 | 15800–15899 | `chrome-http-test.sh` at `SRS_TEST_PORT_BASE`: two SRS, each with RTMP, HTTP, API and RTC UDP on +0..+3 and +4..+7; the driver's page server +9 | 100 | 9 | 91, inside the existing slot |
 | 15900–15999 | `chrome-codec-test.sh` at `SRS_TEST_PORT_BASE`: RTMP +0, HTTP +1, API +2, RTC UDP +3, the driver's page server +9 | 100 | 5 | 95, inside the existing slot |
-| 16000–16399 | `chrome-linux-test.sh`: the four Chrome cases at 16000, 16100, 16200 and 16300, with the ports of the 15600–15999 slots. Each SRS container publishes RTMP, HTTP and API on `127.0.0.1` and RTC UDP on the host's own IPv4; the driver's page server +9 is on the host | 400 | 36 | 364, inside the existing slots |
+| 16000–16399 | `chrome-linux-test.sh`: the four Chrome cases at 16000, 16100, 16200 and 16300, with the ports of the 15600–15999 slots. On Linux each SRS container uses the host's network; elsewhere it publishes RTMP, HTTP and API on `127.0.0.1` and RTC UDP on the host's own IPv4. The driver's page server +9 is on the host | 400 | 40 | 360, inside the existing slots |
 | 16400–16499 | `srs-windows-daemon-test.sh` at `SRS_TEST_PORT_BASE`: RTMP +0, API +1 | 100 | 2 | 98 |
 | 16500–16599 | `srs-windows-daemon-session-test.sh` on the Windows test host, not the local machine, at `SRS_TEST_PORT_BASE`: RTMP +0, API +1 | 100 | 2 | 98 |
 | 16600–16699 | `proxy-e2e-srt-impair-test.sh` at `SRS_TEST_PORT_BASE`: the `srs-integ` allocator's range (`SRS_INTEG_PORTS`) for its cases, which take two origins, six proxies and their mock from the first 80 ports | 100 | Allocated per server | 0, owned by the allocator |

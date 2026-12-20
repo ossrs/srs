@@ -343,7 +343,7 @@ step_utest() {
 # cmd/integ makes its test media with the srs-integ CLI, then runs its cases against srs.exe, its
 # default binary on Windows. ST's timers tick every 15.6 ms on Windows, so the class limits are scaled
 # by 4, as in CI. A pattern runs as one go test; without one, the main and the timer cases run one
-# after the other, as in CI. The output goes to trunk/objs/windows-integ.log; the media line and the
+# after the other, as in CI, through make with the CLI built here, which runs failed cases again. The output goes to trunk/objs/windows-integ.log; the media line and the
 # summary are shown, with the failing tests when a case fails.
 INTEG_ARGS="-integ.limit-scale=4"
 step_integ() {
@@ -354,7 +354,8 @@ step_integ() {
       if [[ -n $PATTERN ]]; then
         go -C cmd/integ/cases test -count=1 -run "$PATTERN" -parallel 24 -args $INTEG_ARGS
       else
-        make integ-main INTEG_ARGS="$INTEG_ARGS" && make integ-timer INTEG_ARGS="$INTEG_ARGS"
+        make integ-main INTEG_ARGS="$INTEG_ARGS" INTEG_CLI=trunk/objs/windows/srs-integ.exe &&
+          make integ-timer INTEG_ARGS="$INTEG_ARGS" INTEG_CLI=trunk/objs/windows/srs-integ.exe
       fi
   } > trunk/objs/windows-integ.log 2>&1 && ok=1
   grep -E '^(test media in |unavailable, |srs-integ |  (failed|skipped|known bug) )' trunk/objs/windows-integ.log

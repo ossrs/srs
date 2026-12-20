@@ -551,6 +551,11 @@ SrsRtcPlayStream::~SrsRtcPlayStream()
         }
     }
 
+    for (int i = 0; i < (int)dropped_video_tracks_.size(); i++) {
+        SrsRtcVideoSendTrack *track = dropped_video_tracks_.at(i);
+        srs_freep(track);
+    }
+
     // TODO: FIXME: Should finger out the err.
     if (stat_) {
         stat_->on_disconnect(cid_.c_str(), srs_success);
@@ -601,18 +606,21 @@ srs_error_t SrsRtcPlayStream::initialize(ISrsRequest *req, std::map<uint32_t, Sr
     nack_enabled_ = config_->get_rtc_nack_enabled(req->vhost_);
     nack_no_copy_ = config_->get_rtc_nack_no_copy(req->vhost_);
     bool keep_original_ssrc = config_->get_rtc_keep_original_ssrc(req->vhost_);
-    srs_trace("RTC player nack=%d, nnc=%d, keep_original_ssrc=%d", nack_enabled_, nack_no_copy_, keep_original_ssrc);
+    int seq_jitter_window = config_->get_rtc_seq_jitter_window(req->vhost_);
+    srs_trace("RTC player nack=%d, nnc=%d, keep_original_ssrc=%d, seq_jitter_window=%d", nack_enabled_, nack_no_copy_, keep_original_ssrc, seq_jitter_window);
 
     for (map<uint32_t, SrsRtcAudioSendTrack *>::iterator it = audio_tracks_.begin(); it != audio_tracks_.end(); ++it) {
         SrsRtcAudioSendTrack *track = it->second;
         track->set_nack_no_copy(nack_no_copy_);
         track->set_keep_original_ssrc(keep_original_ssrc);
+        track->set_seq_jitter_window(seq_jitter_window);
     }
 
     for (map<uint32_t, SrsRtcVideoSendTrack *>::iterator it = video_tracks_.begin(); it != video_tracks_.end(); ++it) {
         SrsRtcVideoSendTrack *track = it->second;
         track->set_nack_no_copy(nack_no_copy_);
         track->set_keep_original_ssrc(keep_original_ssrc);
+        track->set_seq_jitter_window(seq_jitter_window);
     }
 
     if (shared_timer_) {
@@ -631,6 +639,16 @@ void SrsRtcPlayStream::on_stream_change(SrsRtcSourceDescription *desc)
     // the old ones, starts over; otherwise every packet of the new stream misses it from now on.
     cache_ssrc0_ = cache_ssrc1_ = cache_ssrc2_ = 0;
     cache_track0_ = cache_track1_ = cache_track2_ = NULL;
+
+    for (map<uint32_t, SrsRtcAudioSendTrack *>::iterator it = audio_tracks_.begin(); it != audio_tracks_.end(); ++it) {
+        SrsRtcAudioSendTrack *track = it->second;
+        track->on_stream_change();
+    }
+
+    for (map<uint32_t, SrsRtcVideoSendTrack *>::iterator it = video_tracks_.begin(); it != video_tracks_.end(); ++it) {
+        SrsRtcVideoSendTrack *track = it->second;
+        track->on_stream_change();
+    }
 
     // TODO: FIXME: Match by label?
     if (desc && desc->audio_track_desc_ && audio_tracks_.size() == 1) {
@@ -666,6 +684,12 @@ void SrsRtcPlayStream::on_stream_change(SrsRtcSourceDescription *desc)
             if (vdesc->red_ && track->track_desc_->red_ &&
                 track->track_desc_->red_->pt_of_publisher_ != vdesc->red_->pt_) {
                 track->track_desc_->red_->pt_of_publisher_ = vdesc->red_->pt_;
+            }
+
+            map<uint32_t, SrsRtcVideoSendTrack *>::iterator it = video_tracks_.begin();
+            for (++it; it != video_tracks_.end(); ++it) {
+                SrsRtcVideoSendTrack *dropped = it->second;
+                dropped_video_tracks_.push_back(dropped);
             }
 
             video_tracks_.clear();

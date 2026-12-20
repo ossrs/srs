@@ -61,6 +61,20 @@ Flags, after `-args`:
 make integ-main INTEG_ARGS="-integ.scale=56"
 ```
 
+They run go test through `srs-integ test`, which runs the cases that failed
+again, each time only the ones that failed the time before, at most
+`INTEG_RERUN` more times, 2 by default. Among about 1,500 cases on a CI
+runner, a whole run fails one or two cases about half the time, a different
+one each time, from the load of every case at once; alone, such a case
+passes. A case that passes when run again is named in a `srs-integ test:
+flaky, failed and then passed:` line; the run passes. A run that panicked,
+timed out or failed outside a case is not run again. `INTEG_RERUN=0` fails
+at the first failure:
+
+```bash
+make integ-main INTEG_RERUN=0
+```
+
 CI runs the suite in the `trunk/Dockerfile.test` image, as the `integ` job of
 `.github/workflows/test.yml` does, with the media directory mounted so the
 media is made once, and the main and timer cases one after the other, since a
@@ -420,12 +434,12 @@ checks are in the test files under `cases/`.
 | Https | Common | The HTTPS server's TLS |
 | Hls | Common, Options, Fmp4, Fmp4Default, TsFloor, Keys, Fmp4Keys, Sessions, CtxOff, Dispose, Fmp4Dispose, Cleanup | HLS TS and fMP4, its options and file names, encryption, `hls_ctx` sessions, dispose and cleanup |
 | Dash | Common, Options, StreamDir, Dispose, Cleanup | DASH play, the MPD, its options, dispose and cleanup |
-| Rtc | Common, Transport, PreferRtx, NackTwccOff, TwccLoss, StartFails | WHIP and WHEP: signaling, media, transport, a client that moves to another port, NACK, RTX, TWCC and how right its feedback is, packets the client loses, a failed start |
+| Rtc | Common, Transport, PreferRtx, NackTwccOff, TwccLoss, SeqJitterWindow, StartFails | WHIP and WHEP: signaling, media, transport, a client that moves to another port, NACK, RTX, TWCC and how right its feedback is, packets the client loses, a packet that comes late, a failed start |
 | Srt | Common, Latencies, LatencyOnly, Options, PeerIdle, Transport, TsbpdOff, TlpktdropOff, VhostOff, Impair, Failure, Concurrency, MaxConnections, Robust, Interop, Stats, Proxy | SRT publish and play, latencies, stream IDs, encryption, idle peers, listen ports and IPv6, the transport settings, SRT off on the vhost, a bad network and a client's failed link, many clients, hand-written packets, the interop of the libraries, stats under loss, the Go proxy (see [SRT](#srt)) |
 | Rtsp | Common, Options, VhostOff | RTSP play from RTMP, its options |
 | Gb | Common, Reconnect, MediaTimeout, RtmpOutput | GB28181 publish over TCP, reconnects, media timeouts, its RTMP output |
 | Caster | UdpTs, UdpTsRepush, UdpTsOutput | The MPEG-TS over UDP caster |
-| Convert | Common, RtcToRtmp, GbSegments, TsMount, Mp3Mount, AacMount, Fmp4, Reports | The conversion matrix (see Conversion matrix) and WebRTC Sender Reports |
+| Convert | Common, RtcToRtmp, GbSegments, TsMount, Mp3Mount, AacMount, Fmp4, Reports | The conversion matrix (see Conversion matrix), a republish to a WHEP player that stays, and WebRTC Sender Reports |
 | Hooks | Common, TsMount, Mp3Mount, AacMount, Down, Several, HlsSession | Every HTTP hook's payload, the client's type in the publish and play hooks, refusals, a hook that is down, several hook URLs, HLS sessions |
 | Security | DenyPublish, DenyPlay, AllowOthers, NoRules, Common | Allow and deny rules for each protocol, a second publisher over another protocol |
 | Forward | Destination, OneDestination, Off, Backend, Retry | Forward to destinations, by a backend, and its retry |

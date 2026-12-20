@@ -7,6 +7,8 @@ The changelog for SRS.
 <a name="v8-changes"></a>
 
 ## SRS 8.0 Changelog
+* v8.0, 2026-12-18, Merge [#4824](https://github.com/ossrs/srs/pull/4824): RTC: Fix players freezing on renumbered packets. v8.0.86 (#4824)
+* v8.0, 2026-12-12, Merge [#4823](https://github.com/ossrs/srs/pull/4823): SRT: Log the peer of rejected handshakes. v8.0.85 (#4823)
 * v8.0, 2026-12-07, Merge [#4821](https://github.com/ossrs/srs/pull/4821): HTTP: Keep stream viewers when the publisher stops. v8.0.84 (#4821)
 * v8.0, 2026-12-06, Merge [#4820](https://github.com/ossrs/srs/pull/4820): Proxy: Move the edge into the proxy. v8.0.83 (#4820)
 * <strong>v8.0, 2026-12-05, [8.0 dev4(8.0.82)](https://github.com/ossrs/srs/releases/tag/v8.0-d4) released. 405227 lines.</strong>

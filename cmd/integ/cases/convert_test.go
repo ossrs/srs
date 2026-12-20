@@ -494,6 +494,7 @@ func TestConvert_TsMount(t *testing.T) {
 	gbCells(t, srsOf, ts)
 	gbCells(t, srsOf, whepPlayer)
 	whepCodecCells(t, srsOf)
+	whepRepublish(t, srs)
 }
 
 // sharedMp3MountConfig and sharedAacMountConfig are the configs of the

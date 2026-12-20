@@ -1,7 +1,9 @@
 #!/bin/bash
 # Chrome publishes H.264/Opus over WHIP and plays it back over WHEP and HTTP-FLV
 # (rtc_to_rtmp), and plays FFmpeg's RTMP H.264/AAC over WHEP (rtmp_to_rtc), all
-# in one browser against source-built SRS.
+# in one browser against source-built SRS. It also plays an RTMP stream that is
+# published again while the player stays, from a second SRS with a large
+# seq_jitter_window.
 set -eu
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "$SCRIPT_DIR/chrome-test-lib.sh"
@@ -13,6 +15,15 @@ rtmp=$(chrome_test_stream)
 chrome_test_publish_ffmpeg "$rtmp"
 chrome_test_wait_stream "$rtmp"
 
+chrome_test_srs 1
+chrome_test_start SRS_VHOST_RTC_SEQ_JITTER_WINDOW=1000
+republish=$(chrome_test_stream)
+republish_url=$(chrome_test_whep_url "$republish")
+chrome_test_publish_ffmpeg "$republish"
+republish_pid=${CHROME_FFMPEG_PIDS##* }
+chrome_test_wait_stream "$republish"
+chrome_test_srs 0
+
 # The bridge reports the WHIP stream as H.264 with AAC from the Opus input.
 CHROME_API_WAIT=20 chrome_test_api_watch "any(.streams[]?; .name == \"$whip\" and .publish.active == true
   and .video.codec == \"H264\" and .audio.codec == \"AAC\")"
@@ -20,11 +31,22 @@ CHROME_API_WAIT=20 chrome_test_api_watch "any(.streams[]?; .name == \"$whip\" an
 # pli_for_rtmp (6 s) after the publish. The bridge's AAC starts only at
 # Chrome's first audio sender report, 5.4 to 8.3 s after the publish, so the
 # publisher runs about 11 s.
-chrome_test_run webrtc --seconds 8 --timeout 15 \
+chrome_test_run_start webrtc --seconds 8 --timeout 15 \
   --mode whip --name whip --codec h264 --url "$(chrome_test_whip_url "$whip")" \
   --mode whep --name whep --url "$(chrome_test_whep_url "$whip")" \
   --mode flv --name flv --url "$(chrome_test_flv_url "$whip")" \
-  --mode whep --name whep-rtmp --url "$(chrome_test_whep_url "$rtmp")"
+  --mode whep --name whep-rtmp --url "$(chrome_test_whep_url "$rtmp")" \
+  --mode whep --name whep-republish --url "$republish_url"
+chrome_test_run_ready whep-republish
+# The first publish lasts longer than the 4 s checked after the republish.
+sleep 2
+kill "$republish_pid"
+sleep 1
+chrome_test_srs 1
+republish_at=$(chrome_test_now_ms)
+chrome_test_publish_ffmpeg "$republish"
+chrome_test_srs 0
+chrome_test_run_wait
 chrome_test_api_watched 'API WHIP publisher H264/AAC'
 
 chrome_test_job_assert webrtc whip 'latest(.outboundVideo.codec) == "video/H264"
@@ -55,6 +77,14 @@ if ! chrome_test_loopback_known 'WHEP play of RTMP'; then
   chrome_test_job_assert webrtc whep-rtmp 'latest(.inboundVideo.frameWidth) == 854
     and latest(.inboundVideo.frameHeight) == 480' 'WHEP of RTMP 854x480'
   chrome_test_job_assert webrtc whep-rtmp 'rise(.inboundAudio.totalAudioEnergy) > 0' 'WHEP of RTMP audio energy'
+fi
+
+# The first publish sent fewer packets than the window, so if SRS gave the second
+# one the same sequence numbers, Chrome would drop it for as long as the first
+# one lasted, with its video frozen.
+if ! chrome_test_loopback_known 'WHEP play of a republish'; then
+  chrome_test_job_assert webrtc whep-republish "[since($republish_at)[] | select(.at < $republish_at + 4000)]
+    | series(.inboundVideo.framesDecoded) | length > 0 and last - first >= 20" 'WHEP of a republish frames decoded +20 in 4s'
 fi
 
 chrome_test_job_assert webrtc flv 'rise(.media.currentTime) >= 2' 'FLV of WHIP played 2s'

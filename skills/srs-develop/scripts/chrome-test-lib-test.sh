@@ -625,6 +625,7 @@ printf '%s\n' '#!/bin/bash' 'echo "$*" >> /tmp/srs-chrome-lib-regression/docker.
   'esac' > "$T/bin/docker"
 chmod +x "$T/bin/docker"
 docker_srs_start() (
+  uname() { echo Darwin; }
   CHROME_SRS_DOCKER=vol1 CHROME_DOCKER=$T/bin/docker CHROME_SRS_OWNED=
   rm -f "$T/docker.calls"
   chrome_test_start_srs SRS_VHOST_RTC_NACK_PREFER_RTX=on
@@ -645,6 +646,15 @@ docker_srs_start() (
     && [[ "$calls" == *" img:2 ./objs/srs -e" && -f "$T/srs-1.log" ]]
 )
 check docker_srs_start
+docker_srs_start_linux() (
+  uname() { echo Linux; }
+  CHROME_SRS_DOCKER=vol1 CHROME_DOCKER=$T/bin/docker CHROME_SRS_OWNED=
+  rm -f "$T/docker.calls"
+  chrome_test_start_srs
+  wait "$CHROME_SRS_PID"
+  [[ "$(cat "$T/docker.calls")" == "run --rm --name srs-chrome-regression-srs-15600 --network host -v vol1:/build:ro -v $T:$T -w /build/srs/trunk -e SRS_RTMP_LISTEN=15600 "* ]]
+)
+check docker_srs_start_linux
 # A Docker SRS needs no local build.
 check test "$(CHROME_SRS_BIN=objs/missing CHROME_SKILL_DIR=$T/skill-ok out_status chrome_test_init nolocal 15600)" \
   = "FAIL build trunk/objs/missing first 1"

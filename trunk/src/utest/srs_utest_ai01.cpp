@@ -614,6 +614,62 @@ VOID TEST(ConfigRtcTest, CheckRtcNackPreferRtxEnvironmentVariable)
     }
 }
 
+VOID TEST(ConfigRtcTest, CheckRtcSeqJitterWindow)
+{
+    srs_error_t err;
+
+    if (true) {
+        MockSrsConfig conf;
+        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF));
+        EXPECT_EQ(128, conf.get_rtc_seq_jitter_window("__defaultVhost__"));
+    }
+
+    if (true) {
+        MockSrsConfig conf;
+        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{rtc{enabled on;}}"));
+        EXPECT_EQ(128, conf.get_rtc_seq_jitter_window("test.com"));
+    }
+
+    if (true) {
+        MockSrsConfig conf;
+        HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "vhost test.com{rtc{seq_jitter_window 1000;}}"));
+        EXPECT_EQ(1000, conf.get_rtc_seq_jitter_window("test.com"));
+        EXPECT_EQ(128, conf.get_rtc_seq_jitter_window("other.com"));
+    }
+
+    if (true) {
+        MockSrsConfig conf;
+        SrsSetEnvConfig(conf, window, "SRS_VHOST_RTC_SEQ_JITTER_WINDOW", "1000");
+        EXPECT_EQ(1000, conf.get_rtc_seq_jitter_window("test.com"));
+    }
+}
+
+// The distance of two sequence numbers is at most half of the 16 bits space, so no larger window has a meaning.
+VOID TEST(ConfigRtcTest, RefuseInvalidRtcSeqJitterWindow)
+{
+    srs_error_t err;
+
+    const char *bad[] = {"0", "-1", "32768", "4294967296", "1k"};
+    for (int i = 0; i < (int)(sizeof(bad) / sizeof(bad[0])); i++) {
+        if (true) {
+            MockSrsConfig conf;
+            HELPER_EXPECT_FAILED(conf.mock_parse(string(_MIN_OK_CONF) + "vhost test.com{rtc{seq_jitter_window " + bad[i] + ";}}"));
+        }
+
+        if (true) {
+            MockSrsConfig conf;
+            SrsSetEnvConfig(conf, window, "SRS_VHOST_RTC_SEQ_JITTER_WINDOW", bad[i]);
+            HELPER_EXPECT_FAILED(conf.mock_parse(_MIN_OK_CONF));
+        }
+    }
+
+    const char *good[] = {"1", "32767"};
+    for (int i = 0; i < (int)(sizeof(good) / sizeof(good[0])); i++) {
+        MockSrsConfig conf;
+        HELPER_EXPECT_SUCCESS(conf.mock_parse(string(_MIN_OK_CONF) + "vhost test.com{rtc{seq_jitter_window " + good[i] + ";}}"));
+    }
+}
+
 VOID TEST(ConfigRtcTest, CheckRtcTwccEnabled)
 {
     srs_error_t err;

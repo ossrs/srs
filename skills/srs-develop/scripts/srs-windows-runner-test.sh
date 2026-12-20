@@ -886,7 +886,7 @@ check "integ: the CLI does not build, exit 1, no case runs" \
   '[[ $CODE == 1 ]] && ! go_calls | grep -q " test " && out | grep -q "fake go output"'
 run integ
 check "integ without a pattern: the main then the timer cases, as CI runs them" \
-  '[[ $CODE == 0 ]] && [[ $(cat /tmp/srs-windows-runner-test/make.log 2>/dev/null | tr "\n" "|") == "integ-main INTEG_ARGS=-integ.limit-scale=4|integ-timer INTEG_ARGS=-integ.limit-scale=4|" ]] && out | grep -q "^srs-integ main: " && out | grep -q "^srs-integ timer: "'
+  '[[ $CODE == 0 ]] && [[ $(cat /tmp/srs-windows-runner-test/make.log 2>/dev/null | tr "\n" "|") == "integ-main INTEG_ARGS=-integ.limit-scale=4 INTEG_CLI=trunk/objs/windows/srs-integ.exe|integ-timer INTEG_ARGS=-integ.limit-scale=4 INTEG_CLI=trunk/objs/windows/srs-integ.exe|" ]] && out | grep -q "^srs-integ main: " && out | grep -q "^srs-integ timer: "'
 STUB_SRS_BUILD_EXIT=1 run integ 'TestRtmp_'
 check "integ: the build fails, no case runs" '[[ $CODE == 1 ]] && ! go_calls | grep -q .'
 # The obs step runs the OBS cases with obs-windows-test.sh against the srs.exe the build step made.

@@ -231,7 +231,9 @@ jobs:
       # CI runners are slower than a developer's machine, so the class limits of the cases are 4
       # times longer. The cases and the timer cases run one after the other, not at once as make
       # integ does: a runner has few cores, and the timer cases check SRS's timers, which the
-      # other cases would slow. Each is retried alone, so a timer flake doesn't run the rest again.
+      # other cases would slow. make runs the cases that failed again, twice at most, so a case
+      # fails the step only when it fails three times in a row; a step that still fails, or that
+      # failed outside a case, is retried alone, so a timer flake doesn't run the rest again.
       - name: Run SRS integration test
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         with:
