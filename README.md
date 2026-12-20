@@ -108,6 +108,7 @@ distributed under their [licenses](https://ossrs.io/lts/en-us/license).
 
 ## Releases
 
+* 2026-12-20, [Release v7.0-r0](https://github.com/ossrs/srs/releases/tag/v7.0-r0), v7.0-r0, 7.0 release0, v7.0.221, 335711 lines.
 * 2026-12-05, [Release v8.0-d4](https://github.com/ossrs/srs/releases/tag/v8.0-d4), v8.0-d4, 8.0 dev4, v8.0.82, 405227 lines.
 * 2026-12-05, [Release v6.0-r4](https://github.com/ossrs/srs/releases/tag/v6.0-r4), v6.0-r4, 6.0 release4, v6.0.196, 172986 lines.
 * 2026-11-22, [Release v7.0-b0](https://github.com/ossrs/srs/releases/tag/v7.0-b0), v7.0-b0, 7.0 beta0, v7.0.218, 334961 lines.
