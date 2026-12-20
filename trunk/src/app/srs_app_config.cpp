@@ -3891,21 +3891,9 @@ vector<string> SrsConfig::get_rtc_server_listens()
 
 vector<string> SrsConfig::get_rtc_server_candidates()
 {
-    vector<string> candidates;
-
-    // Note that the value content might be an environment variable.
-    vector<string> evals = srs_getenv_list("srs.rtc_server.candidate"); // SRS_RTC_SERVER_CANDIDATE
-    for (int i = 0; i < (int)evals.size(); i++) {
-        string eval = evals.at(i);
-        if (!srs_strings_starts_with(eval, "$")) {
-            candidates.push_back(eval);
-            continue;
-        }
-
-        vector<string> values = srs_getenv_list(eval);
-        candidates.insert(candidates.end(), values.begin(), values.end());
-    }
-
+    // The shell expands $CANDIDATE in SRS_RTC_SERVER_CANDIDATE=$CANDIDATE before SRS starts, so the value is always
+    // the addresses, never the name of another variable.
+    vector<string> candidates = srs_getenv_list("srs.rtc_server.candidate"); // SRS_RTC_SERVER_CANDIDATE
     if (!candidates.empty()) {
         return candidates;
     }
@@ -3926,6 +3914,8 @@ vector<string> SrsConfig::get_rtc_server_candidates()
 
     // Support multiple candidates separated by space, for example:
     //      candidate 192.168.1.10 2001:db8:1001::2;
+    // No shell expands a config file, so SRS reads the variable itself for:
+    //      candidate $CANDIDATE;
     for (int i = 0; i < (int)conf->args_.size(); i++) {
         string arg = conf->args_.at(i);
 
@@ -3933,7 +3923,7 @@ vector<string> SrsConfig::get_rtc_server_candidates()
         if (!values.empty()) {
             candidates.insert(candidates.end(), values.begin(), values.end());
         } else if (srs_strings_starts_with(arg, "$")) {
-            // If configured as ENV, but no ENV set, use default value.
+            // The variable is not set, so detect the IP, never answer with the text $CANDIDATE as an address.
             candidates.push_back(DEFAULT);
         } else {
             candidates.push_back(arg);

@@ -176,7 +176,8 @@ PROXY_E2E="proxy-e2e-test.sh proxy-e2e-cluster-test.sh proxy-e2e-edge-test.sh pr
     proxy-e2e-transmux-test.sh proxy-e2e-srt-test.sh proxy-e2e-whip-test.sh proxy-e2e-bearer-auth-test.sh
     proxy-e2e-rtc-session-test.sh"
 FEATURE_SH="gb28181-api-timeout-test.sh gb28181-tcp-disconnect-test.sh srs-reload-test.sh install-target-test.sh
-    rtc-rtx-whip-publish-test.sh rtc-rtx-whep-play-test.sh rtc-plain-whep-play-test.sh rtc-plain-whip-publish-test.sh"
+    rtc-rtx-whip-publish-test.sh rtc-rtx-whep-play-test.sh rtc-plain-whep-play-test.sh rtc-plain-whip-publish-test.sh
+    srs-env-list-test.sh"
 if [[ -f $SCRIPTS/forward-status-test.sh ]]; then
     FEATURE_SH="$FEATURE_SH forward-status-test.sh"
 fi

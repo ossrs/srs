@@ -4010,38 +4010,16 @@ static std::string rtc_conn_utest_answer_addresses(RtcConnUtestServer *server, s
     return srs_strings_join(ips, ",");
 }
 
-// An operator sets the list by SRS_RTC_SERVER_CANDIDATE, where each entry may be an IP or $ENV, as in the config file.
+// An operator sets the list by SRS_RTC_SERVER_CANDIDATE, as in the config file.
 VOID TEST(AppRtcConnTest, AnswerCandidatesOfEnvList)
 {
     srs_error_t err;
 
-    const char *lists[] = {"203.0.113.10 $UTEST_CANDIDATE_B", "$UTEST_CANDIDATE_A $UTEST_CANDIDATE_B",
-                           "$UTEST_CANDIDATE_NOT_SET $UTEST_CANDIDATE_A $UTEST_CANDIDATE_B"};
-    for (int i = 0; i < (int)(sizeof(lists) / sizeof(lists[0])); i++) {
-        RtcConnUtestServer server;
-        HELPER_ASSERT_SUCCESS(server.initialize("rtc_server { enabled on; listen 8000; }"));
+    RtcConnUtestServer server;
+    HELPER_ASSERT_SUCCESS(server.initialize("rtc_server { enabled on; listen 8000; candidate 192.0.2.30; }"));
+    SrsSetEnvConfig(server.conf_, list, "SRS_RTC_SERVER_CANDIDATE", "203.0.113.10 198.51.100.20");
 
-        SrsSetEnvConfig(server.conf_, a, "UTEST_CANDIDATE_A", "203.0.113.10");
-        SrsSetEnvConfig(server.conf_, b, "UTEST_CANDIDATE_B", "198.51.100.20");
-        SrsSetEnvConfig(server.conf_, list, "SRS_RTC_SERVER_CANDIDATE", lists[i]);
-
-        EXPECT_STREQ("203.0.113.10,198.51.100.20", rtc_conn_utest_answer_addresses(&server).c_str()) << lists[i];
-    }
-}
-
-// When no variable of SRS_RTC_SERVER_CANDIDATE is set, the candidate of the config file is used.
-VOID TEST(AppRtcConnTest, AnswerCandidatesOfEnvListNotSet)
-{
-    srs_error_t err;
-
-    const char *lists[] = {"$UTEST_CANDIDATE_NOT_SET", "$UTEST_CANDIDATE_NOT_SET $UTEST_CANDIDATE_NOT_SET2"};
-    for (int i = 0; i < (int)(sizeof(lists) / sizeof(lists[0])); i++) {
-        RtcConnUtestServer server;
-        HELPER_ASSERT_SUCCESS(server.initialize("rtc_server { enabled on; listen 8000; candidate 203.0.113.10; }"));
-        SrsSetEnvConfig(server.conf_, list, "SRS_RTC_SERVER_CANDIDATE", lists[i]);
-
-        EXPECT_STREQ("203.0.113.10", rtc_conn_utest_answer_addresses(&server).c_str()) << lists[i];
-    }
+    EXPECT_STREQ("203.0.113.10,198.51.100.20", rtc_conn_utest_answer_addresses(&server).c_str());
 }
 
 // CANDIDATE=$(ifconfig eth0|grep 'inet '|awk '{print $2}') has one address per line when the interface has several.
