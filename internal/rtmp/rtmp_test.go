@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -2102,5 +2103,108 @@ func TestWritePacketSetChunkSizeAppliesToLaterMessages(t *testing.T) {
 	}
 	if m.MessageType() != MessageTypeVideo || !bytes.Equal(m.Payload(), payload) {
 		t.Fatalf("read message type=%v payload %vB", m.MessageType(), len(m.Payload()))
+	}
+}
+
+type loopReader struct {
+	data []byte
+	off  int
+}
+
+func (v *loopReader) Read(p []byte) (int, error) {
+	if v.off == len(v.data) {
+		v.off = 0
+	}
+	n := copy(p, v.data[v.off:])
+	v.off += n
+	return n, nil
+}
+
+type readerWriter struct {
+	io.Reader
+	io.Writer
+}
+
+func encodeVideoMessage(tb testing.TB, size, chunkSize int) []byte {
+	var wire bytes.Buffer
+	w := NewProtocol(&wire).(*protocol)
+	w.output.opt.chunkSize = uint32(chunkSize)
+	m := NewStreamMessage(1).asMessage()
+	m.messageHeader.MessageType = MessageTypeVideo
+	m.payload = make([]byte, size)
+	if err := w.WriteMessage(context.Background(), m); err != nil {
+		tb.Fatalf("WriteMessage err=%v", err)
+	}
+	return wire.Bytes()
+}
+
+func newForwarder(tb testing.TB, inChunkSize int) *protocol {
+	in := &loopReader{data: encodeVideoMessage(tb, 16*1024, inChunkSize)}
+	p := NewProtocol(readerWriter{in, io.Discard}).(*protocol)
+	p.input.opt.chunkSize = uint32(inChunkSize)
+	p.output.opt.chunkSize = defaultChunkSize
+	return p
+}
+
+func TestWriteMessageAllocsIndependentOfChunkCount(t *testing.T) {
+	ctx := context.Background()
+	write := func(outChunkSize int) float64 {
+		p := NewProtocol(readerWriter{nil, io.Discard}).(*protocol)
+		p.output.opt.chunkSize = uint32(outChunkSize)
+		m := NewStreamMessage(1).asMessage()
+		m.messageHeader.MessageType = MessageTypeVideo
+		m.payload = make([]byte, 16*1024)
+		return testing.AllocsPerRun(100, func() {
+			if err := p.WriteMessage(ctx, m); err != nil {
+				t.Fatalf("WriteMessage err=%v", err)
+			}
+		})
+	}
+
+	if one, many := write(16*1024), write(defaultChunkSize); one != many {
+		t.Fatalf("allocs for a 16KiB message in 1 chunk=%v, in 128 chunks=%v", one, many)
+	}
+}
+
+func TestReadMessageAllocatesPayloadOnce(t *testing.T) {
+	ctx := context.Background()
+	const size, n = 16 * 1024, 100
+	p := newForwarder(t, defaultChunkSize)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range n {
+		m, err := p.ReadMessage(ctx)
+		if err != nil {
+			t.Fatalf("ReadMessage err=%v", err)
+		}
+		if len(m.Payload()) != size {
+			t.Fatalf("payload %vB", len(m.Payload()))
+		}
+	}
+	runtime.ReadMemStats(&after)
+
+	if perMessage := (after.TotalAlloc - before.TotalAlloc) / n; perMessage > size*3/2 {
+		t.Fatalf("allocated %vB to read a %vB message in 128 chunks", perMessage, size)
+	}
+}
+
+func BenchmarkReadWriteMessage(b *testing.B) {
+	ctx := context.Background()
+	for _, inChunkSize := range []int{128, 4096, 65536} {
+		b.Run(fmt.Sprintf("in%v-out128-16KiB", inChunkSize), func(b *testing.B) {
+			p := newForwarder(b, inChunkSize)
+			b.ReportAllocs()
+			b.SetBytes(16 * 1024)
+			for b.Loop() {
+				m, err := p.ReadMessage(ctx)
+				if err != nil {
+					b.Fatalf("ReadMessage err=%v", err)
+				}
+				if err = p.WriteMessage(ctx, m); err != nil {
+					b.Fatalf("WriteMessage err=%v", err)
+				}
+			}
+		})
 	}
 }

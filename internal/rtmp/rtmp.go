@@ -365,11 +365,15 @@ func (v *protocol) readMessagePayload(ctx context.Context, chunk *chunkStream) (
 		chunkedPayloadSize = int(v.input.opt.chunkSize)
 	}
 
-	b := make([]byte, chunkedPayloadSize)
-	if _, err = io.ReadFull(v.r, b); err != nil {
+	if chunk.message.payload == nil {
+		chunk.message.payload = make([]byte, 0, chunk.message.payloadLength)
+	}
+	offset := len(chunk.message.payload)
+	end := offset + chunkedPayloadSize
+	if _, err = io.ReadFull(v.r, chunk.message.payload[offset:end]); err != nil {
 		return nil, errors.Wrapf(err, "read chunk %vB", chunkedPayloadSize)
 	}
-	chunk.message.payload = append(chunk.message.payload, b...)
+	chunk.message.payload = chunk.message.payload[:end]
 
 	if int(chunk.message.payloadLength) == len(chunk.message.payload) {
 		m = chunk.message
@@ -692,7 +696,7 @@ func (v *protocol) WriteMessage(ctx context.Context, m Message) (err error) {
 			h = c3h
 		}
 
-		if _, err = io.Copy(v.w, bytes.NewReader(h)); err != nil {
+		if _, err = v.w.Write(h); err != nil {
 			return errors.Wrapf(err, "write c0c3 header %x", h)
 		}
 
@@ -701,7 +705,7 @@ func (v *protocol) WriteMessage(ctx context.Context, m Message) (err error) {
 			size = int(v.output.opt.chunkSize)
 		}
 
-		if _, err = io.Copy(v.w, bytes.NewReader(p[:size])); err != nil {
+		if _, err = v.w.Write(p[:size]); err != nil {
 			return errors.Wrapf(err, "write chunk payload %vB", size)
 		}
 		p = p[size:]
