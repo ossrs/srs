@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Video studio</title>
+<style>
+* { box-sizing: border-box; margin: 0; }
+body {
+  height: 100vh; overflow: hidden; display: grid; grid-template-columns: 250px minmax(0, 1fr) 430px;
+  background: #0d1321; color: #eef3fb; font: 17px/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+button, select { font: inherit; color: inherit; background: #1b263d; border: 1px solid #33425f; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+button:hover { border-color: #4da3ff; }
+button:disabled { opacity: .4; cursor: default; }
+:focus-visible { outline: 3px solid #ffb347; outline-offset: 2px; }
+nav { border-right: 1px solid #26334d; padding: 16px 12px; overflow: auto; }
+nav h1 { font-size: 19px; margin: 0 6px 12px; }
+nav button { display: block; width: 100%; text-align: left; background: none; border: 0; color: #b7c5dd; }
+nav button.on { background: #1b263d; color: #fff; font-weight: 600; }
+nav small { display: block; color: #93a3bf; font-weight: 400; }
+nav small.saved { color: #4cd38a; }
+main { padding: 16px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
+#demo { width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 10px; }
+body.recording #demo { box-shadow: 0 0 0 4px #c8323f; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+#record { background: #c8323f; border-color: #c8323f; font-weight: 600; }
+#left { margin-left: auto; color: #b7c5dd; font-variant-numeric: tabular-nums; }
+#message { color: #ffb347; min-height: 25px; }
+#camera { width: 170px; height: 170px; object-fit: cover; border-radius: 50%; background: #1b263d; }
+#meter { width: 170px; height: 8px; margin-top: 8px; background: #1b263d; border-radius: 4px; overflow: hidden; }
+#level { width: 0; height: 100%; background: #4cd38a; }
+#devices { display: grid; gap: 8px; }
+aside { border-left: 1px solid #26334d; padding: 16px 18px; overflow: auto; }
+#step { color: #4da3ff; font-weight: 600; }
+#open { font-size: 27px; line-height: 1.3; font-weight: 600; margin: 6px 0 16px; }
+#tips { padding-left: 22px; font-size: 21px; display: grid; gap: 11px; }
+#after { margin-top: 22px; padding-top: 14px; border-top: 1px solid #26334d; color: #93a3bf; }
+</style>
+
+<nav><h1 id="title"></h1><div id="list"></div></nav>
+<main>
+  <video id="demo" muted playsinline></video>
+  <div class="row">
+    <button id="record">Record</button>
+    <button id="watch">Watch</button>
+    <button id="next" disabled>Next step (Space)</button>
+    <button id="redo" disabled>Redo step (R)</button>
+    <span id="left"></span>
+  </div>
+  <div id="message" role="status"></div>
+  <div class="row">
+    <div><video id="camera" muted autoplay playsinline></video><div id="meter"><div id="level"></div></div></div>
+    <div id="devices">
+      <button id="on">Turn on camera and microphone</button>
+      <select id="cameras" aria-label="Camera" hidden></select>
+      <select id="microphones" aria-label="Microphone" hidden></select>
+    </div>
+  </div>
+</main>
+<aside><div id="step"></div><div id="open"></div><ul id="tips"></ul><div id="after"></div></aside>
+
+<script>
+const $ = id => document.getElementById(id);
+const demo = $('demo');
+let chapters = [], chapter = null, step = 0, mode = 'idle';
+let stream = null, recorder = null, name = '', marks = [], startedAt = 0, saving = Promise.resolve(), saveError = '';
+
+const message = text => { $('message').textContent = text; };
+const stepEnd = () => step + 1 < chapter.steps.length ? chapter.steps[step + 1].t : chapter.dur;
+const seconds = () => (performance.now() - startedAt) / 1000;
+
+// The chapter list and the talking points.
+async function load() {
+  const video = await (await fetch('/api/video')).json();
+  chapters = video.chapters;
+  document.title = $('title').textContent = video.title;
+  $('list').replaceChildren(...chapters.map((c, i) => {
+    const button = document.createElement('button'), note = document.createElement('small');
+    note.textContent = c.takes ? `${c.takes} recorded, the last one is used` : 'Not recorded yet';
+    note.className = c.takes ? 'saved' : '';
+    button.append(`${i + 1}. ${c.title}`, note);
+    button.className = chapter && chapter.id === c.id ? 'on' : '';
+    button.onclick = () => { if (mode !== 'record') pick(i); };
+    return button;
+  }));
+}
+
+function pick(i) {
+  chapter = chapters[i];
+  step = 0;
+  mode = 'idle';
+  demo.src = `/raw/${chapter.id}.mp4`;
+  $('watch').textContent = 'Watch';
+  [...$('list').children].forEach((b, k) => { b.className = k === i ? 'on' : ''; });
+  message('');
+  show();
+}
+
+function show() {
+  const s = chapter.steps[step], after = chapter.steps[step + 1];
+  $('step').textContent = `Step ${step + 1} of ${chapter.steps.length}: ${s.title}, about ${s.sec} seconds`;
+  $('open').textContent = s.open;
+  $('tips').replaceChildren(...s.tips.map(t => Object.assign(document.createElement('li'), { textContent: t })));
+  $('after').textContent = after ? 'Next: ' + after.title : 'This is the last step.';
+  $('next').textContent = after ? 'Next step (Space)' : 'Finish (Space)';
+}
+
+// While recording, the demo waits at the end of a step for the presenter.
+demo.ontimeupdate = () => {
+  if (!chapter) return;
+  $('left').textContent = `${Math.max(0, Math.ceil(stepEnd() - demo.currentTime))} s of demo left in this step`;
+  if (mode === 'record' && demo.currentTime >= stepEnd() - 0.08) demo.pause();
+  if (mode === 'watch' && step + 1 < chapter.steps.length && demo.currentTime >= stepEnd()) { step++; show(); }
+};
+
+$('watch').onclick = () => {
+  if (mode === 'watch' && !demo.paused) { demo.pause(); $('watch').textContent = 'Watch'; return; }
+  if (mode !== 'watch' || demo.ended) { step = 0; demo.currentTime = 0; show(); }
+  mode = 'watch';
+  demo.play();
+  $('watch').textContent = 'Pause';
+};
+
+// Camera and microphone.
+async function turnOn() {
+  const exact = id => $(id).value ? { deviceId: { exact: $(id).value } } : {};
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, ...exact('cameras') },
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...exact('microphones') },
+  });
+  $('camera').srcObject = stream;
+  $('on').hidden = true;
+
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  for (const [id, kind, track] of [['cameras', 'videoinput', stream.getVideoTracks()[0]], ['microphones', 'audioinput', stream.getAudioTracks()[0]]]) {
+    const current = track.getSettings().deviceId;
+    $(id).replaceChildren(...devices.filter(d => d.kind === kind).map(d => new Option(d.label, d.deviceId, false, d.deviceId === current)));
+    $(id).hidden = false;
+  }
+  meter(stream);
+}
+
+function meter(source) {
+  const context = new AudioContext(), analyser = context.createAnalyser(), samples = new Float32Array(1024);
+  context.createMediaStreamSource(source).connect(analyser);
+  const draw = () => {
+    if (stream !== source) return context.close();
+    analyser.getFloatTimeDomainData(samples);
+    $('level').style.width = Math.min(100, Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / 1024) * 500) + '%';
+    requestAnimationFrame(draw);
+  };
+  draw();
+}
+
+$('on').onclick = $('cameras').onchange = $('microphones').onchange = () =>
+  turnOn().catch(e => message('The camera or microphone did not start: ' + e.message));
+
+// Recording. Each mark says which step starts at that time, and a repeated step replaces its earlier try.
+async function save(file, body, append) {
+  const res = await fetch(`/api/save?name=${file}${append ? '&append' : ''}`, { method: 'POST', body });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+}
+
+function playStep() {
+  marks.push({ step, t: seconds() });
+  demo.currentTime = chapter.steps[step].t;
+  demo.play();
+}
+
+$('record').onclick = () => {
+  if (mode === 'record') return finish(false);
+  if (!stream) return message('Turn on the camera and microphone first.');
+
+  const now = new Date(), pad = n => String(n).padStart(2, '0');
+  name = `${chapter.id}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  marks = [];
+  step = 0;
+  saveError = '';
+  mode = 'record';
+  show();
+
+  const type = ['video/webm;codecs=h264,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+  recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 12e6, audioBitsPerSecond: 192e3 });
+  let append = false;
+  recorder.ondataavailable = e => {
+    const more = append;
+    append = true;
+    saving = saving.then(() => save(name + '.webm', e.data, more)).catch(e => { saveError = e.message; });
+  };
+  recorder.onstart = () => { startedAt = performance.now(); playStep(); };
+  recorder.start(1000);
+
+  document.body.classList.add('recording');
+  document.activeElement.blur();
+  $('record').textContent = 'Stop, do not save';
+  $('watch').disabled = true;
+  $('next').disabled = $('redo').disabled = false;
+  message('Recording. Start talking.');
+};
+
+async function finish(keep) {
+  const end = seconds();
+  mode = 'idle';
+  demo.pause();
+  await new Promise(done => { recorder.onstop = done; recorder.stop(); });
+  await saving;
+  if (keep && !saveError) await save(name + '.json', JSON.stringify({ marks, end }, null, 1)).catch(e => { saveError = e.message; });
+
+  document.body.classList.remove('recording');
+  $('record').textContent = 'Record';
+  $('watch').disabled = false;
+  $('watch').textContent = 'Watch';
+  $('next').disabled = $('redo').disabled = true;
+  await load();
+  if (saveError) message('This recording was NOT saved: ' + saveError);
+  else message(keep ? 'Saved. Choose the next chapter, or record this one again.' : 'Stopped. This recording will not be used.');
+}
+
+$('next').onclick = () => {
+  if (mode !== 'record') return;
+  if (step + 1 === chapter.steps.length) return finish(true);
+  step++;
+  show();
+  playStep();
+};
+$('redo').onclick = () => {
+  if (mode !== 'record') return;
+  playStep();
+  message('Say this step again. The earlier try is dropped.');
+};
+onkeydown = e => {
+  if (mode !== 'record' || e.repeat || e.metaKey || e.ctrlKey) return;
+  const button = { Space: 'next', KeyR: 'redo' }[e.code];
+  if (button) { e.preventDefault(); $(button).click(); }
+};
+
+load().then(() => chapters.length ? pick(0) : message('Record the demos first.'));
+</script>
+</html>
