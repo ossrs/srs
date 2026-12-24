@@ -178,8 +178,6 @@ public:
     virtual void gen_bytes(char *bytes, int size);
     // Generate random string [0-9a-z] in size of len bytes.
     virtual std::string gen_str(int len);
-    // Generate random value, use srandom(now_us) to init seed if not initialized.
-    // Predictable, as is gen_bytes: never use for secrets.
     virtual long integer();
     virtual long integer(long min, long max);
 };
