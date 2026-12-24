@@ -1,7 +1,7 @@
-// node edit.js ch01 ...: put the last take of the presenter over the demo, into final/.
+// node edit.js ch01 ...: put the last recording of each step over the demo, into final/.
 // node edit.js all: edit every chapter, join them into final/video.mp4, and write the YouTube chapter times.
 const fs = require('fs'), os = require('os'), path = require('path'), { spawn, spawnSync, execFileSync } = require('child_process');
-const swift = require('./swift'), video = require('./chapters');
+const swift = require('./swift'), takes = require('./takes'), video = require('./chapters');
 const ROOT = path.join(__dirname, '..'), OUT = path.join(ROOT, 'final');
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -38,46 +38,46 @@ function findFace(take, length) {
 }
 
 async function edit(chapter) {
-  const name = fs.readdirSync(path.join(ROOT, 'takes')).filter(f => f.startsWith(chapter.id + '-') && f.endsWith('.json')).sort().pop();
-  if (!name) throw new Error('no recording of ' + chapter.id);
-  const json = path.join(ROOT, 'takes', name), take = json.replace('.json', '.webm'), raw = path.join(ROOT, 'raw', chapter.id);
-  const { marks, end } = JSON.parse(fs.readFileSync(json)), demo = JSON.parse(fs.readFileSync(raw + '.json'));
+  const raw = path.join(ROOT, 'raw', chapter.id), demo = JSON.parse(fs.readFileSync(raw + '.json'));
+  const recorded = takes(path.join(ROOT, 'takes'), chapter.id, chapter.steps.length), inputs = [], faces = [];
 
-  // The last try of each step in the take, and the same step in the demo.
+  // The last recording of each step, and the same step in the demo.
   const parts = chapter.steps.map((step, i) => {
-    const k = marks.map(m => m.step).lastIndexOf(i), last = i + 1 === chapter.steps.length;
-    if (k < 0) throw new Error(`${name} has no step ${i + 1}`);
-    const start = marks[k].t, full = (k + 1 < marks.length ? marks[k + 1].t : end) - start;
+    if (!recorded[i]) throw new Error(`${chapter.id} step ${i + 1} is not recorded`);
+    const { name, t: start, length: full, end } = recorded[i], last = i + 1 === chapter.steps.length;
+    const take = path.join(ROOT, 'takes', name + '.webm');
+    if (!inputs.includes(take)) { inputs.push(take); faces.push(findFace(take, end)); }
     const demoEnd = last ? demo.dur : demo.steps[i + 1].t;
     const length = chapter.slides ? trimSilence(take, start, full, last ? 1 : 0.6) : full;
-    return { start, length, demoStart: demo.steps[i].t, demoLength: Math.min(length, demoEnd - demo.steps[i].t - 0.05), circle: step.big ? LARGE : SMALL };
+    return { input: inputs.indexOf(take), start, length, demoStart: demo.steps[i].t, demoLength: Math.min(length, demoEnd - demo.steps[i].t - 0.05), circle: step.big ? LARGE : SMALL };
   });
-  const [faceX, faceY] = findFace(take, end), inner = LARGE[0] - 2 * RING;
+  const inner = LARGE[0] - 2 * RING, mask = inputs.length + 1;
 
-  const filters = parts.map(({ start, length, demoStart, demoLength, circle }, i) => {
+  const filters = parts.map(({ input, start, length, demoStart, demoLength, circle }, i) => {
+    const [faceX, faceY] = faces[input];
     const from = i ? parts[i - 1].circle : circle, p = `clip(t/${MOVE},0,1)`;
     const move = k => from === circle ? circle[k] : `'${from[k]}+(${circle[k] - from[k]})*${p}*${p}*(3-2*${p})'`;
     const fadeIn = i === 0 && circle === LARGE ? ',fade=t=in:st=0.4:d=0.5:alpha=1' : '';
     return [
       `[0:v]trim=start=${demoStart}:duration=${demoLength},setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=${length - demoLength + 1},trim=duration=${length},format=yuv420p[demo${i}]`,
-      `[1:v]trim=start=${start}:duration=${length},setpts=PTS-STARTPTS,fps=30,crop=w='min(iw,ih)*0.8':h='min(iw,ih)*0.8':x='clip(iw*${faceX}-ow/2,0,iw-ow)':y='clip(ih*${faceY}-oh*0.52,0,ih-oh)',scale=${inner}:${inner},format=rgba[face${i}]`,
-      `[2:v]trim=duration=${length + 1},split[m${i}][r${i}]`,
+      `[${input + 1}:v]trim=start=${start}:duration=${length},setpts=PTS-STARTPTS,fps=30,crop=w='min(iw,ih)*0.8':h='min(iw,ih)*0.8':x='clip(iw*${faceX}-ow/2,0,iw-ow)':y='clip(ih*${faceY}-oh*0.52,0,ih-oh)',scale=${inner}:${inner},format=rgba[face${i}]`,
+      `[${mask}:v]trim=duration=${length + 1},split[m${i}][r${i}]`,
       `[m${i}]scale=${inner}:${inner},format=rgba,alphaextract[mask${i}]`,
       `[r${i}]scale=${LARGE[0]}:${LARGE[0]},format=rgba,colorchannelmixer=rr=0.30:gg=0.64:bb=1[ring${i}]`,
       `[face${i}][mask${i}]alphamerge[round${i}]`,
       `[ring${i}][round${i}]overlay=${RING}:${RING}:format=rgb,format=rgba,scale=w=${move(0)}:h=${move(0)}:eval=${from === circle ? 'init' : 'frame'}${fadeIn}[camera${i}]`,
       `[demo${i}][camera${i}]overlay=x=${move(1)}:y=${move(2)},trim=duration=${length}[v${i}]`,
-      `[1:a]atrim=start=${start}:duration=${length},asetpts=PTS-STARTPTS,aresample=48000,apad=whole_dur=${length},afade=t=in:d=0.03,afade=t=out:st=${length - 0.05}:d=0.05[a${i}]`,
+      `[${input + 1}:a]atrim=start=${start}:duration=${length},asetpts=PTS-STARTPTS,aresample=48000,apad=whole_dur=${length},afade=t=in:d=0.03,afade=t=out:st=${length - 0.05}:d=0.05[a${i}]`,
     ].join(';');
   });
   filters.push(parts.map((_, i) => `[v${i}][a${i}]`).join('') + `concat=n=${parts.length}:v=1:a=1[v][voice]`,
     '[voice]highpass=f=70,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo[a]');
 
   const out = path.join(OUT, chapter.id + '.mp4');
-  await ffmpeg(['-i', raw + '.mp4', '-i', take, '-loop', '1', '-framerate', '30', '-i', path.join(__dirname, 'circle-mask.png'),
+  await ffmpeg(['-i', raw + '.mp4', ...inputs.flatMap(f => ['-i', f]), '-loop', '1', '-framerate', '30', '-i', path.join(__dirname, 'circle-mask.png'),
     '-filter_complex', filters.join(';'), '-map', '[v]', '-map', '[a]', '-r', '30', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '192k', '-t', String(parts.reduce((sum, p) => sum + p.length, 0)), '-movflags', '+faststart', out]);
-  console.log('EDITED', chapter.id, duration(out).toFixed(1) + 's from', name);
+  console.log('EDITED', chapter.id, duration(out).toFixed(1) + 's from', inputs.map(f => path.basename(f)).join(' '));
   return out;
 }
 

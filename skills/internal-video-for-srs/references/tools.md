@@ -30,7 +30,7 @@ Put the clips that the demos play into `media/`; the example chapters need `medi
 FAST=3 node stage.js ch01     # rehearse 3 times faster, with a picture of each step in logs/
 node stage.js ch01 ch02       # record the demos into raw/
 node studio.js                # the recording page for the user, http://localhost:7700
-node edit.js ch01             # put the last recording of the user over the demo, into final/
+node edit.js ch01             # put the last recording of each section over the demo, into final/
 node check.js ch01            # words, pauses, loudness and pictures of the edited chapter
 node edit.js all              # edit and join all chapters, and write the YouTube chapter times
 node subtitle.js zh ch01      # draw the Chinese subtitles on an edited chapter, into final/zh/
@@ -77,9 +77,11 @@ A local web page, on `127.0.0.1` only, where the user watches the demos and reco
 - It shows the demo, the current step, its first sentence and its tips, with the camera in a circle and a sound meter.
 - It records the camera and the microphone with `MediaRecorder` at 1080p, and writes to disk every second.
 - Echo cancellation, noise suppression and automatic gain are off, because the edit sets the loudness.
-- **Next** and **Redo** save a mark with the step number and the time.
+- Each section, which is one step, is its own recording: a WebM file, and a JSON file with the step number and the length.
+- A pause stops the recording and the demo together, so the file has no gap and the edit needs no cut. The picture of the user jumps a little there, so pause between sentences.
 - The demo waits at the end of a step when the user talks longer than the demo.
-- A recording counts only when it is finished and saved. The last saved recording of each chapter is used.
+- A review plays the saved recording over the demo in the browser, without an edit. It is close to the final picture, but the edit also centers the face, sets the loudness, and cuts the silence in slides.
+- A recording counts only when it is saved. `takes.js` finds the last saved one of each step, for the studio and for the edit.
 
 Restart the studio after changing the chapter definitions, but never while the user is recording.
 
@@ -87,11 +89,11 @@ Restart the studio after changing the chapter definitions, but never while the u
 
 One FFmpeg command per chapter puts the recording over the demo:
 
-- **Step by step**: for each step, take the last try of the user and the demo from the start of that step. Cut the demo when the user talks less, and hold its last picture when they talk more.
+- **Step by step**: for each step, take the last recording of the user, which can be in different files, and the demo from the start of that step. Cut the demo when the user talks less, and hold its last picture when they talk more.
 - **Silence**: in chapters with only slides, cut the silence at the end of each step, and keep about 0.6 seconds. Do not cut it in demos, where the user may be waiting for the picture.
 - **Camera**: crop a square of 80% of the picture height around the face, then apply the circle mask and a thin blue ring.
 - **Circle**: 684 pixels at (1150, 198) next to the title, and 324 pixels at (1556, 716) in the corner. The move between them takes 0.7 seconds.
-- **Face position**: find the face in about 9 pictures of the recording, and use the median, because the user sits differently each time. On macOS, the Vision framework does this locally.
+- **Face position**: find the face in about 9 pictures of each recording, and use the median, because the user sits differently each time. On macOS, the Vision framework does this locally.
 - **Sound**: a high-pass filter at 70 Hz, then `loudnorm=I=-15:TP=-1.5:LRA=11`, at 48 kHz stereo.
 - **Joining**: all chapters have the same encoding, so they join without encoding again. Compute the YouTube chapter times from their lengths.
 

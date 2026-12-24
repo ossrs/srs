@@ -1,6 +1,6 @@
 // Send a file of a folder over HTTP. Chrome plays and seeks an MP4 only with range requests.
 const fs = require('fs'), path = require('path');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.mp4': 'video/mp4' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.mp4': 'video/mp4', '.webm': 'video/webm' };
 
 module.exports = (req, res, dir, name) => {
   const file = path.join(dir, name);

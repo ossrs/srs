@@ -93,16 +93,18 @@ Show the important moment within the first 5 to 10 seconds of a step. The user o
 
 Start the studio page with `studio.js`, and give the user its link, `http://localhost:7700`, with these instructions:
 
-1. **Watch** a chapter, and ask for changes before recording it.
-2. **Turn on camera and microphone**, and choose the devices.
-3. **Record** and talk. **Space** goes to the next step, and **R** says the current step again.
-4. After the last step, press **Space** once more to save.
+1. **Turn on camera and microphone**, and choose the devices.
+2. **Prepare** one section, which is one step of a chapter: read the tips, and play its demo with **Space**, **←** and **→**. Ask for changes before recording it.
+3. **Record** only this section with **R**. **Space** pauses to think, and continues. **Enter** saves the section.
+4. **Review** it right away with **V**: the demo, the camera circle and the voice together. **Space** pauses and continues the review, and **V** stops it. **R** records it again, and **Enter** goes to the next section.
+
+The user can record the sections in any order and on different days, and record one again without touching the others.
 
 Ask the user to record the first chapter alone. Edit and check it, and agree on the style before they record the rest.
 
 ### Step 6: Edit and check each chapter
 
-When the user says a chapter is done, always look for the newest saved recording, because they may have recorded it again. Then edit it with `edit.js`, run `check.js`, and check:
+When the user says a chapter is done, edit it again, because they may have recorded some sections again. The last saved recording of each section is used. Then edit it with `edit.js`, run `check.js`, and check:
 
 - **Words**: turn the speech into text on this computer, and compare it with the tips. The tool mishears names and protocols, so ask the user about an unclear word instead of calling it wrong.
 - **Picture**: the face is centered, the camera does not freeze, and the important moment of each step is still shown.

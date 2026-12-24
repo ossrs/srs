@@ -1,18 +1,15 @@
 // node studio.js: the page where the presenter watches the demos and records, on http://localhost:7700.
 const fs = require('fs'), http = require('http'), path = require('path');
-const serveFile = require('./serve-file'), video = require('./chapters');
+const serveFile = require('./serve-file'), takes = require('./takes'), video = require('./chapters');
 const ROOT = path.join(__dirname, '..'), TAKES = path.join(ROOT, 'takes'), PORT = +process.env.PORT || 7700;
 fs.mkdirSync(TAKES, { recursive: true });
 
-// The chapters with a recorded demo. A take counts when its JSON file exists.
+// The chapters with a recorded demo, and the last recording of each step.
 const chapters = () => video.chapters.flatMap(({ id, title, steps }) => {
   const file = path.join(ROOT, 'raw', id + '.json');
   if (!fs.existsSync(file)) return [];
-  const demo = JSON.parse(fs.readFileSync(file));
-  return [{
-    id, title, dur: demo.dur, steps: steps.map((s, i) => ({ ...s, t: demo.steps[i].t })),
-    takes: fs.readdirSync(TAKES).filter(f => f.startsWith(id + '-') && f.endsWith('.json')).length,
-  }];
+  const demo = JSON.parse(fs.readFileSync(file)), recorded = takes(TAKES, id, steps.length);
+  return [{ id, title, dur: demo.dur, steps: steps.map((s, i) => ({ ...s, t: demo.steps[i].t, take: recorded[i] })) }];
 });
 
 http.createServer((req, res) => {
@@ -22,6 +19,7 @@ http.createServer((req, res) => {
 
   if (url.pathname === '/') return serveFile(req, res, __dirname, 'studio.html');
   if (url.pathname.startsWith('/raw/')) return serveFile(req, res, path.join(ROOT, 'raw'), url.pathname.slice(5));
+  if (url.pathname.startsWith('/takes/')) return serveFile(req, res, TAKES, url.pathname.slice(7));
   if (url.pathname === '/api/video') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ title: video.title, chapters: chapters() }));
