@@ -92,9 +92,7 @@ extern bool srs_utest_socket_cloexec(srs_socket_t fd);
 extern bool srs_utest_file_sparse(FILE *fp);
 
 // While it lives, random() draws from a sequence of its own, seeded by seed, and when it goes, random()
-// goes on with the sequence it had before. A test that needs fixed random values, like RTX sequence
-// numbers, seeds by it, never by srandom(), which would give every later test of the run, and every
-// run, the same values, such as the random ports of srs_utest_random_port.
+// goes on with the sequence it had before.
 class SrsUtestRandomState
 {
 private:

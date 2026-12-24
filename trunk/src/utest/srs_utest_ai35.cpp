@@ -16,6 +16,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 
 #include <vector>
 
@@ -166,6 +169,91 @@ VOID TEST(PlatformTest, RandomUsesMoreThan15Bits)
     }
     EXPECT_GT(bits, 0x7fffL);
 }
+
+VOID TEST(PlatformTest, RandomStringsDifferForTheSameSeed)
+{
+    SrsRand rand;
+
+    string first;
+    if (true) {
+        SrsUtestRandomState state(7);
+        first = rand.gen_str(32);
+    }
+
+    string second;
+    if (true) {
+        SrsUtestRandomState state(7);
+        second = rand.gen_str(32);
+    }
+
+    EXPECT_EQ(32, (int)first.length());
+    EXPECT_EQ(32, (int)second.length());
+    EXPECT_STRNE(first.c_str(), second.c_str());
+
+    for (int i = 0; i < (int)first.length(); i++) {
+        EXPECT_TRUE((first[i] >= '0' && first[i] <= '9') || (first[i] >= 'a' && first[i] <= 'z'));
+    }
+}
+
+VOID TEST(PlatformTest, RandomNumbersDifferForTheSameSeed)
+{
+    SrsRand rand;
+
+    vector<string> bytes;
+    vector<vector<long> > numbers;
+    for (int i = 0; i < 2; i++) {
+        SrsUtestRandomState state(7);
+
+        string b(1536, 0);
+        rand.gen_bytes(&b[0], (int)b.size());
+        bytes.push_back(b);
+
+        vector<long> n;
+        for (int j = 0; j < 64; j++) {
+            n.push_back(rand.integer());
+        }
+        numbers.push_back(n);
+    }
+
+    EXPECT_TRUE(bytes[0] != bytes[1]);
+    EXPECT_TRUE(numbers[0] != numbers[1]);
+
+    for (int i = 0; i < (int)bytes[0].size(); i++) {
+        EXPECT_GE((int)(uint8_t)bytes[0][i], 0x0f);
+        EXPECT_LE((int)(uint8_t)bytes[0][i], 0xf0);
+    }
+
+    for (int i = 0; i < (int)numbers[0].size(); i++) {
+        EXPECT_GE(numbers[0][i], 0);
+        EXPECT_LE(numbers[0][i], 0x7fffffffL);
+
+        long v = rand.integer(100, 103);
+        EXPECT_GE(v, 100);
+        EXPECT_LE(v, 103);
+    }
+}
+
+#ifndef _WIN32 // POSIX only: setrlimit
+VOID TEST(PlatformTest, RandomStringsWhenOutOfDescriptors)
+{
+    SrsRand rand;
+    EXPECT_EQ(8, (int)rand.gen_str(8).length());
+
+    struct rlimit limit;
+    ASSERT_EQ(0, ::getrlimit(RLIMIT_NOFILE, &limit));
+
+    struct rlimit none = limit;
+    none.rlim_cur = 0;
+    ASSERT_EQ(0, ::setrlimit(RLIMIT_NOFILE, &none));
+
+    int fd = ::open("/dev/null", O_RDONLY);
+    string id = rand.gen_str(8);
+    EXPECT_EQ(0, ::setrlimit(RLIMIT_NOFILE, &limit));
+
+    EXPECT_EQ(-1, fd);
+    EXPECT_EQ(8, (int)id.length());
+}
+#endif
 
 VOID TEST(PlatformTest, InitstateRepeatsForTheSameSeed)
 {

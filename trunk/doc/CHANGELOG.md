@@ -7,6 +7,7 @@ The changelog for SRS.
 <a name="v8-changes"></a>
 
 ## SRS 8.0 Changelog
+* v8.0, 2026-12-24, Merge [#4833](https://github.com/ossrs/srs/pull/4833): HLS: Fix predictable session ids. v8.0.89 (#4833)
 * v8.0, 2026-12-20, Merge [#4828](https://github.com/ossrs/srs/pull/4828): Config: Check vhost chunk_size faster. v8.0.88 (#4828)
 * v8.0, 2026-12-20, Merge [#4825](https://github.com/ossrs/srs/pull/4825): RTC: Support multiple candidates. v8.0.87 (#4825)
 * v8.0, 2026-12-18, Merge [#4824](https://github.com/ossrs/srs/pull/4824): RTC: Fix players freezing on renumbered packets. v8.0.86 (#4824)

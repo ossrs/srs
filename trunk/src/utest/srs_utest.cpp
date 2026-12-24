@@ -151,16 +151,6 @@ bool srs_utest_file_sparse(FILE *fp)
 
 SrsUtestRandomState::SrsUtestRandomState(unsigned int seed)
 {
-    // SrsRand seeds random() from the clock at its first use; make that use before the first state,
-    // so it seeds the run's sequence, not this one, which would leave the run's at the default seed.
-    // Only then, so a state made inside another draws nothing from it.
-    static bool run_seeded = false;
-    if (!run_seeded) {
-        run_seeded = true;
-        SrsRand rand;
-        rand.integer();
-    }
-
     previous_ = srs_initstate(seed, state_, sizeof(state_));
 }
 

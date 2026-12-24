@@ -95,7 +95,7 @@ target_compile_definitions(srs_modules PUBLIC
 target_compile_options(srs_modules PUBLIC /W3 /utf-8)
 # ST's context switch does not keep the shadow stack that /CETCOMPAT turns on.
 target_link_options(srs_modules PUBLIC /CETCOMPAT:NO)
-target_link_libraries(srs_modules PUBLIC st OpenSSL::SSL OpenSSL::Crypto libSRTP::srtp2 srt_lib ws2_32 iphlpapi)
+target_link_libraries(srs_modules PUBLIC st OpenSSL::SSL OpenSSL::Crypto libSRTP::srtp2 srt_lib ws2_32 iphlpapi bcrypt)
 if(SRS_FFMPEG_FIT)
   target_link_libraries(srs_modules PUBLIC ffmpeg)
 endif()

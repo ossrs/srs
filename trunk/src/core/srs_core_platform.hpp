@@ -288,6 +288,7 @@ extern long srs_random();
 // Windows has no initstate and setstate either.
 extern char *srs_initstate(unsigned int seed, char *state, size_t size);
 extern char *srs_setstate(char *state);
+extern int srs_random_bytes(void *buf, size_t size);
 
 ///////////////////////////////////////////////////////////
 // 3. Calls: files
