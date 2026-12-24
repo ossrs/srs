@@ -150,6 +150,7 @@ public:
 public:
     virtual void gen_bytes(char *bytes, int size);
     virtual std::string gen_str(int len);
+    // Predictable, as is gen_bytes: never use for secrets.
     virtual long integer();
     virtual long integer(long min, long max);
 };
