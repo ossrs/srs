@@ -34,4 +34,6 @@
 #define UINT32_MAX (4294967295U)
 #endif
 
+extern int srs_random_bytes(void *buf, size_t size);
+
 #endif

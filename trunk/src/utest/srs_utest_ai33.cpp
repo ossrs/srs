@@ -6,6 +6,11 @@
 #include <srs_utest_ai33.hpp>
 
 #include <srs_kernel_error.hpp>
+#include <srs_kernel_utility.hpp>
+
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/resource.h>
 
 using namespace std;
 
@@ -439,4 +444,47 @@ VOID TEST(ReproduceIssue4756, CameraSpsWithTrailingZerosInSequenceHeader)
     ASSERT_TRUE(format.vcodec() != NULL);
     EXPECT_EQ(1280, format.vcodec()->width_);
     EXPECT_EQ(720, format.vcodec()->height_);
+}
+
+VOID TEST(KernelUtilityTest, RandomStringsDifferForTheSameSeed)
+{
+    SrsRand rand;
+    rand.integer();
+
+    vector<string> ids;
+    for (int i = 0; i < 2; i++) {
+        char seeded[128];
+        char *previous = ::initstate(7, seeded, sizeof(seeded));
+        ids.push_back(rand.gen_str(32));
+        ::setstate(previous);
+    }
+
+    EXPECT_EQ(32, (int)ids[0].length());
+    EXPECT_EQ(32, (int)ids[1].length());
+    EXPECT_STRNE(ids[0].c_str(), ids[1].c_str());
+
+    for (int i = 0; i < (int)ids[0].length(); i++) {
+        char c = ids[0][i];
+        EXPECT_TRUE((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z'));
+    }
+}
+
+VOID TEST(KernelUtilityTest, RandomStringsWhenOutOfDescriptors)
+{
+    SrsRand rand;
+    EXPECT_EQ(8, (int)rand.gen_str(8).length());
+
+    struct rlimit limit;
+    ASSERT_EQ(0, ::getrlimit(RLIMIT_NOFILE, &limit));
+
+    struct rlimit none = limit;
+    none.rlim_cur = 0;
+    ASSERT_EQ(0, ::setrlimit(RLIMIT_NOFILE, &none));
+
+    int fd = ::open("/dev/null", O_RDONLY);
+    string id = rand.gen_str(8);
+    EXPECT_EQ(0, ::setrlimit(RLIMIT_NOFILE, &limit));
+
+    EXPECT_EQ(-1, fd);
+    EXPECT_EQ(8, (int)id.length());
 }

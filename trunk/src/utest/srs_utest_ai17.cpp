@@ -5852,6 +5852,50 @@ VOID TEST(HookRejectionTest, HlsDeniedViewerCannotRetryWithSameCtx)
     stream.hls_.security_ = NULL;
 }
 
+VOID TEST(HookRejectionTest, HlsSessionIdIsNotGuessable)
+{
+    srs_error_t err = srs_success;
+
+    SrsHttpMuxEntry entry;
+    entry.pattern = "/";
+
+    SrsRand rand;
+    rand.integer();
+
+    vector<string> ids;
+    for (int i = 0; i < 2; i++) {
+        SrsVodStream stream("/tmp");
+        stream.set_fs_factory(new MockFileReaderFactoryForVodStream("#EXTM3U\n#EXTINF:10.000,\nstream1-0.ts\n"));
+        stream.set_path(new MockSrsPathAlwaysExists());
+        stream.entry_ = &entry;
+
+        MockSecurityForHlsStream security;
+        srs_freep(stream.hls_.security_);
+        stream.hls_.security_ = &security;
+
+        char seeded[128];
+        char *previous = ::initstate(7, seeded, sizeof(seeded));
+
+        string resp;
+        err = mock_vod_serve_m3u8(&stream, "/live/stream1.m3u8", resp);
+        ::setstate(previous);
+        HELPER_EXPECT_SUCCESS(err);
+
+        if (stream.hls_.map_ctx_info_.size() == 1) {
+            string ctx = stream.hls_.map_ctx_info_.begin()->first;
+            EXPECT_NE(string::npos, resp.find("hls_ctx=" + ctx + "\n"));
+            ids.push_back(ctx);
+        }
+
+        stream.hls_.security_ = NULL;
+    }
+
+    ASSERT_EQ(2, (int)ids.size());
+    EXPECT_EQ(16, (int)ids[0].length());
+    EXPECT_EQ(16, (int)ids[1].length());
+    EXPECT_STRNE(ids[0].c_str(), ids[1].c_str());
+}
+
 // The application code a hook returns to reject an unauthorized client.
 #define MOCK_HOOK_REJECT_STATUS 401
 

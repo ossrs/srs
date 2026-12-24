@@ -186,7 +186,7 @@ srs_error_t SrsHlsStream::serve_new_session(ISrsHttpResponseWriter *w, ISrsHttpM
         SrsRand rand;
         // make sure unique
         do {
-            ctx = rand.gen_str(8); // the same as cid
+            ctx = rand.gen_str(16);
         } while (ctx_is_exist(ctx));
     }
 

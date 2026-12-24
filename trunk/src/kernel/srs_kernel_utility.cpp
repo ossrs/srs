@@ -768,10 +768,13 @@ std::string SrsRand::gen_str(int len)
 {
     static string random_table = "01234567890123456789012345678901234567890123456789abcdefghijklmnopqrstuvwxyz";
 
+    vector<unsigned char> bytes(len);
+    srs_assert(srs_random_bytes(bytes.data(), len) == 0);
+
     string ret;
     ret.reserve(len);
     for (int i = 0; i < len; ++i) {
-        ret.append(1, random_table[integer() % random_table.size()]);
+        ret.append(1, random_table[bytes[i] % random_table.size()]);
     }
 
     return ret;
