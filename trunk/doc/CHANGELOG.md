@@ -7,6 +7,7 @@ The changelog for SRS.
 <a name="v7-changes"></a>
 
 ## SRS 7.0 Changelog
+* v7.0, 2026-12-24, Merge [#4834](https://github.com/ossrs/srs/pull/4834): HLS: Fix predictable session ids. v7.0.222 (#4834)
 * <strong>v7.0, 2026-12-20, [7.0 release0(7.0.221)](https://github.com/ossrs/srs/releases/tag/v7.0-r0) released. 335711 lines.</strong>
 * v7.0, 2026-12-20, RTC: Fix crash by an idle HTTP client. v7.0.221
 * v7.0, 2026-12-19, Merge [#4831](https://github.com/ossrs/srs/pull/4831): ST: Fix crash on CentOS 7 with SELinux. v7.0.220 (#4831)

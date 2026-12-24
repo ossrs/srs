@@ -758,9 +758,11 @@ SrsRand::~SrsRand()
 
 void SrsRand::gen_bytes(char *bytes, int size)
 {
+    srs_assert(srs_random_bytes(bytes, size) == 0);
+
     for (int i = 0; i < size; i++) {
         // the common value in [0x0f, 0xf0]
-        bytes[i] = 0x0f + (integer() % (256 - 0x0f - 0x0f));
+        bytes[i] = 0x0f + ((uint8_t)bytes[i] % (256 - 0x0f - 0x0f));
     }
 }
 
@@ -768,10 +770,13 @@ std::string SrsRand::gen_str(int len)
 {
     static string random_table = "01234567890123456789012345678901234567890123456789abcdefghijklmnopqrstuvwxyz";
 
+    vector<unsigned char> bytes(len);
+    srs_assert(srs_random_bytes(bytes.data(), len) == 0);
+
     string ret;
     ret.reserve(len);
     for (int i = 0; i < len; ++i) {
-        ret.append(1, random_table[integer() % random_table.size()]);
+        ret.append(1, random_table[bytes[i] % random_table.size()]);
     }
 
     return ret;
@@ -779,13 +784,10 @@ std::string SrsRand::gen_str(int len)
 
 long SrsRand::integer()
 {
-    static bool _random_initialized = false;
-    if (!_random_initialized) {
-        _random_initialized = true;
-        ::srandom((unsigned long)(srs_time_now_realtime() | (::getpid() << 13)));
-    }
+    uint32_t v = 0;
+    srs_assert(srs_random_bytes(&v, sizeof(v)) == 0);
 
-    return random();
+    return (long)(v & 0x7fffffff);
 }
 
 long SrsRand::integer(long min, long max)
