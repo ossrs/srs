@@ -195,6 +195,44 @@ VOID TEST(PlatformTest, RandomStringsDifferForTheSameSeed)
     }
 }
 
+VOID TEST(PlatformTest, RandomNumbersDifferForTheSameSeed)
+{
+    SrsRand rand;
+
+    vector<string> bytes;
+    vector<vector<long> > numbers;
+    for (int i = 0; i < 2; i++) {
+        SrsUtestRandomState state(7);
+
+        string b(1536, 0);
+        rand.gen_bytes(&b[0], (int)b.size());
+        bytes.push_back(b);
+
+        vector<long> n;
+        for (int j = 0; j < 64; j++) {
+            n.push_back(rand.integer());
+        }
+        numbers.push_back(n);
+    }
+
+    EXPECT_TRUE(bytes[0] != bytes[1]);
+    EXPECT_TRUE(numbers[0] != numbers[1]);
+
+    for (int i = 0; i < (int)bytes[0].size(); i++) {
+        EXPECT_GE((int)(uint8_t)bytes[0][i], 0x0f);
+        EXPECT_LE((int)(uint8_t)bytes[0][i], 0xf0);
+    }
+
+    for (int i = 0; i < (int)numbers[0].size(); i++) {
+        EXPECT_GE(numbers[0][i], 0);
+        EXPECT_LE(numbers[0][i], 0x7fffffffL);
+
+        long v = rand.integer(100, 103);
+        EXPECT_GE(v, 100);
+        EXPECT_LE(v, 103);
+    }
+}
+
 #ifndef _WIN32 // POSIX only: setrlimit
 VOID TEST(PlatformTest, RandomStringsWhenOutOfDescriptors)
 {

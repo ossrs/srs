@@ -2660,9 +2660,6 @@ VOID TEST(RtcPlayStreamTest, InitializeSuccess)
     srs_freep(video_desc);
 }
 
-// The play stream assembles every send track it creates, so each track starts its RTX sequence space at a random
-// point. The generator is reseeded with a fixed seed whose draws are not 0, so an unassembled track, which starts
-// at 0, cannot pass.
 VOID TEST(RtcPlayStreamTest, InitializeAssemblesSendTracks)
 {
     srs_error_t err;
@@ -2674,13 +2671,6 @@ VOID TEST(RtcPlayStreamTest, InitializeAssemblesSendTracks)
     MockRtcAsyncTaskExecutor mock_async_executor;
     MockExpire mock_expire;
     MockRtcPacketSender mock_packet_sender;
-
-    SrsContextId cid;
-    cid.set_value("test-play-stream-assemble-cid");
-    SrsUniquePtr<SrsRtcPlayStream> play_stream(new SrsRtcPlayStream(&mock_async_executor, &mock_expire, &mock_packet_sender, cid));
-    play_stream->config_ = &mock_config;
-    play_stream->rtc_sources_ = &mock_rtc_sources;
-    play_stream->stat_ = &mock_stat;
 
     SrsUniquePtr<SrsRtcTrackDescription> audio_desc(new SrsRtcTrackDescription());
     audio_desc->type_ = "audio";
@@ -2698,40 +2688,26 @@ VOID TEST(RtcPlayStreamTest, InitializeAssemblesSendTracks)
     sub_relations[12345] = audio_desc.get();
     sub_relations[67890] = video_desc.get();
 
-    // Fix the RTX sequence numbers by a seed of the test's own, which lasts until the test returns.
-    SrsUtestRandomState seeded(1);
+    int audio_seq = 0;
+    int video_seq = 0;
+    for (int i = 0; i < 3; i++) {
+        SrsContextId cid;
+        cid.set_value("test-play-stream-assemble-cid");
+        SrsUniquePtr<SrsRtcPlayStream> play_stream(new SrsRtcPlayStream(&mock_async_executor, &mock_expire, &mock_packet_sender, cid));
+        play_stream->config_ = &mock_config;
+        play_stream->rtc_sources_ = &mock_rtc_sources;
+        play_stream->stat_ = &mock_stat;
 
-    HELPER_EXPECT_SUCCESS(play_stream->initialize(&mock_request, sub_relations));
+        HELPER_EXPECT_SUCCESS(play_stream->initialize(&mock_request, sub_relations));
 
-    ASSERT_EQ(1, (int)play_stream->audio_tracks_.size());
-    ASSERT_EQ(1, (int)play_stream->video_tracks_.size());
-    EXPECT_NE(0, (int)play_stream->audio_tracks_[12345]->rtx_seq_);
-    EXPECT_NE(0, (int)play_stream->video_tracks_[67890]->rtx_seq_);
-}
-
-// The test above, defined before this one of its suite so it runs before it, fixes its RTX sequence
-// numbers by its own seed. The run's random() must not go on with that seed's sequence: every run would
-// then draw the same values after it, and two runs at once would listen on the same random ports.
-VOID TEST(RtcPlayStreamTest, InitializeSeedLeavesRunSequence)
-{
-    std::vector<long> seeded;
-    if (true) {
-        SrsUtestRandomState state(1);
-        for (int i = 0; i < 1024; i++) {
-            seeded.push_back(srs_random());
-        }
+        ASSERT_EQ(1, (int)play_stream->audio_tracks_.size());
+        ASSERT_EQ(1, (int)play_stream->video_tracks_.size());
+        audio_seq |= play_stream->audio_tracks_[12345]->rtx_seq_;
+        video_seq |= play_stream->video_tracks_[67890]->rtx_seq_;
     }
 
-    std::vector<long> run;
-    for (int i = 0; i < 4; i++) {
-        run.push_back(srs_random());
-    }
-
-    bool found = false;
-    for (int i = 0; i + (int)run.size() <= (int)seeded.size() && !found; i++) {
-        found = std::equal(run.begin(), run.end(), seeded.begin() + i);
-    }
-    EXPECT_FALSE(found);
+    EXPECT_NE(0, audio_seq);
+    EXPECT_NE(0, video_seq);
 }
 
 VOID TEST(RtcPlayStreamTest, OnStreamChangeSuccess)
