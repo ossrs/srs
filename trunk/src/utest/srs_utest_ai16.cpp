@@ -4404,8 +4404,6 @@ static srs_error_t mock_hls_stream_serve_new_session(SrsHlsStream *hls, std::str
     return err;
 }
 
-// A new HLS session without a client-chosen hls_ctx gets an 8-character ctx drawn through the
-// injected generator. The ctx is kept as the session and written into the master playlist.
 VOID TEST(HlsStreamTest, NewSessionDrawsCtxThroughInjectedRand)
 {
     srs_error_t err = srs_success;
@@ -4442,7 +4440,7 @@ VOID TEST(HlsStreamTest, NewSessionDrawsCtxThroughInjectedRand)
 
     EXPECT_EQ(1, (int)rand.gen_str_lens_.size());
     if (rand.gen_str_lens_.size() == 1) {
-        EXPECT_EQ(8, rand.gen_str_lens_[0]);
+        EXPECT_EQ(16, rand.gen_str_lens_[0]);
     }
 
     EXPECT_EQ(1, stat.on_client_count_);

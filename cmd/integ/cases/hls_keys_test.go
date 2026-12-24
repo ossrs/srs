@@ -354,8 +354,7 @@ func fetchPlaylist(c *check.C, raw string) *hls.Playlist {
 	return pl
 }
 
-// sessionCtx is a new hls_ctx of the case's own, 8 characters like the ones
-// SRS makes.
+// sessionCtx is a new hls_ctx of the case's own.
 func sessionCtx() string {
 	b := make([]byte, 4)
 	rand.Read(b)

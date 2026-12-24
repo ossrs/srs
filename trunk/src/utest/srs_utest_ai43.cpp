@@ -3737,7 +3737,7 @@ VOID TEST(AppHttpStaticTest, HlsTsCtxOff_SessionPlaylistServedAsFile)
     MockBufferIO master;
     HELPER_ASSERT_SUCCESS(vod.get("/live/livestream.m3u8", &master));
     string ctx = static_utest_ctx(http_api_utest_body(master));
-    ASSERT_EQ(8, (int)ctx.length()) << http_api_utest_body(master);
+    ASSERT_EQ(16, (int)ctx.length()) << http_api_utest_body(master);
 
     for (int i = 0; i < 2; i++) {
         MockBufferIO media;
@@ -3851,7 +3851,7 @@ VOID TEST(AppHttpStaticTest, HlsPlayerWithToken_MasterPlaylistKeepsToken)
     MockBufferIO master;
     HELPER_ASSERT_SUCCESS(vod.get("/live/livestream.m3u8?token=abc", &master));
     string ctx = static_utest_ctx(http_api_utest_body(master));
-    ASSERT_EQ(8, (int)ctx.length()) << http_api_utest_body(master);
+    ASSERT_EQ(16, (int)ctx.length()) << http_api_utest_body(master);
     string media_url = "/live/livestream.m3u8?hls_ctx=" + ctx + "&token=abc";
     EXPECT_STREQ(("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,AVERAGE-BANDWIDTH=1\n" + media_url + "\n").c_str(),
                  http_api_utest_body(master).c_str());

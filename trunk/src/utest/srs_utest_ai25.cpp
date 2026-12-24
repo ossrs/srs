@@ -369,6 +369,49 @@ VOID TEST(HookRejectionTest, HlsDeniedViewerCannotRetryWithSameCtx)
     hls->security_ = NULL;
 }
 
+VOID TEST(HookRejectionTest, HlsSessionIdIsNotGuessable)
+{
+    srs_error_t err = srs_success;
+
+    MockStatisticForLiveStream stat;
+    MockSecurity security;
+    MockFileReaderFactoryForHlsStream factory("#EXTM3U\n#EXTINF:10.000,\nstream1-0.ts\n");
+    MockAppConfigForLiveStreamHooks config;
+    MockHttpHooksForLiveStream hooks;
+
+    vector<string> ids;
+    for (int i = 0; i < 2; i++) {
+        SrsUtestRandomState state(7);
+
+        SrsUniquePtr<SrsHlsStream> hls(new SrsHlsStream());
+        hls->config_ = &config;
+        hls->stat_ = &stat;
+        hls->hooks_ = &hooks;
+        srs_freep(hls->security_);
+        hls->security_ = &security;
+        hls->shared_timer_ = NULL;
+
+        string resp;
+        HELPER_EXPECT_SUCCESS(mock_hls_serve_m3u8(hls.get(), &factory, "/live/stream1.m3u8", resp));
+
+        if (hls->map_ctx_info_.size() == 1) {
+            string ctx = hls->map_ctx_info_.begin()->first;
+            EXPECT_NE(string::npos, resp.find("hls_ctx=" + ctx + "\n"));
+            ids.push_back(ctx);
+        }
+
+        hls->config_ = NULL;
+        hls->stat_ = NULL;
+        hls->hooks_ = NULL;
+        hls->security_ = NULL;
+    }
+
+    ASSERT_EQ(2, (int)ids.size());
+    EXPECT_EQ(16, (int)ids[0].length());
+    EXPECT_EQ(16, (int)ids[1].length());
+    EXPECT_STRNE(ids[0].c_str(), ids[1].c_str());
+}
+
 // RTMP: authorization must be decided before the client is told playback started.
 //
 // SrsRtmpConn::stream_service_cycle() calls rtmp_->start_play() first, which sends StreamBegin and

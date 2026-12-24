@@ -193,7 +193,7 @@ srs_error_t SrsHlsStream::serve_new_session(ISrsHttpResponseWriter *w, ISrsHttpM
 
     if (ctx.empty()) {
         do {
-            ctx = rand_->gen_str(8); // The same length as a cid.
+            ctx = rand_->gen_str(16);
         } while (ctx_is_exist(ctx));
     }
 

@@ -11,6 +11,7 @@
 #include <stdarg.h>
 
 #ifdef _WIN32
+#include <bcrypt.h>
 #include <direct.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -432,6 +433,16 @@ long srs_random()
     uint64_t v = srs_random_load() * 6364136223846793005ULL + 1442695040888963407ULL;
     srs_random_store(v);
     return (long)(v >> 33);
+}
+
+int srs_random_bytes(void *buf, size_t size)
+{
+    NTSTATUS r0 = ::BCryptGenRandom(NULL, (PUCHAR)buf, (ULONG)size, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (r0 < 0) {
+        errno = EIO;
+        return -1;
+    }
+    return 0;
 }
 
 char *srs_initstate(unsigned int seed, char *state, size_t size)
@@ -1253,6 +1264,28 @@ void srs_srandom(unsigned int seed)
 long srs_random()
 {
     return ::random();
+}
+
+int srs_random_bytes(void *buf, size_t size)
+{
+    static int fd = -1;
+    if (fd < 0 && (fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC)) < 0) {
+        return -1;
+    }
+
+    size_t nn = 0;
+    while (nn < size) {
+        ssize_t r0 = ::read(fd, (char *)buf + nn, size - nn);
+        if (r0 < 0 && errno == EINTR) {
+            continue;
+        }
+        if (r0 <= 0) {
+            return -1;
+        }
+        nn += r0;
+    }
+
+    return 0;
 }
 
 char *srs_initstate(unsigned int seed, char *state, size_t size)
