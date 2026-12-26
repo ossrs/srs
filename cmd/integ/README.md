@@ -41,6 +41,9 @@ On Windows:
 - Every server has only the listeners of the features it is built with.
 - Windows has no signals, so the suite starts each server in a process group
   of its own and sends SIGTERM as Ctrl+Break.
+- The SRT cases use gosrt and FFmpeg. The cases of zsiec/srtgo, which does not
+  compile there, and of the libsrt client, which is not built there, are
+  skipped.
 - The runner's `integ [pattern]` step runs the suite there.
 
 Flags, after `-args`:

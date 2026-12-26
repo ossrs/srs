@@ -14,7 +14,6 @@ import (
 	"time"
 
 	gosrt "github.com/datarhei/gosrt"
-	zsrt "github.com/zsiec/srtgo"
 
 	"srs-integ/internal/media"
 	"srs-integ/internal/report"
@@ -68,31 +67,6 @@ func listenGosrt(t *testing.T, passphrase string, keylen int, serve func(c peer,
 		}
 		serve(c, req.StreamId())
 	})
-}
-
-// listenZsiec is a zsiec/srtgo listener; it gets the stream ID from its
-// accept gate, by the caller's address.
-func listenZsiec(t *testing.T, passphrase string, keylen int, serve func(c peer, streamID string)) string {
-	t.Helper()
-	cfg := zsrt.DefaultConfig()
-	cfg.Passphrase = passphrase
-	cfg.KeyLength = keylen
-	cfg.Linger = -1
-	ln, err := zsrt.Listen("127.0.0.1:0", cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go serve(c, c.StreamID())
-		}
-	}()
-	return ln.Addr().String()
 }
 
 // relayServer serves a publisher, whose stream ID ends with m=publish, by
@@ -153,8 +127,8 @@ func TestClients(t *testing.T) {
 			t.Errorf("ClientNamed(%q) = %v, %v", cl.Name(), got, err)
 		}
 	}
-	if fmt.Sprint(names) != "[gosrt zsiec libsrt]" {
-		t.Errorf("clients %v, want gosrt, zsiec and libsrt", names)
+	if fmt.Sprint(names) != wantClients {
+		t.Errorf("clients %v, want %v", names, wantClients)
 	}
 	// FFmpeg moves media one way, so it is no client of the matrix, but a
 	// case can name it.

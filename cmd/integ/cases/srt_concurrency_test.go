@@ -144,8 +144,9 @@ func srtConcurrencyCases(t *testing.T, srs *server.Server, loss float64, class c
 		}
 	})
 
-	// The first publisher is gosrt and the second zsiec, which both close at
-	// once: libsrt's close waits for the peer to acknowledge what it sent.
+	// The first publisher is gosrt and the second zsiec, or gosrt on Windows,
+	// which both close at once: libsrt's close waits for the peer to
+	// acknowledge what it sent.
 	check.Case(t, "RepublishPlayersStay"+suffix, class, func(c *check.C) {
 		lock(c)
 		l := &srtLoad{srs: srs, loss: loss}
@@ -168,7 +169,7 @@ func srtConcurrencyCases(t *testing.T, srs *server.Server, loss float64, class c
 		waitHook(c, srs, "on_unpublish", stream)
 		c.Must(untilGone(c, srs, "/api/v1/clients/"+published.Field("client_id")), "the first publisher leaves")
 
-		second := l.publishAgain(c, srt.Zsiec, stream)
+		second := l.publishAgain(c, srtLoadClient(1), stream)
 		second.send(c, srtImpairWarm)
 		secondMsgs := second.media(c)
 		for _, p := range players {

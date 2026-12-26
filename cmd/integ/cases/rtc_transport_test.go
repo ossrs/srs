@@ -511,9 +511,9 @@ func TestRtc_TcpMaxConnections(t *testing.T) {
 			cl.Close()
 			return true
 		}
-		c.Check(until(300*time.Millisecond, func() bool { return !accepted() }), "an RTMP client is accepted with %d WebRTC TCP connections, want it refused", len(conns))
+		c.Check(until(check.Scaled(300*time.Millisecond), func() bool { return !accepted() }), "an RTMP client is accepted with %d WebRTC TCP connections, want it refused", len(conns))
 
 		conns[0].Close()
-		c.Check(until(300*time.Millisecond, accepted), "an RTMP client is refused after a WebRTC TCP connection closed, want it accepted")
+		c.Check(until(check.Scaled(300*time.Millisecond), accepted), "an RTMP client is refused after a WebRTC TCP connection closed, want it accepted")
 	})
 }

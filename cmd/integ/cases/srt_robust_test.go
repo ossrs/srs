@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -97,16 +96,17 @@ func TestSrt_Robust(t *testing.T) {
 		checkSRTAlive(c, srs)
 	})
 
-	// libsrt reads a packet into a buffer of its MSS, 1500 bytes, and drops
-	// a larger one.
+	// libsrt reads 1472 bytes, the most UDP carries in an IP packet of 1500,
+	// and drops a packet larger than its buffer. Its limit in between depends
+	// on its version, which on Windows is newer.
 	check.Case(t, "InductionOversized", check.Normal, func(c *check.C) {
-		for _, size := range []int{1500, 9000} {
+		for _, size := range []int{1472, 9000} {
 			raw := dialRaw(c, addr)
 			hs := raw.Induction()
 			raw.Write(append(hs, make([]byte, size-len(hs))...))
 			_, err := raw.ReadHandshake(srtRobustWait)
-			if size <= 1500 {
-				c.CheckNoError(err, "an induction of 1500 bytes")
+			if size <= 1472 {
+				c.CheckNoError(err, "an induction of 1472 bytes")
 			} else {
 				c.Check(srt.IsTimeout(err), "an induction of %v bytes: %v, want no answer", size, err)
 			}
@@ -477,7 +477,9 @@ func waitSRTPublish(srs *server.Server, stream string) bool {
 // publishes.
 func checkSRTAlive(c *check.C, srs *server.Server) {
 	c.Helper()
-	c.Must(syscall.Kill(srs.PID(), 0), "SRS is not running")
+	if !srs.Alive() {
+		c.Fatalf("SRS is not running")
+	}
 	checkSRTServes(c, srs, srt.Options{})
 }
 
