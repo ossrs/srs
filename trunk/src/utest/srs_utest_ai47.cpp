@@ -2248,8 +2248,10 @@ VOID TEST(MemoryAuditTest, SrsHttpxConn_HttpsRenegotiationFreesTheWriteBuffer)
     srs_error_t err = srs_success;
 
     MemoryAuditRenegotiatingTlsPeer *client = new MemoryAuditRenegotiatingTlsPeer();
-    SrsUniquePtr<SrsHttpxConn> conn(new SrsHttpxConn(NULL, client, NULL, "127.0.0.1", 8088, "conf/server.key", "conf/server.crt"));
+    SrsUniquePtr<SrsHttpxConn> conn(new SrsHttpxConn(client, NULL, "127.0.0.1", 8088, "conf/server.key", "conf/server.crt"));
     conn->assemble();
+    SrsSTCoroutine owner("http", conn.get());
+    conn->setup_owner(&owner);
     client->conn_ = conn.get();
 
     // The TLS handshake, as on_start() does for an HTTPS connection.
@@ -4141,7 +4143,7 @@ VOID TEST(MemoryAuditTest, SrsBufferedReadWriter_IdleClientBlocksSharedHttpPort)
     for (int i = 0; i < 100 && nn_http == 0; i++) {
         srs_usleep(10 * SRS_UTIME_MILLISECONDS);
         for (int j = 0; j < (int)manager.size(); j++) {
-            nn_http += dynamic_cast<SrsHttpxConn *>(manager.at(j)) ? 1 : 0;
+            nn_http += dynamic_cast<SrsHttpxConn *>(manager.at(j)->resource()) ? 1 : 0;
         }
     }
     EXPECT_EQ(1, nn_http);
@@ -4156,7 +4158,7 @@ VOID TEST(MemoryAuditTest, SrsBufferedReadWriter_IdleClientBlocksSharedHttpPort)
         srs_usleep(10 * SRS_UTIME_MILLISECONDS);
     }
     EXPECT_EQ(1, (int)manager.size());
-    EXPECT_TRUE(dynamic_cast<SrsHttpxConn *>(manager.at(0)) != NULL);
+    EXPECT_TRUE(dynamic_cast<SrsHttpxConn *>(manager.at(0)->resource()) != NULL);
 
     // The HTTP client leaves too, and its connection ends.
     srs_freep(web);

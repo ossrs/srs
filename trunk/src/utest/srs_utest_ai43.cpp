@@ -2967,7 +2967,7 @@ class HttpConnUtestClient
 {
 public:
     MockSrsConfig conf_;
-    MockResourceManagerForHttpxConn manager_;
+    HttpConnUtestCoroutine owner_;
     HttpApiUtestServer api_;
     MockBufferIO *io_;
     SrsHttpxConn *connx_;
@@ -2979,13 +2979,13 @@ public:
         io_ = new MockBufferIO();
         io_->append(requests);
 
-        connx_ = new SrsHttpxConn(&manager_, io_, &api_.mux_, "127.0.0.1", 50000, "", "");
+        connx_ = new SrsHttpxConn(io_, &api_.mux_, "127.0.0.1", 50000, "", "");
         connx_->config_ = &conf_;
         connx_->set_api_listener(true);
 
         conn_ = new SrsHttpConn(connx_, io_, &api_.mux_, "127.0.0.1", 50000);
         conn_->config_ = &conf_;
-        conn_->trd_ = new HttpConnUtestCoroutine();
+        conn_->setup_owner(&owner_);
         connx_->conn_ = conn_;
     }
     virtual ~HttpConnUtestClient()
@@ -2996,14 +2996,14 @@ public:
     }
 
 public:
-    // Starts the connection as the server does when it accepts the client, by this http_api section.
-    srs_error_t start(string http_api)
+    // Configures the server by this http_api section, before it accepts the client.
+    srs_error_t configure(string http_api)
     {
         srs_error_t err = srs_success;
         if ((err = conf_.mock_parse(string(_MIN_OK_CONF) + "http_api { enabled on; " + http_api + " }")) != srs_success) {
             return srs_error_wrap(err, "config");
         }
-        return connx_->start();
+        return err;
     }
     // Runs the connection's coroutine until the client has nothing more to send, and returns what it was sent.
     string serve()
@@ -3039,7 +3039,7 @@ VOID TEST(AppHttpConnTest, ApiBasicAuth_OnlyRightCredentialsServed)
         "GET /api/v1/versions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\n\r\n"
         "GET /api/v1/versions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic YWRtaW46c2VjcmV0\r\n\r\n"
         "GET /live/livestream.flv HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-    HELPER_ASSERT_SUCCESS(client.start("auth { enabled on; type basic; username admin; password secret; }"));
+    HELPER_ASSERT_SUCCESS(client.configure("auth { enabled on; type basic; username admin; password secret; }"));
 
     string replies = client.serve();
     vector<string> statuses = http_conn_utest_statuses(replies);
@@ -3050,9 +3050,6 @@ VOID TEST(AppHttpConnTest, ApiBasicAuth_OnlyRightCredentialsServed)
     EXPECT_STREQ("HTTP/1.1 404 Not Found", statuses[3].c_str());
     EXPECT_NE(string::npos, replies.find("WWW-Authenticate: Basic realm=\"SRS\"\r\n")) << replies;
     EXPECT_NE(string::npos, replies.find("\"version\":\"" RTMP_SIG_SRS_VERSION "\"")) << replies;
-
-    // The client left after its requests, so the connection ends and removes itself.
-    EXPECT_TRUE(client.manager_.remove_called_);
 }
 
 // The operator protects the HTTP API with a bearer token, and the WebRTC signaling too (rtc_bearer_enabled). A script
@@ -3068,7 +3065,7 @@ VOID TEST(AppHttpConnTest, ApiBearerAuth_TokenGuardsApiAndRtcSignaling)
 
     if (true) {
         HttpConnUtestClient client(requests);
-        HELPER_ASSERT_SUCCESS(client.start("auth { enabled on; type bearer; token t1; rtc_bearer_enabled on; }"));
+        HELPER_ASSERT_SUCCESS(client.configure("auth { enabled on; type bearer; token t1; rtc_bearer_enabled on; }"));
 
         string replies = client.serve();
         vector<string> statuses = http_conn_utest_statuses(replies);
@@ -3081,7 +3078,7 @@ VOID TEST(AppHttpConnTest, ApiBearerAuth_TokenGuardsApiAndRtcSignaling)
 
     if (true) {
         HttpConnUtestClient client(requests);
-        HELPER_ASSERT_SUCCESS(client.start("auth { enabled on; type bearer; token t1; }"));
+        HELPER_ASSERT_SUCCESS(client.configure("auth { enabled on; type bearer; token t1; }"));
 
         string replies = client.serve();
         vector<string> statuses = http_conn_utest_statuses(replies);
@@ -3090,25 +3087,6 @@ VOID TEST(AppHttpConnTest, ApiBearerAuth_TokenGuardsApiAndRtcSignaling)
         EXPECT_STREQ("HTTP/1.1 200 OK", statuses[1].c_str());
         EXPECT_STREQ("HTTP/1.1 404 Not Found", statuses[2].c_str());
     }
-}
-
-// The process is out of memory when the server accepts an HTTP client, so no coroutine can be created for it. The
-// start fails with the ST error, and the server closes the client.
-VOID TEST(AppHttpConnTest, ClientWhenNoCoroutineCanBeCreated_Refused)
-{
-    HttpConnUtestClient client("GET /api/v1/versions HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-    srs_freep(client.conn_->trd_);
-    client.conn_->assemble();
-
-    _ST_THREAD_CREATE_PFN ov = _pfn_st_thread_create;
-    _pfn_st_thread_create = (_ST_THREAD_CREATE_PFN)forward_st_thread_create_out_of_memory;
-    srs_error_t err = client.start("");
-    _pfn_st_thread_create = ov;
-
-    EXPECT_EQ(ERROR_ST_CREATE_CYCLE_THREAD, srs_error_code(err));
-    EXPECT_NE(string::npos, srs_error_desc(err).find("coroutine")) << srs_error_desc(err);
-    srs_freep(err);
-    EXPECT_EQ(0, client.io_->out_length());
 }
 
 // The live stream handler of an HTTP-FLV viewer, whose publisher has unpublished: it ends the viewer with stream EOF,
@@ -3137,7 +3115,7 @@ VOID TEST(AppHttpConnTest, ConnectionEnd_LoggedByCause)
     for (int i = 0; i < 3; i++) {
         HttpConnUtestClient client(requests[i]);
         HELPER_ASSERT_SUCCESS(client.api_.mux_.handle("/live/livestream.flv", new HttpConnUtestUnpublishedStream()));
-        HELPER_ASSERT_SUCCESS(client.start(""));
+        HELPER_ASSERT_SUCCESS(client.configure(""));
 
         MockLogForSignal log;
         ISrsLog *original = _srs_log;
@@ -3156,7 +3134,6 @@ VOID TEST(AppHttpConnTest, ConnectionEnd_LoggedByCause)
             EXPECT_NE("", utest_log_find(log.errors_, "parse message"));
             EXPECT_EQ(0, log.warn_count_);
         }
-        EXPECT_TRUE(client.manager_.remove_called_) << i;
     }
 }
 
@@ -3197,10 +3174,11 @@ VOID TEST(AppHttpConnTest, IdleFlvViewerKicked_RecvThreadStopsAtNextTimeout)
         HttpConnUtestIdleViewerSocket *tls = https ? new HttpConnUtestIdleViewerSocket() : NULL;
         HttpConnUtestIdleViewerSocket *skt = https ? tls : raw;
 
-        SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, raw, NULL, "127.0.0.1", 50000, https ? "/key.pem" : "", https ? "/cert.pem" : ""));
+        SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(raw, NULL, "127.0.0.1", 50000, https ? "/key.pem" : "", https ? "/cert.pem" : ""));
         connx->ssl_ = tls;
         SrsHttpConn *conn = new SrsHttpConn(connx.get(), skt, NULL, "127.0.0.1", 50000);
-        conn->trd_ = new HttpConnUtestCoroutine();
+        HttpConnUtestCoroutine owner;
+        conn->setup_owner(&owner);
         connx->conn_ = conn;
 
         skt->kick_at_ = 3;
@@ -4348,9 +4326,8 @@ public:
 class HttpStreamUtestPlayer
 {
 public:
-    MockResourceManagerForHttpxConn manager_;
     HttpStreamUtestPlayerSocket *io_;
-    HttpStreamUtestCoroutine *trd_;
+    HttpStreamUtestCoroutine trd_;
     SrsHttpxConn *connx_;
     SrsHttpConn *conn_;
 
@@ -4360,10 +4337,10 @@ public:
         io_ = io ? io : new HttpStreamUtestPlayerSocket(server);
         io_->append("GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n");
 
-        connx_ = new SrsHttpxConn(&manager_, io_, server->server_, "127.0.0.1", 50000, "", "");
+        connx_ = new SrsHttpxConn(io_, server->server_, "127.0.0.1", 50000, "", "");
         conn_ = new SrsHttpConn(connx_, io_, server->server_, "127.0.0.1", 50000);
-        trd_ = new HttpStreamUtestCoroutine();
-        conn_->trd_ = trd_;
+        conn_->setup_owner(&trd_);
+        conn_->cid_ = trd_.cid_;
         connx_->conn_ = conn_;
     }
     virtual ~HttpStreamUtestPlayer()
@@ -4375,14 +4352,10 @@ public:
     // The player connects and plays until it closes or the server ends its connection. Returns what it was sent.
     string play()
     {
-        srs_error_t err = connx_->start();
-        EXPECT_TRUE(err == srs_success) << srs_error_desc(err);
-        srs_freep(err);
-
         // The connection's coroutine runs with the connection's context id, as the server's does.
         SrsContextId saved = _srs_context->get_id();
-        _srs_context->set_id(trd_->cid_);
-        err = conn_->cycle();
+        _srs_context->set_id(trd_.cid_);
+        srs_error_t err = conn_->cycle();
         _srs_context->set_id(saved);
         srs_freep(err);
 
@@ -4475,8 +4448,6 @@ VOID TEST(AppHttpStreamTest, TsPlayerJoinsStream_GetsGopAsTransportStream)
         EXPECT_EQ(0, pids.at(0));
         std::set<int> unique(pids.begin(), pids.end());
         EXPECT_GE((int)unique.size(), 4);
-
-        EXPECT_TRUE(player.manager_.remove_called_);
     }
 
     EXPECT_TRUE(server.stat_.clients_.empty());
@@ -4596,7 +4567,6 @@ VOID TEST(AppHttpStreamTest, PlayerGoneAtFirstWrite_SessionEnds)
             HttpStreamUtestPlayer player(&server, "/live/livestream." + ext, io);
             string reply = player.play();
             EXPECT_TRUE(reply.empty()) << ext;
-            EXPECT_TRUE(player.manager_.remove_called_) << ext;
         }
 
         EXPECT_TRUE(server.stat_.clients_.empty()) << ext;
@@ -4917,7 +4887,6 @@ VOID TEST(AppHttpStreamTest, MountWithUnsupportedExtension_PlayerRefused)
         HttpStreamUtestPlayer player(&server, "/live/livestream.mp4");
         string reply = player.play();
         EXPECT_TRUE(reply.empty()) << reply;
-        EXPECT_TRUE(player.manager_.remove_called_);
     }
     EXPECT_TRUE(server.stat_.clients_.empty());
     EXPECT_TRUE(server.source()->consumers_.empty());
@@ -4969,7 +4938,6 @@ VOID TEST(AppHttpStreamTest, NoCoroutineCanBeCreated_PublishAndPlayerRefused)
             _pfn_st_thread_create = ov;
 
             EXPECT_TRUE(reply.empty()) << reply;
-            EXPECT_TRUE(player.manager_.remove_called_);
         }
         EXPECT_TRUE(server.stat_.clients_.empty());
         EXPECT_TRUE(server.source()->consumers_.empty());

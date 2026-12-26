@@ -215,35 +215,6 @@ public:
     virtual ISrsRequest *to_request(std::string vhost);
 };
 
-// Mock ISrsResourceManager for testing SrsHttpxConn
-class MockResourceManagerForHttpxConn : public ISrsResourceManager
-{
-public:
-    bool remove_called_;
-    ISrsResource *removed_resource_;
-
-public:
-    MockResourceManagerForHttpxConn();
-    virtual ~MockResourceManagerForHttpxConn();
-
-public:
-    virtual srs_error_t start();
-    virtual bool empty();
-    virtual size_t size();
-    virtual void add(ISrsResource *conn, bool *exists = NULL);
-    virtual void add_with_id(const std::string &id, ISrsResource *conn);
-    virtual void add_with_fast_id(uint64_t id, ISrsResource *conn);
-    virtual void add_with_name(const std::string &name, ISrsResource *conn);
-    virtual ISrsResource *at(int index);
-    virtual ISrsResource *find_by_id(std::string id);
-    virtual ISrsResource *find_by_fast_id(uint64_t id);
-    virtual ISrsResource *find_by_name(std::string name);
-    virtual void remove(ISrsResource *c);
-    virtual void subscribe(ISrsDisposingHandler *h);
-    virtual void unsubscribe(ISrsDisposingHandler *h);
-    void reset();
-};
-
 // Mock ISrsStatistic for testing SrsHttpxConn
 class MockStatisticForHttpxConn : public ISrsStatistic
 {
@@ -306,8 +277,8 @@ public:
     virtual ~MockHttpConnForHttpxConn();
 
 public:
+    virtual void setup_owner(ISrsInterruptable *owner_coroutine);
     virtual ISrsKbpsDelta *delta();
-    virtual srs_error_t start();
     virtual srs_error_t cycle();
     virtual srs_error_t pull();
     virtual srs_error_t set_crossdomain_enabled(bool v);

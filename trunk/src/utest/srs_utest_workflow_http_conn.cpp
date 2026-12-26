@@ -26,6 +26,7 @@
 #include <srs_app_http_conn.hpp>
 #include <srs_app_http_source.hpp>
 #include <srs_app_http_stream.hpp>
+#include <srs_app_st.hpp>
 #include <srs_protocol_conn.hpp>
 #include <srs_protocol_http_conn.hpp>
 #include <srs_protocol_http_stack.hpp>
@@ -78,7 +79,9 @@ VOID TEST(BasicWorkflowHttpConnTest, ManuallyVerifyForHttpRequest)
     conn->parser_ = mock_parser;
 
     // Start the HTTP connection
-    HELPER_EXPECT_SUCCESS(conn->start());
+    SrsSTCoroutine owner("http", conn.get());
+    conn->setup_owner(&owner);
+    HELPER_EXPECT_SUCCESS(owner.start());
 
     // Wait for coroutine to start
     srs_usleep(1 * SRS_UTIME_MILLISECONDS);
@@ -116,11 +119,10 @@ VOID TEST(BasicWorkflowHttpConnTest, ManuallyVerifyForHttpxRequest)
     MockHttpParser *mock_parser = new MockHttpParser();
     SrsUniquePtr<MockHttpServeMux> mock_http_mux(new MockHttpServeMux());
     MockSslConnection *mock_ssl = new MockSslConnection();
-    SrsUniquePtr<MockConnectionManager> mock_manager(new MockConnectionManager());
 
     // Create SrsHttpxConn - it takes ownership of mock_io
     // Set key and cert to empty to disable SSL
-    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(mock_manager.get(), mock_io, mock_http_mux.get(), "192.168.1.100", 8080, "", ""));
+    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(mock_io, mock_http_mux.get(), "192.168.1.100", 8080, "", ""));
 
     // Inject mock dependencies into private fields
     connx->config_ = mock_config.get();
@@ -140,7 +142,9 @@ VOID TEST(BasicWorkflowHttpConnTest, ManuallyVerifyForHttpxRequest)
     connx->conn_ = conn;
 
     // Start the HTTPx connection
-    HELPER_EXPECT_SUCCESS(connx->start());
+    SrsSTCoroutine owner("http", connx.get());
+    connx->setup_owner(&owner);
+    HELPER_EXPECT_SUCCESS(owner.start());
 
     // Wait for coroutine to start
     srs_usleep(1 * SRS_UTIME_MILLISECONDS);
@@ -191,12 +195,14 @@ VOID TEST(BasicWorkflowHttpConnTest, ManuallyVerifyForHttpStream)
     SrsUniquePtr<SrsHttpMuxEntry> mock_entry(new SrsHttpMuxEntry());
     MockProtocolReadWriter *mock_io = new MockProtocolReadWriter();
     SrsUniquePtr<MockHttpServeMux> mock_http_mux(new MockHttpServeMux());
-    SrsUniquePtr<MockConnectionManager> mock_manager(new MockConnectionManager());
     SrsUniquePtr<MockAppFactory> mock_app_factory(new MockAppFactory());
     MockHttpParser *mock_parser = new MockHttpParser();
-    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(mock_manager.get(), mock_io, mock_http_mux.get(), "192.168.1.100", 8080, "", ""));
+    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(mock_io, mock_http_mux.get(), "192.168.1.100", 8080, "", ""));
     SrsHttpConn *conn = new SrsHttpConn(connx.get(), mock_io, mock_http_mux.get(), "192.168.1.100", 8080);
     conn->assemble();
+
+    SrsSTCoroutine owner("http", conn);
+    conn->setup_owner(&owner);
 
     // Inject mock dependencies into SrsLiveStream private fields
     live_stream->config_ = mock_config.get();
@@ -375,8 +381,7 @@ VOID TEST(ReproduceIssue4621, PreserveForwardedIpForHttpFlvClient)
     SrsUniquePtr<SrsHttpMuxEntry> mock_entry(new SrsHttpMuxEntry());
     MockProtocolReadWriter *mock_io = new MockProtocolReadWriter();
     SrsUniquePtr<MockHttpServeMux> mock_http_mux(new MockHttpServeMux());
-    SrsUniquePtr<MockConnectionManager> mock_manager(new MockConnectionManager());
-    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(mock_manager.get(), mock_io, mock_http_mux.get(), "192.168.1.100", 8080, "", ""));
+    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(mock_io, mock_http_mux.get(), "192.168.1.100", 8080, "", ""));
     SrsHttpConn *conn = new SrsHttpConn(connx.get(), mock_io, mock_http_mux.get(), "192.168.1.100", 8080);
     conn->assemble();
 

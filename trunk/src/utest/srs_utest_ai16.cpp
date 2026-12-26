@@ -666,7 +666,7 @@ VOID TEST(BufferWriterTest, WriteToHttpResponse)
 }
 
 // New mock implementations for SrsLiveStream testing
-MockHttpxConnForLiveStream::MockHttpxConnForLiveStream() : SrsHttpxConn(NULL, NULL, NULL, "127.0.0.1", 1935, "", "")
+MockHttpxConnForLiveStream::MockHttpxConnForLiveStream() : SrsHttpxConn(NULL, NULL, "127.0.0.1", 1935, "", "")
 {
     assemble();
     enable_stat_called_ = false;
@@ -2289,9 +2289,8 @@ VOID TEST(SrsLiveStreamTest, DoServeHttpEndsAtOnceWhenConnInterrupted)
 
     SrsUniquePtr<MockHttpMessageForLiveStream> mock_message(new MockHttpMessageForLiveStream());
     MockHttpConnForLiveStream *conn = mock_message->mock_conn_;
-    srs_freep(conn->trd_);
-    MockInterruptedCoroutineForLiveStream *conn_trd = new MockInterruptedCoroutineForLiveStream();
-    conn->trd_ = conn_trd;
+    MockInterruptedCoroutineForLiveStream owner;
+    conn->setup_owner(&owner);
     srs_freep(conn->mock_handler_);
     conn->mock_handler_ = new MockWaitingHttpxConnForLiveStream();
     MockResponseWriter mock_writer;
@@ -2309,7 +2308,7 @@ VOID TEST(SrsLiveStreamTest, DoServeHttpEndsAtOnceWhenConnInterrupted)
     EXPECT_EQ(ERROR_THREAD_INTERRUPED, srs_error_code(err));
     srs_freep(err);
 
-    EXPECT_GE(conn_trd->pull_count_, 1);
+    EXPECT_GE(owner.pull_count_, 1);
     EXPECT_LT(elapsed, 300 * SRS_UTIME_MILLISECONDS);
 
     srs_freep(live_stream->entry_);
