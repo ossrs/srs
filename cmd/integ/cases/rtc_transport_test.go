@@ -517,3 +517,47 @@ func TestRtc_TcpMaxConnections(t *testing.T) {
 		c.Check(until(check.Scaled(300*time.Millisecond), accepted), "an RTMP client is refused after a WebRTC TCP connection closed, want it accepted")
 	})
 }
+
+// rtcBytesMedia is the bytes of media, about 1s of it, that a case of
+// TestTimer_Rtc_Bytes waits for SRS to report.
+const rtcBytesMedia = 50000
+
+// TestTimer_Rtc_Bytes checks the bytes the API reports for WebRTC clients,
+// which SRS samples every 3s, over each transport.
+func TestTimer_Rtc_Bytes(t *testing.T) {
+	t.Parallel()
+	srs := server.Shared(t, "RtcRebind", server.CommonConfig())
+
+	// bytes publishes and plays over one transport until SRS reports the
+	// media it got: the player's send_bytes is at least half of it, more than
+	// the answers to pion's binding requests every 20ms add up to, the
+	// publisher's counts SRS's RTCP, and the stream's at least the player's.
+	bytes := func(c *check.C, tcp bool, transport string) {
+		stream := streamName(c)
+		pub := rtcPublisher(c, whipURL(srs, "live", stream), &rtc.Options{TCP: tcp})
+		player := rtcPlayer(c, whepURL(srs, "live", stream), &rtc.Options{TCP: tcp})
+		c.CheckEqual(pub.Transport(), transport, "publisher transport")
+		c.CheckEqual(player.Transport(), transport, "player transport")
+		pubID := waitHook(c, srs, "on_publish", stream).Field("client_id")
+		play := waitHook(c, srs, "on_play", stream)
+		sendRTC(c, pub, player)
+
+		var cl map[string]any
+		if !untilEvery(8*time.Second, 100*time.Millisecond, func() bool {
+			cl = apiClientOf(c, srs, pubID)
+			return num(c, cl, "recv_bytes") >= rtcBytesMedia
+		}) {
+			c.Fatalf("publisher recv_bytes %v after 8s, want %d or more", cl["recv_bytes"], rtcBytesMedia)
+		}
+		recv := num(c, cl, "recv_bytes")
+		c.Check(num(c, cl, "send_bytes") > 0, "publisher send_bytes %v, want SRS's RTCP", cl["send_bytes"])
+
+		sent := num(c, apiClientOf(c, srs, play.Field("client_id")), "send_bytes")
+		c.Check(sent >= recv/2, "player send_bytes %v, want at least half the %v SRS got from the publisher", sent, recv)
+		st := apiStreamOf(c, srs, play.Field("stream_id"))
+		c.Check(num(c, st, "send_bytes") >= sent && sent > 0, "stream send_bytes %v, want at least the player's %v, over 0", st["send_bytes"], sent)
+	}
+
+	check.Case(t, "Udp", check.Timer, func(c *check.C) { bytes(c, false, "udp") })
+	check.Case(t, "Tcp", check.Timer, func(c *check.C) { bytes(c, true, "tcp") })
+}
