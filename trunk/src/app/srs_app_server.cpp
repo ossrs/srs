@@ -1154,12 +1154,7 @@ srs_error_t SrsServer::notify(int event, srs_utime_t interval, srs_utime_t tick)
 void SrsServer::resample_kbps()
 {
     for (int i = 0; i < (int)conn_manager_->size(); i++) {
-        ISrsResource *c = conn_manager_->at(i);
-
-        SrsExecutorCoroutine *executor = dynamic_cast<SrsExecutorCoroutine *>(c);
-        if (executor) {
-            c = executor->resource();
-        }
+        ISrsResource *c = conn_manager_->at(i)->resource();
 
         SrsRtmpConn *rtmp = dynamic_cast<SrsRtmpConn *>(c);
         if (rtmp) {
@@ -1181,8 +1176,9 @@ void SrsServer::resample_kbps()
         }
 #endif
 
-        SrsSharedResource<ISrsRtcTcpConn> *tcp = dynamic_cast<SrsSharedResource<ISrsRtcTcpConn> *>(c);
+        SrsRtcTcpConn *tcp = dynamic_cast<SrsRtcTcpConn *>(c);
         if (tcp) {
+            stat_->kbps_add_delta(c->get_id().c_str(), tcp->delta());
             continue;
         }
 

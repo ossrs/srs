@@ -1063,7 +1063,7 @@ VOID TEST(ServerCycleTest, DoCycleEndsAtQuitSignalOrError)
     server->config_ = NULL;
 }
 
-// Every kind of connection in the manager adds its traffic to the statistic, except WebRTC over TCP, whose session does.
+// Every kind of connection in the manager adds its traffic to the statistic.
 VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
 {
     MockConnectionManagerForResampleKbps conn_manager;
@@ -1102,8 +1102,13 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
 #endif
     conn_manager.connections_ = conns;
 
+    EXPECT_TRUE(httpx->resource() == httpx);
+    EXPECT_TRUE(executor->resource() == rtmp);
+    EXPECT_TRUE(tcp_wrapper->resource() == tcp);
+    EXPECT_TRUE(tcp_executor->resource() == tcp);
+
     server->resample_kbps();
-    EXPECT_EQ((int)conns.size() - 1, stat.kbps_add_delta_count_);
+    EXPECT_EQ((int)conns.size(), stat.kbps_add_delta_count_);
     EXPECT_EQ(1, stat.kbps_sample_count_);
 
     conn_manager.connections_.clear();
@@ -1334,14 +1339,9 @@ VOID TEST(ServerTcpClientTest, WebrtcCoroutineStartFails_ConnectionLeavesManager
 static SrsRtcTcpConn *ai36_managed_rtc_tcp(SrsResourceManager *manager)
 {
     for (int i = 0; i < (int)manager->size(); i++) {
-        SrsExecutorCoroutine *executor = dynamic_cast<SrsExecutorCoroutine *>(manager->at(i));
-        if (!executor) {
-            continue;
-        }
-
-        SrsSharedResource<ISrsRtcTcpConn> *conn = dynamic_cast<SrsSharedResource<ISrsRtcTcpConn> *>(executor->resource());
+        SrsRtcTcpConn *conn = dynamic_cast<SrsRtcTcpConn *>(manager->at(i)->resource());
         if (conn) {
-            return dynamic_cast<SrsRtcTcpConn *>(conn->get());
+            return conn;
         }
     }
     return NULL;

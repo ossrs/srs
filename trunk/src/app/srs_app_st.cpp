@@ -404,5 +404,5 @@ std::string SrsExecutorCoroutine::desc()
 
 ISrsResource *SrsExecutorCoroutine::resource()
 {
-    return resource_;
+    return resource_->resource();
 }

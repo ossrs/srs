@@ -63,6 +63,9 @@ public:
 
 public:
     virtual std::string desc();
+
+public:
+    virtual ISrsResource *resource();
 };
 
 class ISrsResourceManager
@@ -223,6 +226,10 @@ public:
     virtual std::string desc()
     {
         return ptr_->desc();
+    }
+    virtual ISrsResource *resource()
+    {
+        return ptr_->resource();
     }
 };
 

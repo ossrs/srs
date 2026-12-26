@@ -42,6 +42,11 @@ std::string ISrsResource::desc()
     return "Resource";
 }
 
+ISrsResource *ISrsResource::resource()
+{
+    return this;
+}
+
 ISrsResourceManager::ISrsResourceManager()
 {
 }
