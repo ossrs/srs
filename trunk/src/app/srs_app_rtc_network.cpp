@@ -803,6 +803,8 @@ srs_error_t SrsRtcTcpNetwork::write(void *buf, size_t size, ssize_t *nwrite)
         return srs_error_wrap(err, "rtc tcp write len(%d) and body", size);
     }
 
+    delta_->add_delta(0, size);
+
     if (nwrite) {
         *nwrite = n - sizeof(b);
     }

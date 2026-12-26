@@ -14,6 +14,7 @@
 #include <srs_kernel_codec.hpp>
 #include <srs_kernel_error.hpp>
 #include <srs_protocol_json.hpp>
+#include <srs_protocol_rtc_stun.hpp>
 #include <srs_protocol_rtmp_stack.hpp>
 #include <srs_protocol_utility.hpp>
 #include <srs_utest_ai14.hpp>
@@ -3018,6 +3019,59 @@ VOID TEST(RtcTcpNetworkTest, WritesSizeAndDataInOneWrite)
     srs_freep(write_err);
     HELPER_EXPECT_FAILED(tcp_network.write(data, sizeof(data), NULL));
     EXPECT_EQ(2, (int)io.written_data_.size());
+
+    tcp_network.sendonly_skt_ = NULL;
+}
+
+VOID TEST(RtcTcpNetworkTest, CountsSentPackets)
+{
+    srs_error_t err;
+
+    MockRtcConnectionForUdpNetwork conn;
+    MockEphemeralDelta delta;
+    MockProtocolReadWriterForTcpNetwork io;
+
+    SrsRtcTcpNetwork tcp_network(&conn, &delta);
+    tcp_network.update_sendonly_socket(&io);
+
+    char data[300] = {0};
+    HELPER_EXPECT_SUCCESS(tcp_network.write(data, sizeof(data), NULL));
+    EXPECT_EQ(300, (int)delta.out_bytes_);
+
+    HELPER_EXPECT_SUCCESS(tcp_network.write(data, 20, NULL));
+    EXPECT_EQ(320, (int)delta.out_bytes_);
+
+    srs_error_t write_err = srs_error_new(ERROR_SOCKET_TIMEOUT, "mock write timeout");
+    io.set_write_error(write_err);
+    srs_freep(write_err);
+    HELPER_EXPECT_FAILED(tcp_network.write(data, sizeof(data), NULL));
+    HELPER_EXPECT_FAILED(tcp_network.write(data, sizeof(data), NULL));
+    EXPECT_EQ(320, (int)delta.out_bytes_);
+    EXPECT_EQ(0, (int)delta.in_bytes_);
+}
+
+VOID TEST(RtcTcpNetworkTest, CountsStunResponseOnce)
+{
+    srs_error_t err;
+
+    MockRtcConnectionForUdpNetwork conn;
+    MockEphemeralDelta delta;
+    MockProtocolReadWriterForTcpNetwork io;
+
+    SrsRtcTcpNetwork tcp_network(&conn, &delta);
+    tcp_network.update_sendonly_socket(&io);
+    tcp_network.set_peer_id("192.168.1.100", 5000);
+
+    SrsStunPacket ping;
+    ping.set_message_type(BindingRequest);
+    ping.set_local_ufrag("local");
+    ping.set_remote_ufrag("remote");
+    ping.set_transcation_id("transaction1");
+
+    char buf[20] = {0};
+    HELPER_EXPECT_SUCCESS(tcp_network.on_stun(&ping, buf, sizeof(buf)));
+    ASSERT_EQ(1, (int)io.written_data_.size());
+    EXPECT_EQ((int)io.written_data_[0].size() - 2, (int)delta.out_bytes_);
 
     tcp_network.sendonly_skt_ = NULL;
 }
