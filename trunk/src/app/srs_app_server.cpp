@@ -126,7 +126,7 @@ srs_error_t srs_global_initialize()
     _srs_rtc_sources->assemble();
     _srs_blackhole = new SrsRtcBlackhole();
 
-    _srs_conn_manager = new SrsResourceManager("RTC", true);
+    _srs_conn_manager = new SrsResourceManager("CONN", true);
     _srs_conn_manager->assemble();
     _srs_rtc_dtls_certificate = new SrsDtlsCertificate();
 
@@ -148,8 +148,6 @@ srs_error_t srs_global_initialize()
 #ifdef SRS_RTSP
     _srs_rtsp_sources = new SrsRtspSourceManager();
     _srs_rtsp_sources->assemble();
-    _srs_rtsp_manager = new SrsResourceManager("RTSP", true);
-    _srs_rtsp_manager->assemble();
 #endif
 #ifdef SRS_GB28181
     _srs_gb_manager = new SrsResourceManager("GB", true);
@@ -1516,9 +1514,13 @@ srs_error_t SrsServer::do_on_tcp_client(ISrsListener *listener, srs_netfd_t &stf
         resource = executor;
 #ifdef SRS_RTSP
     } else if (listener == rtsp_listener_) {
-        SrsRtspConnection *conn = new SrsRtspConnection(conn_manager_, new SrsTcpConnection(stfd2), ip, port);
+        SrsRtspConnection *conn = new SrsRtspConnection(new SrsTcpConnection(stfd2), ip, port);
         conn->assemble();
-        resource = conn;
+
+        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, conn, conn, conn);
+        executor->assemble();
+        conn->setup_owner(executor);
+        resource = executor;
 #endif
     } else if (listener == exporter_listener_) {
         // TODO: FIXME: Maybe should support https metrics.

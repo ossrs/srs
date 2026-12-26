@@ -1096,9 +1096,10 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
     conns.push_back(srt);
     conns.push_back(dynamic_cast<SrsRtcConnection *>(rtc));
 #ifdef SRS_RTSP
-    SrsRtspConnection *rtsp = new SrsRtspConnection(&conn_manager, new SrsTcpConnection(NULL), "127.0.0.1", 554);
+    SrsRtspConnection *rtsp = new SrsRtspConnection(new SrsTcpConnection(NULL), "127.0.0.1", 554);
     rtsp->assemble();
-    conns.push_back(rtsp);
+    SrsExecutorCoroutine *rtsp_executor = new SrsExecutorCoroutine(&conn_manager, rtsp, rtsp, rtsp);
+    conns.push_back(rtsp_executor);
 #endif
     conn_manager.connections_ = conns;
 
@@ -1106,6 +1107,9 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
     EXPECT_TRUE(executor->resource() == rtmp);
     EXPECT_TRUE(tcp_wrapper->resource() == tcp);
     EXPECT_TRUE(tcp_executor->resource() == tcp);
+#ifdef SRS_RTSP
+    EXPECT_TRUE(rtsp_executor->resource() == rtsp);
+#endif
 
     server->resample_kbps();
     EXPECT_EQ((int)conns.size(), stat.kbps_add_delta_count_);
@@ -1118,6 +1122,9 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
     }
     srs_freep(rtmp);
     srs_freep(tcp_wrapper);
+#ifdef SRS_RTSP
+    srs_freep(rtsp);
+#endif
 
     server->conn_manager_ = NULL;
     server->stat_ = NULL;
@@ -1280,6 +1287,43 @@ VOID TEST(ServerTcpClientTest, KickedRtmpClient_ConnectionClosedAndLeavesManager
     server->conn_manager_ = NULL;
 }
 
+#ifdef SRS_RTSP
+VOID TEST(ServerTcpClientTest, KickedRtspClient_ConnectionClosedAndLeavesManager)
+{
+    srs_error_t err;
+
+    SrsResourceManager manager("utest-ai36-rtsp-kick");
+    manager.assemble();
+    HELPER_ASSERT_SUCCESS(manager.start());
+
+    SrsUniquePtr<SrsServer> server(new SrsServer());
+    server->assemble();
+    server->conn_manager_ = &manager;
+
+    MockServerTcpAcceptor acceptor(server.get(), server->rtsp_listener_);
+    SrsUniquePtr<SrsTcpListener> listener(new SrsTcpListener(&acceptor));
+    SrsUniquePtr<SrsTcpConnection> client(ai36_accept_client(&acceptor, listener.get()));
+    ASSERT_TRUE(client.get() != NULL);
+
+    ASSERT_EQ(1, (int)manager.size());
+    SrsExecutorCoroutine *executor = dynamic_cast<SrsExecutorCoroutine *>(manager.at(0));
+    ASSERT_TRUE(executor != NULL);
+    SrsRtspConnection *conn = dynamic_cast<SrsRtspConnection *>(executor->resource());
+    ASSERT_TRUE(conn != NULL);
+    conn->expire();
+
+    char buf[16];
+    ssize_t nread = 0;
+    client->set_recv_timeout(1 * SRS_UTIME_SECONDS);
+    err = client->read(buf, sizeof(buf), &nread);
+    EXPECT_EQ(ERROR_SOCKET_READ, srs_error_code(err));
+    srs_freep(err);
+    EXPECT_TRUE(manager.empty());
+
+    server->conn_manager_ = NULL;
+}
+#endif
+
 class MockCoroutineStartFails : public MockCoroutineForRtmpConn
 {
 public:
@@ -1289,7 +1333,7 @@ public:
     }
 };
 
-static void ai36_start_fails(bool webrtc)
+static void ai36_start_fails(ISrsMultipleTcpListeners *SrsServer::*as)
 {
     srs_error_t err;
 
@@ -1301,11 +1345,7 @@ static void ai36_start_fails(bool webrtc)
     server->assemble();
     server->conn_manager_ = &manager;
 
-    ISrsListener *as = server->rtmp_listener_;
-    if (webrtc) {
-        as = server->webrtc_listener_;
-    }
-    MockServerTcpAcceptor acceptor(server.get(), as);
+    MockServerTcpAcceptor acceptor(server.get(), server.get()->*as);
     SrsUniquePtr<SrsTcpListener> listener(new SrsTcpListener(&acceptor));
 
     MockAppFactoryForRtmpConn factory;
@@ -1327,13 +1367,20 @@ static void ai36_start_fails(bool webrtc)
 
 VOID TEST(ServerTcpClientTest, RtmpCoroutineStartFails_ConnectionLeavesManager)
 {
-    ai36_start_fails(false);
+    ai36_start_fails(&SrsServer::rtmp_listener_);
 }
 
 VOID TEST(ServerTcpClientTest, WebrtcCoroutineStartFails_ConnectionLeavesManager)
 {
-    ai36_start_fails(true);
+    ai36_start_fails(&SrsServer::webrtc_listener_);
 }
+
+#ifdef SRS_RTSP
+VOID TEST(ServerTcpClientTest, RtspCoroutineStartFails_ConnectionLeavesManager)
+{
+    ai36_start_fails(&SrsServer::rtsp_listener_);
+}
+#endif
 
 // The TCP connection of a WebRTC client that the manager holds, or NULL.
 static SrsRtcTcpConn *ai36_managed_rtc_tcp(SrsResourceManager *manager)

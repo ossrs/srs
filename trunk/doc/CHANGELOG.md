@@ -7,6 +7,7 @@ The changelog for SRS.
 <a name="v8-changes"></a>
 
 ## SRS 8.0 Changelog
+* v8.0, 2026-12-26, Merge [#4839](https://github.com/ossrs/srs/pull/4839): RTSP: Run the connection in an executor. v8.0.92 (#4839)
 * v8.0, 2026-12-26, Merge [#4838](https://github.com/ossrs/srs/pull/4838): RTC: Fix zero send bitrate over TCP. v8.0.91 (#4838)
 * v8.0, 2026-12-26, Merge [#4837](https://github.com/ossrs/srs/pull/4837): RTMP: Run the connection in an executor. v8.0.90 (#4837)
 * v8.0, 2026-12-24, Merge [#4833](https://github.com/ossrs/srs/pull/4833): HLS: Fix predictable session ids. v8.0.89 (#4833)

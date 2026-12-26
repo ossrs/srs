@@ -3450,9 +3450,9 @@ class RtspConnUtestClient : public ISrsCoroutineHandler
 public:
     MockSrsConfig conf_;
     RtmpConnUtestHooks hooks_;
-    MockResourceManagerForRtspConn manager_;
     RtspConnUtestIO *io_;
     SrsRtspConnection *conn_;
+    SrsSTCoroutine *trd_;
     SrsSharedPtr<SrsRtspSource> source_;
     std::string stream_;
     int cseq_;
@@ -3465,6 +3465,7 @@ public:
     {
         io_ = NULL;
         conn_ = NULL;
+        trd_ = NULL;
         cseq_ = 0;
         err_ = srs_success;
         done_ = false;
@@ -3474,12 +3475,13 @@ public:
     {
         if (conn_) {
             // Ends the serve as the server does, so the client leaves the server's statistic.
-            conn_->trd_->stop();
+            trd_->stop();
             if (!whole_cycle_) {
                 conn_->do_teardown();
             }
         }
         srs_freep(conn_);
+        srs_freep(trd_);
         srs_freep(err_);
     }
 
@@ -3516,21 +3518,21 @@ public:
         source_->set_video_desc(video.get());
 
         io_ = new RtspConnUtestIO();
-        conn_ = new SrsRtspConnection(&manager_, io_, "192.168.1.100", 50000);
+        conn_ = new SrsRtspConnection(io_, "192.168.1.100", 50000);
         conn_->config_ = &conf_;
         conn_->hooks_ = &hooks_;
         conn_->assemble();
         dynamic_cast<SrsSecurity *>(dynamic_cast<SrsEnhancedSecurity *>(conn_->security_)->security_)->config_ = &conf_;
 
         // Serve the client in a coroutine of this object, which keeps what the connection returned.
-        srs_freep(conn_->trd_);
-        conn_->trd_ = new SrsSTCoroutine("rtsp", this, _srs_context->get_id());
+        trd_ = new SrsSTCoroutine("rtsp", this, _srs_context->get_id());
+        conn_->setup_owner(trd_);
 
         return err;
     }
     srs_error_t start()
     {
-        return conn_->start();
+        return trd_->start();
     }
     // The client sends a request of the stream, with the path after the stream's URL and the headers.
     void request(std::string method, std::string path = "", std::string headers = "")
@@ -3683,7 +3685,6 @@ VOID TEST(AppRtspConnTest, PlayerSetsUpOnlyVideo_GetsOnlyVideoUntilTeardown)
     c.io_->client_closes();
     c.wait_done();
     EXPECT_TRUE(c.done_);
-    EXPECT_EQ(1, c.manager_.remove_count_);
     EXPECT_STREQ("on_play,on_stop", c.hooks_.called().c_str());
 }
 
@@ -3816,7 +3817,6 @@ VOID TEST(AppRtspConnTest, PlayerGoneWhilePlaying_FrameDroppedAndConnectionEnds)
         EXPECT_STREQ("on_play,on_stop", c.hooks_.called().c_str()) << i;
         EXPECT_TRUE(c.stat_client() == NULL) << i;
         EXPECT_TRUE(c.source_->consumers_.empty()) << i;
-        EXPECT_EQ(1, c.manager_.remove_count_) << i;
     }
 }
 
@@ -3851,7 +3851,6 @@ VOID TEST(AppRtspConnTest, PlayerKickedByApi_PlayEndsWithOnStop)
     EXPECT_STREQ("on_play,on_stop", c.hooks_.called().c_str());
     EXPECT_TRUE(c.stat_client() == NULL);
     EXPECT_TRUE(c.source_->consumers_.empty());
-    EXPECT_EQ(1, c.manager_.remove_count_);
 }
 
 // State Threads cannot make the coroutine of the player at PLAY, as when the server is out of memory. The PLAY was

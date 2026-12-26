@@ -23,7 +23,6 @@ class SrsRtspSource;
 class SrsRtspConsumer;
 class SrsRtcTrackDescription;
 class SrsRtcSourceDescription;
-class SrsResourceManager;
 class SrsRtspConnection;
 class SrsRtpVideoBuilder;
 class ISrsStatistic;
@@ -116,8 +115,6 @@ public:
 };
 
 extern SrsRtspSourceManager *_srs_rtsp_sources;
-
-extern SrsResourceManager *_srs_rtsp_manager;
 
 // One stream, played by SrsRtspPlayStream.
 class SrsRtspSource : public ISrsRtpTarget

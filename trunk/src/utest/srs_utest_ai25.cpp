@@ -2006,7 +2006,7 @@ public:
 public:
     RtspClientLifetimeFixture() : hooks_(&stat_)
     {
-        conn_ = new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554);
+        conn_ = new SrsRtspConnection(NULL, "127.0.0.1", 8554);
         publisher_.vhost_ = "__defaultVhost__";
         publisher_.app_ = "live";
         publisher_.stream_ = "livestream";

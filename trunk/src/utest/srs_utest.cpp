@@ -436,9 +436,6 @@ public:
     virtual void OnTestEnd(const testing::TestInfo & /*info*/)
     {
         check(_srs_conn_manager);
-#ifdef SRS_RTSP
-        check(_srs_rtsp_manager);
-#endif
     }
 
 private:

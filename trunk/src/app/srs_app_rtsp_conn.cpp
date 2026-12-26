@@ -361,20 +361,15 @@ ISrsRtspConnection::~ISrsRtspConnection()
 {
 }
 
-SrsRtspConnection::SrsRtspConnection(ISrsResourceManager *cm, ISrsProtocolReadWriter *skt, std::string cip, int port)
+SrsRtspConnection::SrsRtspConnection(ISrsProtocolReadWriter *skt, std::string cip, int port)
 {
-    manager_ = cm;
-
-    last_stun_time = 0;
-    session_timeout = 0;
-    disposing_ = false;
+    owner_coroutine_ = NULL;
 
     request_ = new SrsRequest();
     request_->ip_ = cip;
     ip_ = cip;
     port_ = port;
     rtsp_ = new SrsRtspStack(skt);
-    trd_ = NULL;
     rand_ = new SrsRand();
 
     skt_ = skt;
@@ -390,12 +385,10 @@ SrsRtspConnection::SrsRtspConnection(ISrsResourceManager *cm, ISrsProtocolReadWr
     delta_ = new SrsEphemeralDelta();
     security_ = new SrsEnhancedSecurity();
 
-    rtsp_manager_ = _srs_rtsp_manager;
     stat_ = _srs_stat;
     config_ = _srs_config;
     rtsp_sources_ = _srs_rtsp_sources;
     hooks_ = _srs_hooks;
-    app_factory_ = _srs_app_factory;
     context_ = _srs_context;
 }
 
@@ -403,21 +396,12 @@ void SrsRtspConnection::assemble()
 {
     cid_ = context_->generate_id();
     context_->set_id(cid_);
-
-    trd_ = app_factory_->create_coroutine("rtsp", this, context_->get_id());
-
-    rtsp_manager_->subscribe(this);
 }
 
 SrsRtspConnection::~SrsRtspConnection()
 {
-    if (rtsp_manager_) {
-        rtsp_manager_->unsubscribe(this);
-    }
-
     srs_freep(request_);
     srs_freep(rtsp_);
-    srs_freep(trd_);
     srs_freep(rand_);
 
     for (std::map<uint32_t, SrsRtcTrackDescription *>::iterator it = tracks_.begin(); it != tracks_.end(); ++it) {
@@ -445,13 +429,16 @@ SrsRtspConnection::~SrsRtspConnection()
     // free it after them; this closes the TCP connection.
     srs_freep(skt_);
 
-    rtsp_manager_ = NULL;
     stat_ = NULL;
     config_ = NULL;
     rtsp_sources_ = NULL;
     hooks_ = NULL;
-    app_factory_ = NULL;
     context_ = NULL;
+}
+
+void SrsRtspConnection::setup_owner(ISrsInterruptable *owner_coroutine)
+{
+    owner_coroutine_ = owner_coroutine;
 }
 
 srs_error_t SrsRtspConnection::do_send_packet(SrsRtpPacket *pkt)
@@ -509,18 +496,8 @@ std::string SrsRtspConnection::remote_ip()
 
 void SrsRtspConnection::expire()
 {
-    trd_->interrupt();
-}
-
-srs_error_t SrsRtspConnection::start()
-{
-    srs_error_t err = srs_success;
-
-    if ((err = trd_->start()) != srs_success) {
-        return srs_error_wrap(err, "coroutine");
-    }
-
-    return err;
+    if (owner_coroutine_)
+        owner_coroutine_->interrupt();
 }
 
 srs_error_t SrsRtspConnection::cycle()
@@ -532,8 +509,6 @@ srs_error_t SrsRtspConnection::cycle()
     stat_->kbps_add_delta(get_id().c_str(), delta());
 
     do_teardown();
-
-    manager_->remove(this);
 
     if (err == srs_success) {
         srs_trace("RTSP: client finished.");
@@ -559,13 +534,18 @@ srs_error_t SrsRtspConnection::cycle()
     return srs_success;
 }
 
+void SrsRtspConnection::on_executor_done(ISrsInterruptable *executor)
+{
+    owner_coroutine_ = NULL;
+}
+
 srs_error_t SrsRtspConnection::do_cycle()
 {
     srs_error_t err = srs_success;
     srs_trace("RTSP: client ip=%s, port=%d", ip_.c_str(), port_);
 
     while (true) {
-        if ((err = trd_->pull()) != srs_success) {
+        if ((err = owner_coroutine_->pull()) != srs_success) {
             return srs_error_wrap(err, "rtsp cycle");
         }
 
@@ -741,51 +721,6 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
     }
 
     return err;
-}
-
-void SrsRtspConnection::on_before_dispose(ISrsResource *c)
-{
-    if (disposing_) {
-        return;
-    }
-
-    SrsRtspConnection *session = dynamic_cast<SrsRtspConnection *>(c);
-    if (session == this) {
-        disposing_ = true;
-    }
-
-    if (session && session == this) {
-        context_->set_id(cid_);
-        srs_trace("RTSP: session detach from [%s](%s), disposing=%d", c->get_id().c_str(),
-                  c->desc().c_str(), disposing_);
-    }
-}
-
-void SrsRtspConnection::on_disposing(ISrsResource *c)
-{
-    if (disposing_) {
-        return;
-    }
-}
-
-void SrsRtspConnection::switch_to_context()
-{
-    context_->set_id(cid_);
-}
-
-const SrsContextId &SrsRtspConnection::context_id()
-{
-    return cid_;
-}
-
-bool SrsRtspConnection::is_alive()
-{
-    return last_stun_time + session_timeout > srs_time_now_cached();
-}
-
-void SrsRtspConnection::alive()
-{
-    last_stun_time = srs_time_now_cached();
 }
 
 srs_error_t SrsRtspConnection::do_describe(SrsRtspRequest *req, std::string &sdp)
