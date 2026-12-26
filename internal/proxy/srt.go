@@ -286,6 +286,15 @@ func (v *SRTConnection) handleHandshake(ctx context.Context, pkt *SRTHandshakePa
 	}
 
 	// Handle handshake 2 and 3 messages.
+	if v.handshake3 != nil {
+		if b, err := v.handshake3.MarshalBinary(); err != nil {
+			return errors.Wrapf(err, "marshal handshake 3")
+		} else if _, err = v.listenerUDP.WriteTo(b, addr); err != nil {
+			return errors.Wrapf(err, "write handshake 3")
+		}
+		return nil
+	}
+
 	// Parse stream id from packet.
 	streamID, err := pkt.StreamID()
 	if err != nil {

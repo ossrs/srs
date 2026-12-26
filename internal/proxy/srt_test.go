@@ -4,6 +4,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -624,6 +625,53 @@ func TestSRTConnection_HandleHandshake_Step2_FullFlow(t *testing.T) {
 
 	// Cleanly terminate the background backend→client forwarder goroutine.
 	_ = f.backend.Close()
+}
+
+func TestSRTConnection_HandleHandshake_Step2_RepeatedAnsweredAgain(t *testing.T) {
+	f := newSRTConnFixture()
+	f.lb.PickReturns(&lb.OriginServer{IP: "127.0.0.1", SRT: []string{"20080"}}, nil)
+	client := &net.UDPAddr{IP: net.ParseIP("1.2.3.4"), Port: 9000}
+	t.Cleanup(func() { f.backend.Close() })
+
+	hs0 := newHandshake0(0x11111111)
+	if _, err := f.conn.HandlePacket(hs0, client, marshalOrFatal(t, hs0)); err != nil {
+		t.Fatalf("hs0 HandlePacket err=%v", err)
+	}
+	<-f.listener.writes
+
+	f.backend.reads <- marshalOrFatal(t, &SRTHandshakePacket{ControlFlag: 0x80, HandshakeType: 1, SynCookie: 0x12345678, PeerIP: net.ParseIP("127.0.0.1")})
+	f.backend.reads <- marshalOrFatal(t, &SRTHandshakePacket{ControlFlag: 0x80, HandshakeType: 0xFFFFFFFF, SRTSocketID: 0xabcd1234, SynCookie: 0x12345678, PeerIP: net.ParseIP("127.0.0.1")})
+	hs2 := newHandshake2(0x11111111, 0x418d5e4e, "#!::r=live/stream")
+	if _, err := f.conn.HandlePacket(hs2, client, marshalOrFatal(t, hs2)); err != nil {
+		t.Fatalf("hs2 HandlePacket err=%v", err)
+	}
+	drainBackendWrite(t, f.backend)
+	drainBackendWrite(t, f.backend)
+	first := drainListenerWrite(t, f.listener, client)
+	// Let the reader the first handshake started wait for the origin.
+	time.Sleep(20 * time.Millisecond)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.conn.HandlePacket(hs2, client, marshalOrFatal(t, hs2))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the repeated handshake 2 failed: %v", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("the repeated handshake 2 still waits after 500ms")
+	}
+	if again := drainListenerWrite(t, f.listener, client); !bytes.Equal(again, first) {
+		t.Fatalf("the client got %x again, want the first handshake 3 %x", again, first)
+	}
+	select {
+	case b := <-f.backend.writes:
+		t.Fatalf("the origin got %vB for the repeated handshake 2, want nothing", len(b))
+	case <-time.After(50 * time.Millisecond):
+	}
 }
 
 func drainBackendWrite(t *testing.T, b *fakeBackendUDP) []byte {
