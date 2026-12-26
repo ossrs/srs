@@ -208,6 +208,7 @@ public:
 public:
     virtual const SrsContextId &get_id();
     virtual std::string desc();
+    virtual ISrsResource *resource();
 };
 
 #endif

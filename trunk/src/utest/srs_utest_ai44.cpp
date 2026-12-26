@@ -624,10 +624,10 @@ VOID TEST(AppListenerTest, RtmpClientOnSecondListenPort_ServerMakesRtmpConnectio
     }
 
     ASSERT_EQ(1, (int)manager.size());
-    SrsRtmpConn *rtmp = dynamic_cast<SrsRtmpConn *>(manager.at(0));
+    SrsExecutorCoroutine *executor = dynamic_cast<SrsExecutorCoroutine *>(manager.at(0));
+    ASSERT_TRUE(executor != NULL);
+    SrsRtmpConn *rtmp = dynamic_cast<SrsRtmpConn *>(executor->resource());
     ASSERT_TRUE(rtmp != NULL);
-    // The connection removes itself from the server's manager when it ends, which is the global one in SRS.
-    rtmp->manager_ = &manager;
 
     srs_freep(client);
     for (int i = 0; i < 300 && !manager.empty(); i++) {

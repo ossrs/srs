@@ -411,6 +411,11 @@ func (s *Server) PID() int {
 	return s.cmd.Process.Pid
 }
 
+// Alive tells whether the process of the server runs.
+func (s *Server) Alive() bool {
+	return pidAlive(s.PID())
+}
+
 // APIURL returns the URL of an HTTP API path, such as /api/v1/versions.
 func (s *Server) APIURL(path string) string {
 	return "http://" + s.Addr(HTTPAPI) + path

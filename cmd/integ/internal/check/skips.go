@@ -24,6 +24,10 @@ var platformSkips = []PlatformSkip{
 		Reason: "Windows has no SIGUSR1; the log is reopened by the RAW API rpc=reopen-log, as in the LogFile RawApi cases"},
 	{GOOS: "windows", Pattern: `^TestTimer_Reload_Sighup/`,
 		Reason: "Windows has no SIGHUP; reload by the RAW API, as in TestTimer_Reload_RawApi"},
+	{GOOS: "windows", Pattern: `^Test(Timer_)?Srt.*(?i:zsiec)`,
+		Reason: "zsiec/srtgo does not compile on Windows"},
+	{GOOS: "windows", Pattern: `^Test(Timer_)?Srt.*(?i:libsrt)`,
+		Reason: "srt-libsrt-build.sh does not build the libsrt client on Windows"},
 }
 
 // platformSkip returns why a case does not run on goos, "" when it runs.

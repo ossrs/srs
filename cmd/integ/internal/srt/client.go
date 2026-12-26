@@ -14,7 +14,6 @@ import (
 	"time"
 
 	gosrt "github.com/datarhei/gosrt"
-	zsrt "github.com/zsiec/srtgo"
 )
 
 // A Client is an SRT library the suite calls a listener with. Its Conn
@@ -31,12 +30,12 @@ type Client interface {
 var (
 	// GoSRT is datarhei/gosrt, pure Go: the suite's main client.
 	GoSRT Client = gosrtClient{}
-	// Zsiec is zsiec/srtgo, pure Go.
+	// Zsiec is zsiec/srtgo, pure Go, which does not compile on Windows.
 	Zsiec Client = zsiecClient{}
 )
 
-// Clients are the libraries a case can pick, for a matrix of cases.
-func Clients() []Client { return []Client{GoSRT, Zsiec, Libsrt} }
+// Clients are the libraries a case can pick on this OS, for a matrix of cases.
+func Clients() []Client { return platformClients }
 
 // ClientNamed returns the client of a library by its name: one of Clients,
 // FFmpeg or LiveTransmit.
@@ -195,98 +194,4 @@ func (l gosrtLink) tsbpd() (recv, send time.Duration) {
 	l.Stats(&s)
 	return time.Duration(s.Instantaneous.MsRecvTsbPdDelay) * time.Millisecond,
 		time.Duration(s.Instantaneous.MsSendTsbPdDelay) * time.Millisecond
-}
-
-type zsiecClient struct{}
-
-func (zsiecClient) Name() string { return "zsiec" }
-
-// zsiecPacket is the payload of a buffer's packet, as libsrt counts it, MSS
-// less the IP and UDP headers: zsiec sizes its buffers in packets.
-func zsiecPacket(mss int) int {
-	if mss == 0 {
-		mss = zsrt.DefaultMSS
-	}
-	return mss - 28
-}
-
-func (zsiecClient) Dial(ctx context.Context, addr string, opts Options) (*Conn, error) {
-	if err := checkOptions(opts); err != nil {
-		return nil, err
-	}
-	if opts.TSBPDMode != nil {
-		return nil, fmt.Errorf("zsiec has no tsbpdmode option: always on in live mode")
-	}
-	if opts.TLPktDrop != nil {
-		return nil, fmt.Errorf("zsiec has no tlpktdrop option: always on in live mode")
-	}
-	cfg := zsrt.DefaultConfig()
-	cfg.StreamID = opts.StreamID
-	cfg.Passphrase = opts.Passphrase
-	cfg.KeyLength = opts.PBKeyLen
-	if opts.Latency != 0 {
-		cfg.Latency = opts.Latency
-	}
-	if recv, peer, ok := recvPeerLatency(opts); ok {
-		cfg.RecvLatency, cfg.PeerLatency = recv, peer
-	}
-	if opts.PeerIdleTimeout != 0 {
-		cfg.PeerIdleTimeout = opts.PeerIdleTimeout
-	}
-	cfg.PayloadSize = opts.PayloadSize
-	if opts.MSS != 0 {
-		cfg.MSS = opts.MSS
-	}
-	if opts.MaxBW != 0 {
-		cfg.MaxBW = opts.MaxBW
-	}
-	if opts.SendBuf != 0 {
-		cfg.SendBufSize = opts.SendBuf / zsiecPacket(opts.MSS)
-	}
-	if opts.RecvBuf != 0 {
-		cfg.RecvBufSize = opts.RecvBuf / zsiecPacket(opts.MSS)
-	}
-	// Close at once, as gosrt does, not after draining for up to 1s.
-	cfg.Linger = -1
-	cfg.ConnTimeout = handshakeTimeout(ctx, opts)
-
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	c, err := zsrt.Dial(addr, cfg)
-	if err != nil {
-		return nil, zsiecRejectOf(err)
-	}
-	return &Conn{c: zsiecLink{c}, client: "zsiec"}, nil
-}
-
-// zsiecRejectedRE is how zsiec reports a refused handshake, with the reason
-// in decimal.
-var zsiecRejectedRE = regexp.MustCompile(`connection rejected \(code ([0-9]+)\)`)
-
-// zsiecRejectOf returns a *RejectError for zsiec's error of a refused
-// handshake, and err otherwise.
-func zsiecRejectOf(err error) error {
-	m := zsiecRejectedRE.FindStringSubmatch(err.Error())
-	if m == nil {
-		return err
-	}
-	reason, perr := strconv.Atoi(m[1])
-	if perr != nil {
-		return err
-	}
-	return &RejectError{Reason: reason}
-}
-
-type zsiecLink struct{ *zsrt.Conn }
-
-func (l zsiecLink) negotiated() (mss, flowWindow int) {
-	s := l.Stats(false)
-	return s.NegotiatedMSS, s.FlowWindow
-}
-
-func (l zsiecLink) tsbpd() (recv, send time.Duration) {
-	// zsiec leaves MsRcvTsbPdDelay and MsSndTsbPdDelay at zero.
-	s := l.Stats(false)
-	return s.NegotiatedLatency, s.PeerLatency
 }

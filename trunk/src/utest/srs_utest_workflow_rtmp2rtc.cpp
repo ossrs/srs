@@ -141,9 +141,7 @@ VOID TEST(BasicWorkflowRtmp2RtcTest, ManuallyVerifyTypicalScenario)
     ISrsRtmpTransport *transport = new MockRtmpTransport();
     SrsUniquePtr<SrsRtmpConn> conn(new SrsRtmpConn(transport, "192.168.1.100", 1935));
 
-    conn->app_factory_ = mock_factory.get();
     conn->config_ = mock_config.get();
-    conn->manager_ = mock_manager.get();
     conn->rtmp_sources_ = mock_sources.get();
     conn->stream_publish_tokens_ = mock_tokens.get();
     conn->stat_ = mock_stat.get();
@@ -157,13 +155,17 @@ VOID TEST(BasicWorkflowRtmp2RtcTest, ManuallyVerifyTypicalScenario)
     srs_freep(conn->security_);
     conn->security_ = mock_security;
 
+    SrsExecutorCoroutine executor(mock_manager.get(), conn.get(), conn.get(), conn.get());
+    executor.assemble();
+    conn->setup_owner(&executor);
+
     // Start the RTMP connection.
     MockRtmpSource *mock_source = dynamic_cast<MockRtmpSource *>(mock_sources->mock_source_.get());
     SrsRtmpBridge *bridge = NULL;
     SrsRtcRtpBuilder *builder = NULL;
     if (true) {
         // Mock the client type to be a player
-        HELPER_EXPECT_SUCCESS(conn->start());
+        HELPER_EXPECT_SUCCESS(executor.start());
 
         // Wait for coroutine to start.
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
@@ -274,9 +276,6 @@ VOID TEST(BasicWorkflowRtmp2RtcTest, ManuallyVerifyTypicalScenario)
         // Wait for coroutine to stop.
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     }
-
-    // Stop the RTMP connection.
-    conn->stop();
 }
 
 static const uint8_t rtmp2rtc_aac_sh[] = {0xaf, 0x00, 0x12, 0x10};

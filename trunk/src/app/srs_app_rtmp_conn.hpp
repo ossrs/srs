@@ -33,19 +33,16 @@ class SrsMediaPacket;
 class SrsQueueRecvThread;
 class SrsPublishRecvThread;
 class SrsSecurity;
-class ISrsWakable;
 class SrsRtmpCommonMessage;
 class SrsRtmpCommand;
 class SrsNetworkDelta;
 class ISrsNetworkDelta;
 class ISrsAppConfig;
 class SrsSslConnection;
-class ISrsResourceManager;
 class ISrsStreamPublishTokenManager;
 class ISrsRtmpSourceManager;
 class ISrsStatistic;
 class ISrsHttpHooks;
-class ISrsAppFactory;
 class ISrsRtcSourceManager;
 class ISrsSrtSourceManager;
 class ISrsRtmpServer;
@@ -142,18 +139,16 @@ public:
 };
 
 class SrsRtmpConn : public ISrsConnection,
-                    public ISrsStartable,
                     public ISrsReloadHandler,
                     public ISrsCoroutineHandler,
+                    public ISrsExecutorHandler,
                     public ISrsExpire
 {
     friend class SrsPublishRecvThread;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    ISrsAppFactory *app_factory_;
     ISrsContext *context_;
-    ISrsResourceManager *manager_;
     ISrsAppConfig *config_;
     ISrsStreamPublishTokenManager *stream_publish_tokens_;
     ISrsRtmpSourceManager *rtmp_sources_;
@@ -167,9 +162,6 @@ SRS_DECLARE_PRIVATE: // clang-format on
     ISrsRtmpServer *rtmp_;
     SrsBandwidth *bandwidth_;
     ISrsSecurity *security_;
-    // May be NULL.
-    // TODO: FIXME: Should refine the state for receiving thread.
-    ISrsWakable *wakable_;
     // The play duration so far, for a client that asks for one, such as rtmpdump to record.
     srs_utime_t duration_;
     // MW is merged-write.
@@ -189,8 +181,12 @@ SRS_DECLARE_PRIVATE: // clang-format on
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
+    ISrsInterruptable *owner_coroutine_;
+    SrsContextId cid_;
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
     ISrsRtmpTransport *transport_;
-    ISrsCoroutine *trd_;
     std::string ip_;
     int port_;
     ISrsNetworkDelta *delta_;
@@ -202,6 +198,9 @@ public:
     SrsRtmpConn(ISrsRtmpTransport *transport, std::string cip, int port);
     void assemble(); // Not in the constructor, to avoid calling functions there.
     virtual ~SrsRtmpConn();
+
+public:
+    void setup_owner(ISrsInterruptable *owner_coroutine);
 
 public:
     virtual std::string desc();
@@ -217,6 +216,7 @@ public:
 SRS_DECLARE_PRIVATE: // clang-format on
     virtual srs_error_t service_cycle();
     virtual srs_error_t stream_service_cycle();
+    virtual srs_error_t fetch_source(SrsSharedPtr<SrsRtmpSource> &source);
     virtual srs_error_t check_vhost(bool try_default_vhost);
     virtual srs_error_t playing(SrsSharedPtr<SrsRtmpSource> source);
 
@@ -254,11 +254,8 @@ SRS_DECLARE_PRIVATE: // clang-format on
     virtual void http_hooks_on_stop();
 
 public:
-    virtual srs_error_t start();
-    virtual void stop();
-
-public:
     virtual srs_error_t cycle();
+    virtual void on_executor_done(ISrsInterruptable *executor);
 
 public:
     virtual std::string remote_ip();

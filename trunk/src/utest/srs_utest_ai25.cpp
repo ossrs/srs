@@ -444,6 +444,8 @@ VOID TEST(HookRejectionTest, RtmpRejectedViewerIsNotToldPlaybackStarted)
     SrsRtmpConn *conn = new SrsRtmpConn(transport, "127.0.0.1", 1935);
     conn->config_ = config;
     conn->assemble();
+    SrsSTCoroutine trd("rtmp", conn);
+    conn->setup_owner(&trd);
 
     srs_freep(conn->rtmp_);
     conn->rtmp_ = rtmp;
@@ -508,6 +510,8 @@ VOID TEST(HookRejectionTest, RtmpRejectedPublisherIsNotToldPublishStarted)
     SrsRtmpConn *conn = new SrsRtmpConn(transport, "127.0.0.1", 1935);
     conn->config_ = config;
     conn->assemble();
+    SrsSTCoroutine trd("rtmp", conn);
+    conn->setup_owner(&trd);
 
     srs_freep(conn->rtmp_);
     conn->rtmp_ = rtmp;
@@ -566,6 +570,8 @@ VOID TEST(HookRejectionTest, RtmpAcceptedViewerGetsOnStopWhenStartPlayFails)
     SrsRtmpConn *conn = new SrsRtmpConn(transport, "127.0.0.1", 1935);
     conn->config_ = config;
     conn->assemble();
+    SrsSTCoroutine trd("rtmp", conn);
+    conn->setup_owner(&trd);
 
     srs_freep(conn->rtmp_);
     conn->rtmp_ = rtmp;
@@ -621,6 +627,8 @@ VOID TEST(HookRejectionTest, RtmpAcceptedPublisherGetsOnUnpublishWhenStartPublis
     SrsRtmpConn *conn = new SrsRtmpConn(transport, "127.0.0.1", 1935);
     conn->config_ = config;
     conn->assemble();
+    SrsSTCoroutine trd("rtmp", conn);
+    conn->setup_owner(&trd);
 
     srs_freep(conn->rtmp_);
     conn->rtmp_ = rtmp;
@@ -685,6 +693,8 @@ VOID TEST(HookRejectionTest, RtmpRepublishParsesParamOnce)
         SrsRtmpConn *conn = new SrsRtmpConn(transport, "127.0.0.1", 1935);
         conn->config_ = config;
         conn->assemble();
+        SrsSTCoroutine trd("rtmp", conn);
+        conn->setup_owner(&trd);
 
         srs_freep(conn->rtmp_);
         conn->rtmp_ = rtmp;
@@ -747,7 +757,7 @@ public:
 // Makes an origin's RTMP connection with the on_connect hook on, whose connect has the tcUrl
 // rtmp://127.0.0.1/live.
 static SrsRtmpConn *mock_rtmp_origin_conn(MockAppConfigForHttpHooksOnConnect *config, MockHttpHooksForOnConnect *hooks,
-                                          MockRtmpServerForConnectAnswer *rtmp)
+                                          MockRtmpServerForConnectAnswer *rtmp, MockCoroutineForRtmpConn *trd)
 {
     config->default_vhost_ = new SrsConfDirective();
     config->default_vhost_->name_ = "vhost";
@@ -758,7 +768,6 @@ static SrsRtmpConn *mock_rtmp_origin_conn(MockAppConfigForHttpHooksOnConnect *co
     config->on_connect_directive_->args_.push_back("http://127.0.0.1:8085/api/v1/clients");
 
     // The service cycle ends at its first pull, after the connect's answer, before any play or publish.
-    MockCoroutineForRtmpConn *trd = new MockCoroutineForRtmpConn();
     trd->pull_count_ = 1;
     trd->pull_error_ = srs_error_new(ERROR_THREAD_INTERRUPED, "mock thread interrupted");
 
@@ -768,8 +777,7 @@ static SrsRtmpConn *mock_rtmp_origin_conn(MockAppConfigForHttpHooksOnConnect *co
 
     srs_freep(conn->rtmp_);
     conn->rtmp_ = rtmp;
-    srs_freep(conn->trd_);
-    conn->trd_ = trd;
+    conn->setup_owner(trd);
     conn->hooks_ = hooks;
 
     ISrsRequest *req = conn->info_->req_;
@@ -796,7 +804,8 @@ VOID TEST(HookRejectionTest, ConnectAnsweredBeforeHook)
         hooks.on_connect_error_ = srs_error_new(ERROR_RESPONSE_CODE, "http: response object code %d", MOCK_HOOK_REJECT_STATUS);
         MockRtmpServerForConnectAnswer *rtmp = new MockRtmpServerForConnectAnswer(&hooks);
 
-        SrsRtmpConn *conn = mock_rtmp_origin_conn(&config, &hooks, rtmp);
+        MockCoroutineForRtmpConn trd;
+        SrsRtmpConn *conn = mock_rtmp_origin_conn(&config, &hooks, rtmp, &trd);
         ISrsRequest *req = conn->info_->req_;
         if (old_edge) {
             req->args_ = SrsAmf0Any::object();
@@ -856,7 +865,8 @@ VOID TEST(HookRejectionTest, ConnectOnlyClientGetsNoOnClose)
     MockHttpHooksForOnConnect hooks;
     MockRtmpServerForConnectAnswer *rtmp = new MockRtmpServerForConnectAnswer(&hooks);
 
-    SrsRtmpConn *conn = mock_rtmp_origin_conn(&config, &hooks, rtmp);
+    MockCoroutineForRtmpConn trd;
+    SrsRtmpConn *conn = mock_rtmp_origin_conn(&config, &hooks, rtmp, &trd);
 
     err = conn->service_cycle();
     HELPER_EXPECT_FAILED(err);
@@ -878,7 +888,8 @@ VOID TEST(HookRejectionTest, CheckedClientGetsOnCloseAfterOnConnect)
     MockHttpHooksForOnConnect hooks;
     MockRtmpServerForConnectAnswer *rtmp = new MockRtmpServerForConnectAnswer(&hooks);
 
-    SrsRtmpConn *conn = mock_rtmp_origin_conn(&config, &hooks, rtmp);
+    MockCoroutineForRtmpConn trd;
+    SrsRtmpConn *conn = mock_rtmp_origin_conn(&config, &hooks, rtmp, &trd);
 
     // A client that plays or publishes is checked with its vhost resolved.
     HELPER_EXPECT_SUCCESS(conn->check_vhost(true));
@@ -906,7 +917,8 @@ VOID TEST(HookRejectionTest, RefusedClientGetsNoOnClose)
     hooks.on_connect_error_ = srs_error_new(ERROR_RESPONSE_CODE, "http: response object code %d", MOCK_HOOK_REJECT_STATUS);
     MockRtmpServerForConnectAnswer *rtmp = new MockRtmpServerForConnectAnswer(&hooks);
 
-    SrsRtmpConn *conn = mock_rtmp_origin_conn(&config, &hooks, rtmp);
+    MockCoroutineForRtmpConn trd;
+    SrsRtmpConn *conn = mock_rtmp_origin_conn(&config, &hooks, rtmp, &trd);
 
     // A client that plays or publishes is checked, and refused.
     HELPER_EXPECT_FAILED(conn->check_vhost(true));
@@ -1668,6 +1680,8 @@ VOID TEST(ReproduceIssue4754, DeniedRtmpViewersDoNotCrash)
         SrsRtmpConn *conn = new SrsRtmpConn(new MockRtmpTransportForDoCycle(), "192.168.1.22", 1935);
         conn->config_ = config;
         conn->assemble();
+        SrsSTCoroutine trd("rtmp", conn);
+        conn->setup_owner(&trd);
 
         srs_freep(conn->rtmp_);
         conn->rtmp_ = rtmp;
@@ -2264,7 +2278,6 @@ VOID TEST(RtmpPublishFrameStatsTest, FirstFramesReportedAtOnce)
     SrsUniquePtr<SrsRtmpConn> conn(new SrsRtmpConn(transport, "192.168.1.100", 1935));
 
     conn->config_ = mock_config.get();
-    conn->manager_ = mock_manager.get();
     conn->rtmp_sources_ = mock_sources.get();
     conn->stream_publish_tokens_ = mock_tokens.get();
     conn->stat_ = mock_stat.get();
@@ -2278,7 +2291,11 @@ VOID TEST(RtmpPublishFrameStatsTest, FirstFramesReportedAtOnce)
     srs_freep(conn->security_);
     conn->security_ = mock_security;
 
-    HELPER_EXPECT_SUCCESS(conn->start());
+    SrsExecutorCoroutine executor(mock_manager.get(), conn.get(), conn.get(), conn.get());
+    executor.assemble();
+    conn->setup_owner(&executor);
+
+    HELPER_EXPECT_SUCCESS(executor.start());
     srs_usleep(1 * SRS_UTIME_MILLISECONDS);
 
     // GOAL: the first frame is in the stream stats at once.
@@ -2297,7 +2314,6 @@ VOID TEST(RtmpPublishFrameStatsTest, FirstFramesReportedAtOnce)
     mock_rtmp_server->cond_->signal();
     srs_usleep(1 * SRS_UTIME_MILLISECONDS);
 
-    conn->stop();
 }
 
 // The publish timeouts of an RTMP publisher.
@@ -2370,7 +2386,6 @@ VOID TEST(RtmpPublishFrameStatsTest, PauseAfterBurstKeepsPublisher)
     SrsUniquePtr<SrsRtmpConn> conn(new SrsRtmpConn(transport, "192.168.1.100", 1935));
 
     conn->config_ = mock_config.get();
-    conn->manager_ = mock_manager.get();
     conn->rtmp_sources_ = mock_sources.get();
     conn->stream_publish_tokens_ = mock_tokens.get();
     conn->stat_ = mock_stat.get();
@@ -2384,7 +2399,11 @@ VOID TEST(RtmpPublishFrameStatsTest, PauseAfterBurstKeepsPublisher)
     srs_freep(conn->security_);
     conn->security_ = mock_security;
 
-    HELPER_EXPECT_SUCCESS(conn->start());
+    SrsExecutorCoroutine executor(mock_manager.get(), conn.get(), conn.get(), conn.get());
+    executor.assemble();
+    conn->setup_owner(&executor);
+
+    HELPER_EXPECT_SUCCESS(executor.start());
     srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     EXPECT_EQ(0, mock_stat->on_disconnect_count_);
 
@@ -2427,5 +2446,4 @@ VOID TEST(RtmpPublishFrameStatsTest, PauseAfterBurstKeepsPublisher)
     EXPECT_EQ(3, mock_stat->audio_frames_);
     EXPECT_EQ(2, mock_stat->video_frames_);
 
-    conn->stop();
 }

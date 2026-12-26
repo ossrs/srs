@@ -2748,6 +2748,145 @@ VOID TEST(MemoryAuditTest, SrsRtcTcpConn_SessionFreedDuringDtlsSendUsesFreedDtls
     srs_close_stfd(lfd);
 }
 
+class MemoryAuditManagedRtcTcpConn
+{
+public:
+    SrsResourceManager manager_;
+    MockResourceManagerForTcpConnHandshake sessions_;
+    MockAppStatistic stat_;
+    SrsRtcTcpConn *conn_;
+    SrsStSocket *client_;
+
+private:
+    srs_netfd_t lfd_;
+    srs_netfd_t client_fd_;
+
+public:
+    MemoryAuditManagedRtcTcpConn() : manager_("utest-rtc-tcp")
+    {
+        conn_ = NULL;
+        client_ = NULL;
+        lfd_ = NULL;
+        client_fd_ = NULL;
+    }
+    virtual ~MemoryAuditManagedRtcTcpConn()
+    {
+        stop();
+        srs_close_stfd(lfd_);
+    }
+
+public:
+    srs_error_t start(srs_utime_t handshake_timeout)
+    {
+        srs_error_t err = srs_success;
+
+        manager_.assemble();
+        if ((err = manager_.start()) != srs_success) {
+            return srs_error_wrap(err, "start manager");
+        }
+
+        int port = 0;
+        if ((err = srs_utest_tcp_listen("127.0.0.1", &port, &lfd_)) != srs_success) {
+            return srs_error_wrap(err, "listen");
+        }
+        if ((err = srs_tcp_connect("127.0.0.1", port, 1 * SRS_UTIME_SECONDS, &client_fd_)) != srs_success) {
+            return srs_error_wrap(err, "connect");
+        }
+        client_ = new SrsStSocket(client_fd_);
+        srs_netfd_t server_fd = srs_accept(lfd_, NULL, NULL, 1 * SRS_UTIME_SECONDS);
+        if (!server_fd) {
+            return srs_error_new(ERROR_SOCKET_ACCEPT, "accept");
+        }
+
+        conn_ = new SrsRtcTcpConn(new SrsTcpConnection(server_fd), "127.0.0.1", port);
+        conn_->assemble();
+        conn_->conn_manager_ = &sessions_;
+        conn_->stat_ = &stat_;
+        conn_->handshake_timeout_ = handshake_timeout;
+
+        SrsSharedResource<ISrsRtcTcpConn> *wrapper = new SrsSharedResource<ISrsRtcTcpConn>(conn_);
+        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(&manager_, wrapper, conn_, conn_);
+        executor->assemble();
+        conn_->setup_owner(wrapper, executor, executor);
+
+        manager_.add(executor);
+        return executor->start();
+    }
+
+    void stop()
+    {
+        srs_freep(client_);
+        srs_close_stfd(client_fd_);
+        wait_until_empty(1 * SRS_UTIME_SECONDS);
+    }
+
+    bool wait_until_empty(srs_utime_t timeout)
+    {
+        for (srs_utime_t t = 0; t < timeout && !manager_.empty(); t += 10 * SRS_UTIME_MILLISECONDS) {
+            srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+        }
+        return manager_.empty();
+    }
+};
+
+VOID TEST(MemoryAuditTest, SrsRtcTcpConn_SilentClientDropped)
+{
+    srs_error_t err;
+
+    MemoryAuditManagedRtcTcpConn c;
+    HELPER_ASSERT_SUCCESS(c.start(100 * SRS_UTIME_MILLISECONDS));
+    EXPECT_EQ(1, (int)c.manager_.size());
+
+    EXPECT_TRUE(c.wait_until_empty(1 * SRS_UTIME_SECONDS));
+}
+
+VOID TEST(MemoryAuditTest, SrsRtcTcpConn_PartialFirstPacketDropped)
+{
+    srs_error_t err;
+
+    MemoryAuditManagedRtcTcpConn c;
+    HELPER_ASSERT_SUCCESS(c.start(100 * SRS_UTIME_MILLISECONDS));
+
+    std::string stun = memory_audit_stun_binding_request("test:session");
+    char frame[] = {0, (char)stun.size(), stun[0], stun[1]};
+    HELPER_ASSERT_SUCCESS(c.client_->write(frame, sizeof(frame), NULL));
+
+    EXPECT_TRUE(c.wait_until_empty(1 * SRS_UTIME_SECONDS));
+}
+
+VOID TEST(MemoryAuditTest, SrsRtcTcpConn_BoundClientStaysWhenQuiet)
+{
+    srs_error_t err;
+
+    MockRtcConnectionForTcpConnHandshake session;
+    MockEphemeralDelta delta;
+    SrsUniquePtr<SrsRtcTcpNetwork> network(new SrsRtcTcpNetwork(&session, &delta));
+    session.tcp_network_ = network.get();
+
+    MemoryAuditManagedRtcTcpConn c;
+    c.sessions_.session_to_return_ = &session;
+    HELPER_ASSERT_SUCCESS(c.start(100 * SRS_UTIME_MILLISECONDS));
+
+    HELPER_ASSERT_SUCCESS(memory_audit_rtc_tcp_send(c.client_, memory_audit_stun_binding_request("test:session")));
+    for (int i = 0; i < 100 && network->owner().get() != c.conn_; i++) {
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    }
+    ASSERT_TRUE(network->owner().get() == c.conn_);
+
+    EXPECT_FALSE(c.wait_until_empty(300 * SRS_UTIME_MILLISECONDS));
+
+    c.stop();
+    EXPECT_TRUE(c.manager_.empty());
+    session.tcp_network_ = NULL;
+    c.sessions_.session_to_return_ = NULL;
+}
+
+VOID TEST(MemoryAuditTest, SrsRtcTcpConn_HandshakeTimeoutDefault)
+{
+    SrsUniquePtr<SrsRtcTcpConn> conn(new SrsRtcTcpConn());
+    EXPECT_EQ(15 * SRS_UTIME_SECONDS, conn->handshake_timeout_);
+}
+
 // A resource of another client, which counts how many times it is freed.
 class MemoryAuditCountedResource : public ISrsResource
 {
@@ -3076,7 +3215,7 @@ VOID TEST(MemoryAuditTest, SrsRtcTcpConn_ClosedBeforeDtlsWhileOtherSendWaits)
     SrsRtcTcpNetwork *network = dynamic_cast<SrsRtcTcpNetwork *>(session->tcp());
     ASSERT_TRUE(network != NULL);
 
-    // The TCP conn, its shared wrapper and its executor coroutine, as SrsServer::start_resource makes them.
+    // The TCP conn, its shared wrapper and its executor coroutine, as SrsServer::do_on_tcp_client makes them.
     MockAppStatistic stat;
     SrsRtcTcpConn *conn = new SrsRtcTcpConn(new SrsTcpConnection(sfd), "127.0.0.1", port);
     conn->assemble();
@@ -3714,8 +3853,7 @@ VOID TEST(MemoryAuditTest, SrsRtmpConn_SocketBufferErrorLeaks)
     MockCoroutineForRtmpConn trd;
     trd.pull_count_ = 1;
     trd.pull_error_ = srs_error_new(ERROR_THREAD_INTERRUPED, "mock interrupted");
-    ISrsCoroutine *conn_trd = conn->trd_;
-    conn->trd_ = &trd;
+    conn->setup_owner(&trd);
 
     ISrsRequest *req = conn->info_->req_;
     req->vhost_ = "__defaultVhost__";
@@ -3731,7 +3869,6 @@ VOID TEST(MemoryAuditTest, SrsRtmpConn_SocketBufferErrorLeaks)
     srs_freep(err);
     EXPECT_EQ(1, transport->set_socket_buffer_count_);
 
-    conn->trd_ = conn_trd;
     conn->config_ = NULL;
 }
 

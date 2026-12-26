@@ -3824,7 +3824,7 @@ VOID TEST(SrsRtmpConnTest, ConstructorAndAssemble)
         EXPECT_TRUE(conn->info_ != NULL);
         EXPECT_TRUE(conn->kbps_ != NULL);
         EXPECT_TRUE(conn->delta_ != NULL);
-        EXPECT_TRUE(conn->trd_ != NULL);
+        EXPECT_FALSE(conn->get_id().empty());
 
         // Cleanup - destructor should unsubscribe and delete transport
         srs_freep(conn);
@@ -3836,7 +3836,7 @@ VOID TEST(SrsRtmpConnTest, ConstructorAndAssemble)
 }
 
 // The RTMP connection is the primary publish and play path, so a test has to be able to replace its
-// context, its coroutine factory and its transport before any of them is used. Construction must
+// context and its transport before any of them is used. Construction must
 // therefore stay quiescent, and every collaborator call must happen in assemble().
 VOID TEST(SrsRtmpConnTest, AssembleWiresCollaboratorsFromInjectedDependencies)
 {
@@ -3844,44 +3844,31 @@ VOID TEST(SrsRtmpConnTest, AssembleWiresCollaboratorsFromInjectedDependencies)
     SrsRtmpConn *conn = new SrsRtmpConn(transport, "192.168.1.100", 1935);
 
     // GOAL: construction reaches no collaborator, so a test can replace them before any work runs.
-    EXPECT_TRUE(NULL == conn->trd_);
+    EXPECT_TRUE(conn->get_id().empty());
     EXPECT_TRUE(NULL == conn->rtmp_);
     EXPECT_EQ(0, conn->create_time_);
     EXPECT_EQ(0, transport->io_count_);
-
-    MockCoroutineForRtmpConn trd;
-
-    MockAppFactoryForRtmpConn factory;
-    factory.coroutine_ = &trd;
 
     MockContextForRtmpConn context;
     context.id_ = SrsContextId().set_value("rtmp-cid");
 
     MockAppConfigForRtmpConn config;
 
-    conn->app_factory_ = &factory;
     conn->context_ = &context;
     conn->config_ = &config;
     conn->assemble();
 
-    // GOAL: the client identity, the coroutine, the transport wiring and the reload subscription
+    // GOAL: the client identity, the transport wiring and the reload subscription
     // are all established by assemble(), through the injected dependencies.
     EXPECT_EQ(1, context.generate_id_count_);
     EXPECT_EQ(1, context.set_id_count_);
-    EXPECT_EQ(1, factory.create_coroutine_count_);
-    EXPECT_STREQ("rtmp", factory.coroutine_name_.c_str());
-    EXPECT_TRUE(conn == factory.coroutine_handler_);
-    EXPECT_STREQ("rtmp-cid", factory.coroutine_cid_.c_str());
-    EXPECT_TRUE(&trd == conn->trd_);
+    EXPECT_STREQ("rtmp-cid", conn->get_id().c_str());
     EXPECT_TRUE(NULL != conn->rtmp_);
     EXPECT_TRUE(conn->create_time_ > 0);
     EXPECT_TRUE(transport->io_count_ > 0);
     EXPECT_EQ(1, config.subscribe_count_);
     EXPECT_TRUE(conn == config.last_subscribed_handler_);
 
-    // The coroutine is borrowed from the mock factory, so the destructor must not free it.
-    conn->trd_ = NULL;
-    conn->app_factory_ = NULL;
     conn->context_ = NULL;
     srs_freep(conn);
     EXPECT_EQ(1, config.unsubscribe_count_);
@@ -4039,18 +4026,17 @@ VOID TEST(SrsRtmpConnTest, StreamServiceCycleSelection)
     mock_rtmp->start_play_error_ = srs_error_new(ERROR_RTMP_STREAM_NOT_FOUND, "mock start play");
 
     // Create mock coroutine that always returns error in pull()
-    MockCoroutineForRtmpConn *mock_trd = new MockCoroutineForRtmpConn();
-    mock_trd->pull_error_ = srs_error_new(ERROR_THREAD_INTERRUPED, "mock thread interrupted");
+    MockCoroutineForRtmpConn mock_trd;
+    mock_trd.pull_error_ = srs_error_new(ERROR_THREAD_INTERRUPED, "mock thread interrupted");
 
     // Inject mocks into connection
     srs_freep(conn->rtmp_);
     conn->rtmp_ = mock_rtmp;
-    srs_freep(conn->trd_);
-    conn->trd_ = mock_trd;
+    conn->setup_owner(&mock_trd);
 
     // Test the major use scenario: RTMP connection cycle
     // This tests do_cycle() -> service_cycle() path
-    // Note: stream_service_cycle() is NOT executed because trd_->pull() returns error
+    // Note: stream_service_cycle() is NOT executed because pull() returns error
     // in service_cycle() before the while loop calls stream_service_cycle()
     if (true) {
         mock_rtmp->type_ = SrsRtmpConnPlay;
@@ -4061,12 +4047,12 @@ VOID TEST(SrsRtmpConnTest, StreamServiceCycleSelection)
         mock_rtmp->start_haivision_publish_count_ = 0;
 
         // Call do_cycle - executes do_cycle() and service_cycle()
-        // Fails at trd_->pull() in service_cycle() before reaching stream_service_cycle()
+        // Fails at pull() in service_cycle() before reaching stream_service_cycle()
         err = conn->do_cycle();
         HELPER_EXPECT_FAILED(err);
 
         // Verify that no play or publish methods were called
-        // This is expected because trd_->pull() returns error before stream_service_cycle()
+        // This is expected because pull() returns error before stream_service_cycle()
         // is executed, so the selection code (switch statement) is never reached
         EXPECT_EQ(0, mock_rtmp->start_play_count_);
         EXPECT_EQ(0, mock_rtmp->start_fmle_publish_count_);
@@ -4074,7 +4060,7 @@ VOID TEST(SrsRtmpConnTest, StreamServiceCycleSelection)
         EXPECT_EQ(0, mock_rtmp->start_haivision_publish_count_);
     }
 
-    // Cleanup - note: conn owns mock_rtmp, mock_trd, and mock_transport now, so they will be deleted
+    // Cleanup - note: conn owns mock_rtmp and mock_transport now, so they will be deleted
     srs_freep(conn);
 }
 
@@ -4286,13 +4272,13 @@ VOID TEST(SrsRtmpConnTest, StreamServiceCycleThreadQuitCheck)
     // This test covers the thread quit check in playing() and publishing() methods
     // that are called from stream_service_cycle(). The major use scenario is testing
     // that when stream_service_cycle() calls playing() or publishing(), those methods
-    // check for thread quit (trd_->pull()) and return immediately if the thread is quitting.
+    // check for thread quit (pull()) and return immediately if the thread is quitting.
 
     MockRtmpTransportForDoCycle *mock_transport = new MockRtmpTransportForDoCycle();
     MockRtmpServer *mock_rtmp = new MockRtmpServer();
     mock_rtmp->start_play_error_ = srs_error_new(ERROR_THREAD_INTERRUPED, "thread interrupted");
     MockSecurity *mock_security = new MockSecurity();
-    MockCoroutineForRtmpConn *mock_trd = new MockCoroutineForRtmpConn();
+    MockCoroutineForRtmpConn mock_trd;
     MockAppConfigForRtmpConn *mock_config = new MockAppConfigForRtmpConn();
 
     SrsRtmpConn *conn = new SrsRtmpConn(mock_transport, "127.0.0.1", 1935);
@@ -4306,13 +4292,12 @@ VOID TEST(SrsRtmpConnTest, StreamServiceCycleThreadQuitCheck)
     conn->rtmp_ = mock_rtmp;
     srs_freep(conn->security_);
     conn->security_ = mock_security;
-    srs_freep(conn->trd_);
-    conn->trd_ = mock_trd;
+    conn->setup_owner(&mock_trd);
 
     // Configure mock to simulate thread quitting
     // Set pull_count_ to 1 so the next call will return error (mock returns success on first call)
-    mock_trd->pull_count_ = 1;
-    mock_trd->pull_error_ = srs_error_new(ERROR_THREAD_INTERRUPED, "thread interrupted");
+    mock_trd.pull_count_ = 1;
+    mock_trd.pull_error_ = srs_error_new(ERROR_THREAD_INTERRUPED, "thread interrupted");
 
     // Set connection type to Play
     mock_rtmp->type_ = SrsRtmpConnPlay;
@@ -4327,7 +4312,7 @@ VOID TEST(SrsRtmpConnTest, StreamServiceCycleThreadQuitCheck)
 
     // Call stream_service_cycle - it should reach the switch statement,
     // call start_play, then call playing() which should immediately return
-    // error from trd_->pull() check
+    // error from pull() check
     err = conn->stream_service_cycle();
     EXPECT_TRUE(err != srs_success);
     srs_freep(err);
@@ -4335,7 +4320,7 @@ VOID TEST(SrsRtmpConnTest, StreamServiceCycleThreadQuitCheck)
     // Verify that start_play was called (selection code was reached)
     EXPECT_EQ(1, mock_rtmp->start_play_count_);
     // Verify that pull() was called in playing()
-    EXPECT_EQ(1, mock_trd->pull_count_);
+    EXPECT_EQ(1, mock_trd.pull_count_);
 
     srs_freep(conn);
     srs_freep(mock_config);
@@ -4386,14 +4371,14 @@ VOID TEST(SrsRtmpConnTest, NoOriginDrainsPlayerInput)
         config.origin_cluster_ = true;
         MockRtmpServerForUnreadMessages *rtmp = new MockRtmpServerForUnreadMessages();
         rtmp->unread_ = 2;
+        MockCoroutineForRtmpConn trd;
 
         SrsUniquePtr<SrsRtmpConn> conn(new SrsRtmpConn(new MockRtmpTransportForDoCycle(), "127.0.0.1", 1935));
         conn->config_ = &config;
         conn->assemble();
         srs_freep(conn->rtmp_);
         conn->rtmp_ = rtmp;
-        srs_freep(conn->trd_);
-        conn->trd_ = new MockCoroutineForRtmpConn();
+        conn->setup_owner(&trd);
         conn->info_->req_->vhost_ = "__defaultVhost__";
         conn->info_->req_->app_ = "live";
         conn->info_->req_->stream_ = "livestream";
@@ -4415,14 +4400,14 @@ VOID TEST(SrsRtmpConnTest, NoOriginDrainsPlayerInput)
         config.origin_cluster_ = true;
         MockRtmpServerForUnreadMessages *rtmp = new MockRtmpServerForUnreadMessages();
         rtmp->unread_ = -1;
+        MockCoroutineForRtmpConn trd;
 
         SrsUniquePtr<SrsRtmpConn> conn(new SrsRtmpConn(new MockRtmpTransportForDoCycle(), "127.0.0.1", 1935));
         conn->config_ = &config;
         conn->assemble();
         srs_freep(conn->rtmp_);
         conn->rtmp_ = rtmp;
-        srs_freep(conn->trd_);
-        conn->trd_ = new MockCoroutineForRtmpConn();
+        conn->setup_owner(&trd);
         conn->info_->req_->vhost_ = "__defaultVhost__";
         conn->info_->req_->app_ = "live";
         conn->info_->req_->stream_ = "livestream";

@@ -3124,10 +3124,10 @@ VOID TEST(RtcTcpConnTest, SharedPortClosesSocketWithConnection)
                          0x48, 0x32, 0x6c, 0x61, 0x6b, 0x42, 0x35, 0x71, 0x42, 0x35, 0x4a, 0x71};
     const char http[] = "GET / HTTP/1.1\r\n";
 
-    // A WebRTC client runs in an executor, which the manager frees when it ends, so the manager lists none.
+    // A WebRTC client's connection is in the manager until it ends.
     if (true) {
         MockServerTcpAcceptor acceptor(server.get(), server->http_listener_);
-        utest_shared_port_closes_socket(&manager, &acceptor, string(stun, sizeof(stun)), 0);
+        utest_shared_port_closes_socket(&manager, &acceptor, string(stun, sizeof(stun)), 1);
     }
 
     // An HTTP client's connection is in the manager until it ends.

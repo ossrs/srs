@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"srs-integ/internal/check"
+	"srs-integ/internal/flv"
 	"srs-integ/internal/media"
 	"srs-integ/internal/mock"
 	"srs-integ/internal/rtmp"
@@ -340,6 +341,41 @@ func hooksRtmp(t *testing.T) {
 		for _, h := range hooks {
 			c.CheckEqual(h.Field("ip"), "::1", h.Action()+" ip")
 		}
+	})
+}
+
+// SRS drops a source nobody uses 3s to 6s after it was created, and gives up
+// on a hook URL after 5s, so only two slow URLs outlast the drop for sure.
+const slowPlayHook = 3500 * time.Millisecond
+
+func TestTimer_Hooks_SlowPlay(t *testing.T) {
+	t.Parallel()
+	srs := server.Group(t, server.Config{
+		Listeners: []server.Listener{server.RTMP, server.HTTPAPI},
+		Hooks:     true,
+		HookURLs:  map[string][]string{"on_play": {"/hooks", "/more"}},
+	})
+
+	check.Case(t, "PlayBeforePublish", check.Timer, func(c *check.C) {
+		stream := streamName(c)
+		url := rtmpURL(srs, "live/"+stream)
+		srs.Hooks.Script(hookOfStream("on_play", stream), mock.OK().After(slowPlayHook))
+
+		timeout := 2*slowPlayHook + check.Scaled(time.Second)
+		player := dialRTMP(c, url, &rtmp.Options{Timeout: timeout})
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		start := time.Now()
+		_, err := player.Play(ctx)
+		c.Must(err, "play")
+		waited := time.Since(start)
+		c.Check(waited >= 2*slowPlayHook, "play started after %v, want it after both hooks, %v", waited, 2*slowPlayHook)
+
+		startPublisher(c, url, media.Path(c, media.H264HighAAC), 0)
+
+		var a flv.Analyzer
+		c.Must(readUntil(player, &a, playedUntil, 2*time.Second), "play the stream published after the slow on_play")
+		checkPlayed(c, &a.Report, "h264", "aac")
 	})
 }
 

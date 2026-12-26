@@ -31,20 +31,19 @@ import (
 var flagProxy = flag.String("integ.proxy", "", "the srs-proxy binary of the proxy cases; default bin/srs-proxy of this repository")
 
 // proxyBinary is the srs-proxy binary of the proxy cases. Windows runs only
-// the Windows code of SRS, so its runner builds no proxy and the cases skip
-// there.
+// the Windows code of SRS, so the cases skip there without -integ.proxy.
 func proxyBinary(t *testing.T) string {
 	t.Helper()
 	bin := *flagProxy
 	if bin == "" {
+		if runtime.GOOS == "windows" {
+			t.Skip("the proxy cases on Windows run only with -integ.proxy, as its runner tests only SRS")
+		}
 		_, file, _, _ := runtime.Caller(0)
 		bin = filepath.Join(filepath.Dir(file), "..", "..", "..", "bin", "srs-proxy")
 	}
 
 	if _, err := os.Stat(bin); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skip("the proxy cases run with the srs-proxy binary, which the Windows runner does not build")
-		}
 		t.Fatalf("no srs-proxy at %v: build it with make bin/srs-proxy, or set -integ.proxy", bin)
 	}
 	return bin

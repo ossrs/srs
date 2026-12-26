@@ -114,6 +114,8 @@ VOID TEST(BasicWorkflowForwardTest, ForwardBackendFailureRollsBackPublishState)
     conn->stat_ = mock_stat.get();
     conn->hooks_ = mock_hooks.get();
     conn->assemble();
+    SrsSTCoroutine trd("rtmp", conn.get());
+    conn->setup_owner(&trd);
 
     conn->info_->req_->vhost_ = req->vhost_;
     conn->info_->req_->app_ = req->app_;

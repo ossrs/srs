@@ -12,12 +12,14 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"srs-integ/internal/check"
 	"srs-integ/internal/rtc"
+	"srs-integ/internal/rtmp"
 	"srs-integ/internal/server"
 )
 
@@ -473,4 +475,45 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// rtcTCPMaxConnections is the max_connections of TestRtc_TcpMaxConnections.
+const rtcTCPMaxConnections = 3
+
+// TestRtc_TcpMaxConnections checks max_connections counts the TCP connections
+// of WebRTC clients, on a server of its own, since every connection counts.
+func TestRtc_TcpMaxConnections(t *testing.T) {
+	t.Parallel()
+	cfg := server.WithRTC(server.Config{
+		Listeners: []server.Listener{server.RTMP, server.HTTPAPI, server.RTCUDP, server.RTCTCP},
+		Env:       map[string]string{"SRS_MAX_CONNECTIONS": strconv.Itoa(rtcTCPMaxConnections)},
+	}, server.RTC{})
+	srs := server.Group(t, cfg)
+
+	// RefusedThenFreed holds as many WebRTC TCP connections as the limit: SRS
+	// refuses an RTMP client, and takes one after a connection closes.
+	check.Case(t, "RefusedThenFreed", check.Normal, func(c *check.C) {
+		var conns []net.Conn
+		for i := 0; i < rtcTCPMaxConnections; i++ {
+			conn, err := net.Dial("tcp", srs.Addr(server.RTCTCP))
+			c.Must(err, "dial the WebRTC TCP port")
+			c.Cleanup(func() { conn.Close() })
+			conns = append(conns, conn)
+		}
+
+		accepted := func() bool {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			cl, err := rtmp.Dial(ctx, rtmpURL(srs, "live/"+streamName(c)), nil)
+			if err != nil {
+				return false
+			}
+			cl.Close()
+			return true
+		}
+		c.Check(until(check.Scaled(300*time.Millisecond), func() bool { return !accepted() }), "an RTMP client is accepted with %d WebRTC TCP connections, want it refused", len(conns))
+
+		conns[0].Close()
+		c.Check(until(check.Scaled(300*time.Millisecond), accepted), "an RTMP client is refused after a WebRTC TCP connection closed, want it accepted")
+	})
 }

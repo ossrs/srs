@@ -332,6 +332,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
     ISrsNetworkDelta *delta_;
     ISrsProtocolReadWriter *skt_;
     char *pkt_;
+    srs_utime_t handshake_timeout_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on

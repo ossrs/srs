@@ -69,7 +69,6 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPublisher)
     SrsUniquePtr<SrsRtmpConn> conn(new SrsRtmpConn(transport, "192.168.1.100", 1935));
 
     conn->config_ = mock_config.get();
-    conn->manager_ = mock_manager.get();
     conn->rtmp_sources_ = mock_sources.get();
     conn->stream_publish_tokens_ = mock_tokens.get();
     conn->stat_ = mock_stat.get();
@@ -83,10 +82,14 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPublisher)
     srs_freep(conn->security_);
     conn->security_ = mock_security;
 
+    SrsExecutorCoroutine executor(mock_manager.get(), conn.get(), conn.get(), conn.get());
+    executor.assemble();
+    conn->setup_owner(&executor);
+
     // Start the RTMP connection.
     if (true) {
         // Mock the client type to be a player
-        HELPER_EXPECT_SUCCESS(conn->start());
+        HELPER_EXPECT_SUCCESS(executor.start());
 
         // Wait for coroutine to start.
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
@@ -189,9 +192,6 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPublisher)
         // Wait for coroutine to stop.
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     }
-
-    // Stop the RTMP connection.
-    conn->stop();
 }
 
 // This test is used to verify the basic workflow of the RTMP connection.
@@ -235,7 +235,6 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPlayer)
     SrsUniquePtr<SrsRtmpConn> conn(new SrsRtmpConn(transport, "192.168.1.100", 1935));
 
     conn->config_ = mock_config.get();
-    conn->manager_ = mock_manager.get();
     conn->rtmp_sources_ = mock_sources.get();
     conn->stream_publish_tokens_ = mock_tokens.get();
     conn->stat_ = mock_stat.get();
@@ -249,10 +248,14 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPlayer)
     srs_freep(conn->security_);
     conn->security_ = mock_security;
 
+    SrsExecutorCoroutine executor(mock_manager.get(), conn.get(), conn.get(), conn.get());
+    executor.assemble();
+    conn->setup_owner(&executor);
+
     // Start the RTMP connection.
     if (true) {
         // Mock the client type to be a player
-        HELPER_EXPECT_SUCCESS(conn->start());
+        HELPER_EXPECT_SUCCESS(executor.start());
 
         // Wait for coroutine to start.
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
@@ -360,7 +363,4 @@ VOID TEST(BasicWorkflowRtmpConnTest, ManuallyVerifyForPlayer)
         // Wait for coroutine to stop.
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     }
-
-    // Stop the RTMP connection.
-    conn->stop();
 }

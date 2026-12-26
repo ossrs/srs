@@ -33,6 +33,8 @@ using namespace std;
 // too late to play, and every such send holds up the coroutine that makes it, such as the shared timer.
 #define SRS_RTC_TCP_SEND_TIMEOUT (1 * SRS_UTIME_SECONDS)
 
+#define SRS_RTC_TCP_HANDSHAKE_TIMEOUT (15 * SRS_UTIME_SECONDS)
+
 extern bool srs_is_stun(const uint8_t *data, size_t size);
 extern bool srs_is_dtls(const uint8_t *data, size_t len);
 extern bool srs_is_rtp_or_rtcp(const uint8_t *data, size_t len);
@@ -830,6 +832,7 @@ void SrsRtcTcpConn::setup()
     pkt_ = NULL;
     delta_ = NULL;
     skt_ = NULL;
+    handshake_timeout_ = SRS_RTC_TCP_HANDSHAKE_TIMEOUT;
 
     handling_ = false;
     waiting_ = false;
@@ -1028,10 +1031,12 @@ srs_error_t SrsRtcTcpConn::handshake()
 {
     srs_error_t err = srs_success;
 
+    skt_->set_recv_timeout(handshake_timeout_);
     int npkt = SRS_RTC_TCP_PACKET_MAX;
     if ((err = read_packet(pkt_, &npkt)) != srs_success) {
         return srs_error_wrap(err, "process rtc tcp pkt");
     }
+    skt_->set_recv_timeout(SRS_UTIME_NO_TIMEOUT);
 
     bool is_stun = srs_is_stun((uint8_t *)pkt_, npkt);
     bool is_rtp_or_rtcp = srs_is_rtp_or_rtcp((uint8_t *)pkt_, npkt);
