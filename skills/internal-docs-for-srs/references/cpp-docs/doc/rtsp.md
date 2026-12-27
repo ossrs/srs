@@ -81,7 +81,9 @@ There are currently no plans to support UDP transport. In practice, UDP is rarel
 SRS limits what a player that reads too slowly, or not at all, can use:
 
 - A player that reads nothing for 30 seconds while SRS sends to it is disconnected.
-- The queue of a player holds at most `play.queue_length` of media, 30 seconds by default, like RTMP and HTTP-FLV. When it is full, SRS drops the old packets and continues from the newest keyframe in the queue.
+- The queue of a player is limited by `play.queue_length`, 30 seconds by default. SRS drops the old packets and continues from the newest keyframe in the queue, or from the next packet if there is none, when either is true:
+  - The oldest packet has waited longer than the limit.
+  - The queue holds more media than the limit, and the oldest packet has waited for at least 100 milliseconds. This is for a publisher that sends faster than real time.
 - A client that is not playing is disconnected after 60 seconds without a request. A client that is playing does not need to send keep-alive requests.
 
 ## RTP

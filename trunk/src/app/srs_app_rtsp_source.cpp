@@ -29,6 +29,7 @@ extern SrsPps *_srs_pps_aloss2;
 static const int kVideoSamplerate = 90000;
 
 #define SRS_RTSP_SOURCE_CLEANUP (3 * SRS_UTIME_SECONDS)
+#define SRS_RTSP_SLOW_PLAYER_WAIT (100 * SRS_UTIME_MILLISECONDS)
 
 SrsRtspConsumer::SrsRtspConsumer(SrsRtspSource *s)
 {
@@ -77,8 +78,13 @@ srs_error_t SrsRtspConsumer::enqueue(SrsRtpPacket *pkt)
     queue_.push_back(pkt);
     queued_at_.push_back(now);
 
+    SrsRtpPacket *first = queue_.front();
+    srs_utime_t media = (pkt->get_avsync_time() - first->get_avsync_time()) * SRS_UTIME_MILLISECONDS;
     srs_utime_t waited = now - queued_at_.front();
-    if (max_queue_size_ > 0 && waited > max_queue_size_) {
+
+    bool waited_too_long = waited > max_queue_size_;
+    bool too_much_media = media > max_queue_size_ && waited >= SRS_RTSP_SLOW_PLAYER_WAIT;
+    if (max_queue_size_ > 0 && (waited_too_long || too_much_media)) {
         shrink();
     }
 
@@ -791,6 +797,7 @@ srs_error_t SrsRtspRtpBuilder::on_audio(SrsMediaPacket *msg)
     } else {
         return srs_error_new(ERROR_NOT_IMPLEMENTED, "codec %d not implemented", acodec);
     }
+    pkt->set_avsync_time(msg->timestamp_);
 
     if ((err = rtp_target_->on_rtp(pkt.get())) != srs_success) {
         return srs_error_wrap(err, "consume audio packet");
@@ -906,6 +913,7 @@ srs_error_t SrsRtspRtpBuilder::on_video(SrsMediaPacket *msg)
         if ((err = package_stap_a(msg, pkt.get())) != srs_success) {
             return srs_error_wrap(err, "package stap-a");
         }
+        pkt->set_avsync_time(msg->timestamp_);
 
         // No STAP when the sequence header has no parameter sets, which the key frame then carries in band.
         if (pkt->payload() && (err = rtp_target_->on_rtp(pkt.get())) != srs_success) {
@@ -932,6 +940,11 @@ srs_error_t SrsRtspRtpBuilder::on_video(SrsMediaPacket *msg)
 
     if (!pkts.empty()) {
         pkts.back()->header_.set_marker(true);
+    }
+
+    for (int i = 0; i < (int)pkts.size(); i++) {
+        SrsRtpPacket *pkt = pkts[i];
+        pkt->set_avsync_time(msg->timestamp_);
     }
 
     return consume_packets(pkts);

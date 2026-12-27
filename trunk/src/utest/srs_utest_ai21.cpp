@@ -2248,6 +2248,69 @@ VOID TEST(SrsRtspConsumerTest, SlowPlayerOfAudioOnlyStreamDropsOldPackets)
     EXPECT_EQ(600, last->header_.get_sequence());
 }
 
+static void ai21_fast_publisher(bool video, int speed)
+{
+    srs_error_t err;
+
+    MockSrsConfig conf;
+    HELPER_ASSERT_SUCCESS(conf.mock_parse(string(_MIN_OK_CONF) + "vhost __defaultVhost__ { play { queue_length 10; } }"));
+
+    MockSrsRequest req("__defaultVhost__", "live", "stream1");
+    SrsSharedPtr<SrsRtspSource> source(new SrsRtspSource());
+    source->config_ = &conf;
+    HELPER_ASSERT_SUCCESS(source->initialize(&req));
+
+    SrsUniquePtr<SrsRtspRtpBuilder> builder(new SrsRtspRtpBuilder(source.get(), source));
+    HELPER_ASSERT_SUCCESS(builder->initialize(&req));
+
+    uint8_t avc[] = {
+        0x17, 0x00, 0x00, 0x00, 0x00, 0x01, 0x64, 0x00, 0x20, 0xff, 0xe1, 0x00, 0x19, 0x67, 0x64, 0x00, 0x20,
+        0xac, 0xd9, 0x40, 0xc0, 0x29, 0xb0, 0x11, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x00, 0x03, 0x00,
+        0x32, 0x0f, 0x18, 0x31, 0x96, 0x01, 0x00, 0x05, 0x68, 0xeb, 0xec, 0xb2, 0x2c};
+    uint8_t aac[] = {0xaf, 0x00, 0x12, 0x10};
+    SrsUniquePtr<SrsMediaPacket> sh(video ? ai21_h264_packet(avc, sizeof(avc), 0) : ai21_h264_packet(aac, sizeof(aac), 0));
+    sh->message_type_ = video ? SrsFrameTypeVideo : SrsFrameTypeAudio;
+    HELPER_ASSERT_SUCCESS(builder->on_frame(sh.get()));
+
+    SrsRtspConsumer *consumer_raw = NULL;
+    HELPER_ASSERT_SUCCESS(source->create_consumer(consumer_raw));
+    SrsUniquePtr<SrsRtspConsumer> consumer(consumer_raw);
+    HELPER_ASSERT_SUCCESS(source->consumer_dumps(consumer.get()));
+
+    MockClockForPithyPrint clock;
+    consumer->clk_ = &clock;
+
+    uint8_t idr[] = {0x17, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x65, 0x88, 0x84, 0x00, 0x10};
+    uint8_t inter[] = {0x27, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x41, 0x88, 0x84, 0x00, 0x10};
+    uint8_t raw[] = {0xaf, 0x01, 0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c};
+    int clock_rate = video ? 90000 : 44100;
+    for (int64_t time_ms = 0; time_ms <= 1000000; time_ms += 40) {
+        clock.now_ = time_ms * SRS_UTIME_MILLISECONDS / speed;
+
+        SrsUniquePtr<SrsMediaPacket> msg(video ? ai21_h264_packet(time_ms % 2000 ? inter : idr, sizeof(idr), time_ms) : ai21_h264_packet(raw, sizeof(raw), time_ms));
+        msg->message_type_ = video ? SrsFrameTypeVideo : SrsFrameTypeAudio;
+        HELPER_ASSERT_SUCCESS(builder->on_frame(msg.get()));
+
+        if (!consumer->queue_.empty()) {
+            SrsRtpPacket *first = consumer->queue_.front();
+            SrsRtpPacket *last = consumer->queue_.back();
+            int64_t media = (int64_t)last->header_.get_timestamp() - first->header_.get_timestamp();
+            ASSERT_LE((int)(media * 1000 / clock_rate), 10000) << "video=" << video << ", speed=" << speed << ", time=" << time_ms;
+        }
+    }
+
+    source->config_ = NULL;
+}
+
+VOID TEST(SrsRtspConsumerTest, PublisherFasterThanRealTime_QueueOfSlowPlayerIsLimited)
+{
+    int speeds[] = {1, 10, 50};
+    for (int i = 0; i < 3; i++) {
+        ai21_fast_publisher(true, speeds[i]);
+        ai21_fast_publisher(false, speeds[i]);
+    }
+}
+
 VOID TEST(SrsRtspConsumerTest, PublisherTimestampsJump_PlayerLosesNothing)
 {
     srs_error_t err;
@@ -2261,6 +2324,7 @@ VOID TEST(SrsRtspConsumerTest, PublisherTimestampsJump_PlayerLosesNothing)
     uint32_t timestamps_ms[] = {1000, 41000, 1040, 41040, 0};
     for (int i = 0; i < 5; i++) {
         SrsRtpPacket *pkt = create_test_rtp_packet(i, timestamps_ms[i] * 90, 12345);
+        pkt->set_avsync_time(timestamps_ms[i]);
         HELPER_ASSERT_SUCCESS(consumer->enqueue(pkt));
     }
     EXPECT_EQ(5, (int)consumer->queue_.size());
