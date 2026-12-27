@@ -5092,19 +5092,6 @@ public:
     }
 };
 
-// The server's manager of connections, which keeps each connection removed from it.
-class SrtConnUtestManager : public MockConnectionManager
-{
-public:
-    std::vector<ISrsResource *> removed_;
-
-public:
-    virtual void remove(ISrsResource *c)
-    {
-        removed_.push_back(c);
-    }
-};
-
 // An SRT client of the server: the real SrsMpegtsSrtConn with the vhost from config text, the stream's real SRT source
 // in its manager, the statistic and the publish tokens. The client's connection is SrtConnUtestIO, or a real SRT socket
 // the listener accepted. The connection serves the client in its own coroutine, as the server runs it.
@@ -5118,12 +5105,12 @@ public:
     SrsSrtSourceManager srt_sources_;
     MockRtmpSourceManager rtmp_sources_;
     MockRtcSourceManager rtc_sources_;
-    SrtConnUtestManager manager_;
     MockSrsRequest req_;
     // The source of the stream live/livestream, which the client's stream id names.
     SrsSharedPtr<SrsSrtSource> source_;
     SrtConnUtestIO *io_;
     SrsMpegtsSrtConn *conn_;
+    ISrsCoroutine *trd_;
     srs_error_t err_;
     bool done_;
     // Whether the coroutine runs the connection's cycle(), with its end as the server has it, or only do_cycle().
@@ -5134,12 +5121,14 @@ public:
     {
         io_ = NULL;
         conn_ = NULL;
+        trd_ = NULL;
         err_ = srs_success;
         done_ = false;
         whole_cycle_ = false;
     }
     virtual ~SrtConnUtestClient()
     {
+        srs_freep(trd_);
         srs_freep(conn_);
         srs_freep(err_);
     }
@@ -5159,7 +5148,7 @@ public:
     }
     srs_error_t start()
     {
-        return conn_->start();
+        return trd_->start();
     }
     // Waits for the connection to end, at most about 2s.
     void wait_done()
@@ -5249,7 +5238,7 @@ private:
         }
         source_->stat_ = &stat_;
 
-        conn_ = new SrsMpegtsSrtConn(&manager_, fd, ip, 9000);
+        conn_ = new SrsMpegtsSrtConn(fd, ip, 9000);
         conn_->config_ = &conf_;
         conn_->stat_ = &stat_;
         conn_->hooks_ = &hooks_;
@@ -5265,8 +5254,8 @@ private:
         dynamic_cast<SrsSecurity *>(dynamic_cast<SrsEnhancedSecurity *>(conn_->security_)->security_)->config_ = &conf_;
 
         // Serve the client in a coroutine of this object, which keeps what the connection returned.
-        srs_freep(conn_->trd_);
-        conn_->trd_ = new SrsSTCoroutine("srt", this, _srs_context->get_id());
+        trd_ = new SrsSTCoroutine("srt", this, _srs_context->get_id());
+        conn_->setup_owner(trd_);
 
         hooks_.conn_ = conn_;
         return err;
@@ -5609,7 +5598,7 @@ VOID TEST(AppSrtConnTest, NoCoroutineForClientOrReceiveThread_Refused)
         _pfn_st_thread_create = (_ST_THREAD_CREATE_PFN)srt_conn_utest_st_thread_create_out_of_memory;
         err = c.start();
         _pfn_st_thread_create = ov;
-        rtmp_conn_utest_expect(err, ERROR_ST_CREATE_CYCLE_THREAD, "coroutine");
+        rtmp_conn_utest_expect(err, ERROR_ST_CREATE_CYCLE_THREAD, "create failed");
         EXPECT_STREQ("", c.hooks_.called().c_str());
     }
 
@@ -5869,8 +5858,7 @@ VOID TEST(AppSrtConnTest, ClientsListedInApi_TypeIpStreamAndBytes)
 }
 
 // An encoder or a player closes its SRT connection, the usual end of a client: the server logs it as the client's
-// disconnect, a warning and not an error, removes the connection from its manager, and the HTTP API no longer lists
-// the client.
+// disconnect, a warning and not an error, and the HTTP API no longer lists the client.
 VOID TEST(AppSrtConnTest, ClientCloses_LoggedAsDisconnectAndLeavesApi)
 {
     srs_error_t err;
@@ -5908,8 +5896,6 @@ VOID TEST(AppSrtConnTest, ClientCloses_LoggedAsDisconnectAndLeavesApi)
 
         EXPECT_EQ(1, log.warns("srt client disconnect peer")) << streamids[i];
         EXPECT_EQ(0, log.errors("srt serve error")) << streamids[i];
-        ASSERT_EQ(1, (int)c.manager_.removed_.size()) << streamids[i];
-        EXPECT_TRUE(c.manager_.removed_[0] == static_cast<ISrsResource *>(c.conn_)) << streamids[i];
 
         SrsUniquePtr<SrsJsonArray> after(SrsJsonAny::array());
         HELPER_ASSERT_SUCCESS(srt_conn_utest_api_clients(&c.stat_, after.get()));
@@ -5923,8 +5909,8 @@ VOID TEST(AppSrtConnTest, ClientCloses_LoggedAsDisconnectAndLeavesApi)
 }
 
 // A client the server refuses, here a stream id with no resource: the server logs it as an error with the reason,
-// and removes the connection from its manager; the HTTP API never listed it.
-VOID TEST(AppSrtConnTest, ClientRefused_LoggedAsErrorAndRemoved)
+// and the HTTP API never listed it.
+VOID TEST(AppSrtConnTest, ClientRefused_LoggedAsError)
 {
     srs_error_t err;
 
@@ -5941,8 +5927,6 @@ VOID TEST(AppSrtConnTest, ClientRefused_LoggedAsErrorAndRemoved)
     EXPECT_EQ(1, log.errors("srt serve error"));
     EXPECT_EQ(1, log.errors("invalid srt streamid=#!::h=127.0.0.1,m=publish"));
     EXPECT_EQ(0, log.warns("srt client disconnect peer"));
-    ASSERT_EQ(1, (int)c.manager_.removed_.size());
-    EXPECT_TRUE(c.manager_.removed_[0] == static_cast<ISrsResource *>(c.conn_));
     EXPECT_STREQ("", c.hooks_.called().c_str());
 
     SrsUniquePtr<SrsJsonArray> clients(SrsJsonAny::array());

@@ -216,9 +216,9 @@ ISrsMpegtsSrtConnection::~ISrsMpegtsSrtConnection()
 {
 }
 
-SrsMpegtsSrtConn::SrsMpegtsSrtConn(ISrsResourceManager *resource_manager, srs_srt_t srt_fd, std::string ip, int port) : srt_source_(new SrsSrtSource())
+SrsMpegtsSrtConn::SrsMpegtsSrtConn(srs_srt_t srt_fd, std::string ip, int port) : srt_source_(new SrsSrtSource())
 {
-    resource_manager_ = resource_manager;
+    owner_coroutine_ = NULL;
 
     srt_conn_ = new SrsSrtConnection(srt_fd);
     ip_ = ip;
@@ -226,8 +226,6 @@ SrsMpegtsSrtConn::SrsMpegtsSrtConn(ISrsResourceManager *resource_manager, srs_sr
 
     kbps_ = new SrsNetworkKbps();
     delta_ = new SrsNetworkDelta();
-
-    trd_ = NULL;
 
     req_ = new SrsRequest();
     req_->ip_ = ip;
@@ -249,18 +247,15 @@ void SrsMpegtsSrtConn::assemble()
 {
     srt_conn_->assemble();
 
-    context_->set_id(context_->generate_id());
+    cid_ = context_->generate_id();
+    context_->set_id(cid_);
 
     kbps_->set_io(srt_conn_, srt_conn_);
     delta_->set_io(srt_conn_, srt_conn_);
-
-    trd_ = app_factory_->create_coroutine("ts-srt", this, context_->get_id());
 }
 
 SrsMpegtsSrtConn::~SrsMpegtsSrtConn()
 {
-    srs_freep(trd_);
-
     srs_freep(kbps_);
     srs_freep(delta_);
     srs_freep(srt_conn_);
@@ -278,6 +273,11 @@ SrsMpegtsSrtConn::~SrsMpegtsSrtConn()
     hooks_ = NULL;
 }
 
+void SrsMpegtsSrtConn::setup_owner(ISrsInterruptable *owner_coroutine)
+{
+    owner_coroutine_ = owner_coroutine;
+}
+
 std::string SrsMpegtsSrtConn::desc()
 {
     return "srt-ts-conn";
@@ -290,24 +290,8 @@ ISrsKbpsDelta *SrsMpegtsSrtConn::delta()
 
 void SrsMpegtsSrtConn::expire()
 {
-    trd_->interrupt();
-}
-
-srs_error_t SrsMpegtsSrtConn::start()
-{
-    srs_error_t err = srs_success;
-
-    if ((err = trd_->start()) != srs_success) {
-        return srs_error_wrap(err, "coroutine");
-    }
-
-    return err;
-}
-
-void SrsMpegtsSrtConn::stop()
-{
-    trd_->interrupt();
-    trd_->stop();
+    if (owner_coroutine_)
+        owner_coroutine_->interrupt();
 }
 
 std::string SrsMpegtsSrtConn::remote_ip()
@@ -317,7 +301,7 @@ std::string SrsMpegtsSrtConn::remote_ip()
 
 const SrsContextId &SrsMpegtsSrtConn::get_id()
 {
-    return trd_->cid();
+    return cid_;
 }
 
 srs_error_t SrsMpegtsSrtConn::cycle()
@@ -326,8 +310,6 @@ srs_error_t SrsMpegtsSrtConn::cycle()
 
     stat_->kbps_add_delta(get_id().c_str(), delta_);
     stat_->on_disconnect(get_id().c_str(), err);
-
-    resource_manager_->remove(this);
 
     if (err == srs_success) {
         srs_trace("srt client finished.");
@@ -351,6 +333,11 @@ srs_error_t SrsMpegtsSrtConn::cycle()
 
     srs_freep(err);
     return srs_success;
+}
+
+void SrsMpegtsSrtConn::on_executor_done(ISrsInterruptable *executor)
+{
+    owner_coroutine_ = NULL;
 }
 
 srs_error_t SrsMpegtsSrtConn::do_cycle()
@@ -545,7 +532,7 @@ srs_error_t SrsMpegtsSrtConn::do_publishing()
     // The max UDP packet size is 1500.
     char buf[1500];
     while (true) {
-        if ((err = trd_->pull()) != srs_success) {
+        if ((err = owner_coroutine_->pull()) != srs_success) {
             return srs_error_wrap(err, "srt: thread quit");
         }
 
@@ -619,7 +606,7 @@ srs_error_t SrsMpegtsSrtConn::do_playing()
             return srs_error_wrap(err, "srt play recv thread");
         }
 
-        if ((err = trd_->pull()) != srs_success) {
+        if ((err = owner_coroutine_->pull()) != srs_success) {
             return srs_error_wrap(err, "srt play thread");
         }
 

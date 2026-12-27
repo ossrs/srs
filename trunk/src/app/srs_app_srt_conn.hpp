@@ -126,8 +126,8 @@ SRS_DECLARE_PRIVATE: // clang-format on
 };
 
 class ISrsMpegtsSrtConnection : public ISrsConnection,
-                                public ISrsStartable,
                                 public ISrsCoroutineHandler,
+                                public ISrsExecutorHandler,
                                 public ISrsExpire
 {
 public:
@@ -152,9 +152,12 @@ SRS_DECLARE_PRIVATE: // clang-format on
     ISrsHttpHooks *hooks_;
 
 public:
-    SrsMpegtsSrtConn(ISrsResourceManager *resource_manager, srs_srt_t srt_fd, std::string ip, int port);
+    SrsMpegtsSrtConn(srs_srt_t srt_fd, std::string ip, int port);
     virtual ~SrsMpegtsSrtConn();
     void assemble(); // Not in the constructor, to avoid calling functions there.
+
+public:
+    void setup_owner(ISrsInterruptable *owner_coroutine);
 
 public:
     virtual std::string desc();
@@ -166,15 +169,12 @@ public:
     virtual void expire();
 
 public:
-    virtual srs_error_t start();
-    virtual void stop();
-
-public:
     virtual std::string remote_ip();
     virtual const SrsContextId &get_id();
 
 public:
     virtual srs_error_t cycle();
+    virtual void on_executor_done(ISrsInterruptable *executor);
 
 // clang-format off
 SRS_DECLARE_PROTECTED: // clang-format on
@@ -204,13 +204,16 @@ SRS_DECLARE_PRIVATE: // clang-format on
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    ISrsResourceManager *resource_manager_;
+    ISrsInterruptable *owner_coroutine_;
+    SrsContextId cid_;
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
     ISrsSrtConnection *srt_conn_;
     ISrsNetworkDelta *delta_;
     SrsNetworkKbps *kbps_;
     std::string ip_;
     int port_;
-    ISrsCoroutine *trd_;
 
     ISrsRequest *req_;
     SrsSharedPtr<SrsSrtSource> srt_source_;

@@ -279,7 +279,7 @@ public:
     {
         srs_error_t err = srs_success;
 
-        conn_ = new SrsMpegtsSrtConn(NULL, 1, "192.168.1.100", 9000);
+        conn_ = new SrsMpegtsSrtConn(1, "192.168.1.100", 9000);
         conn_->config_ = &stream_->config_;
         conn_->rtmp_sources_ = &stream_->rtmp_;
         conn_->rtc_sources_ = &stream_->rtc_;

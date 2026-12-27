@@ -67,7 +67,7 @@ VOID TEST(BasicWorkflowSrtConnTest, ManuallyVerifyForPublisher)
     mock_srt_conn->srt_fd_ = 100;
 
     // Create SrsMpegtsSrtConn - it takes ownership of srt_conn
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(mock_manager.get(), 100, "192.168.1.100", 9000));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(100, "192.168.1.100", 9000));
 
     conn->config_ = mock_config.get();
     conn->stat_ = mock_stat.get();
@@ -82,9 +82,13 @@ VOID TEST(BasicWorkflowSrtConnTest, ManuallyVerifyForPublisher)
     conn->security_ = mock_security;
     conn->assemble();
 
+    SrsExecutorCoroutine executor(mock_manager.get(), conn.get(), conn.get(), conn.get());
+    executor.assemble();
+    conn->setup_owner(&executor);
+
     // Start the SRT connection.
     if (true) {
-        HELPER_EXPECT_SUCCESS(conn->start());
+        HELPER_EXPECT_SUCCESS(executor.start());
 
         // Wait for coroutine to start.
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
@@ -135,9 +139,6 @@ VOID TEST(BasicWorkflowSrtConnTest, ManuallyVerifyForPublisher)
         // Wait for coroutine to stop.
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     }
-
-    // Stop the SRT connection.
-    conn->stop();
 }
 
 // This test is used to verify the basic workflow of the SRT connection.
@@ -178,7 +179,7 @@ VOID TEST(BasicWorkflowSrtConnTest, ManuallyVerifyForPlayer)
     mock_srt_sources->set_can_publish(false);
 
     // Create SrsMpegtsSrtConn - it takes ownership of srt_conn
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(mock_manager.get(), 100, "192.168.1.100", 9000));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(100, "192.168.1.100", 9000));
 
     conn->config_ = mock_config.get();
     conn->stat_ = mock_stat.get();
@@ -193,9 +194,13 @@ VOID TEST(BasicWorkflowSrtConnTest, ManuallyVerifyForPlayer)
     conn->security_ = mock_security;
     conn->assemble();
 
+    SrsExecutorCoroutine executor(mock_manager.get(), conn.get(), conn.get(), conn.get());
+    executor.assemble();
+    conn->setup_owner(&executor);
+
     // Start the SRT connection.
     if (true) {
-        HELPER_EXPECT_SUCCESS(conn->start());
+        HELPER_EXPECT_SUCCESS(executor.start());
 
         // Wait for coroutine to start.
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
@@ -262,7 +267,4 @@ VOID TEST(BasicWorkflowSrtConnTest, ManuallyVerifyForPlayer)
         // Wait for coroutine to stop.
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     }
-
-    // Stop the SRT connection.
-    conn->stop();
 }

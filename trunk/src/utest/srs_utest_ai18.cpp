@@ -1563,7 +1563,7 @@ VOID TEST(MpegtsSrtConnTest, BasicConnectionInfo)
     int test_port = 9000;
 
     // Create SrsMpegtsSrtConn with test parameters
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, dummy_fd, test_ip, test_port));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(dummy_fd, test_ip, test_port));
     conn->assemble();
 
     // Test desc() - should return "srt-ts-conn"
@@ -1629,7 +1629,7 @@ VOID TEST(MpegtsSrtConnTest, OnSrtPacketValidTsPacket)
     int test_port = 9000;
 
     // Create SrsMpegtsSrtConn with test parameters
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, dummy_fd, test_ip, test_port));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(dummy_fd, test_ip, test_port));
     conn->assemble();
 
     // Create mock SRT source
@@ -1958,7 +1958,7 @@ VOID TEST(MpegtsSrtConnTest, HttpHooksOnConnect)
     int test_port = 9000;
 
     // Create SrsMpegtsSrtConn with test parameters
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, dummy_fd, test_ip, test_port));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(dummy_fd, test_ip, test_port));
     conn->assemble();
 
     // Create mock config
@@ -2022,7 +2022,7 @@ VOID TEST(MpegtsSrtConnTest, HttpHooksOnClose)
     int test_port = 9000;
 
     // Create SrsMpegtsSrtConn with test parameters
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, dummy_fd, test_ip, test_port));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(dummy_fd, test_ip, test_port));
 
     // Create mock config
     SrsUniquePtr<MockAppConfigForSrtHooks> mock_config(new MockAppConfigForSrtHooks());
@@ -2643,7 +2643,7 @@ VOID TEST(MpegtsSrtConnTest, HttpHooksOnPublish)
     int test_port = 9000;
 
     // Create SrsMpegtsSrtConn with test parameters
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, dummy_fd, test_ip, test_port));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(dummy_fd, test_ip, test_port));
     conn->assemble();
 
     // Create mock config
@@ -2706,7 +2706,7 @@ VOID TEST(MpegtsSrtConnTest, HttpHooksOnUnpublish)
     int test_port = 9000;
 
     // Create SrsMpegtsSrtConn with test parameters
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, dummy_fd, test_ip, test_port));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(dummy_fd, test_ip, test_port));
     conn->assemble();
 
     // Create mock config
@@ -2766,7 +2766,7 @@ VOID TEST(MpegtsSrtConnTest, HttpHooksOnPlay)
     int test_port = 9000;
 
     // Create SrsMpegtsSrtConn with test parameters
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, dummy_fd, test_ip, test_port));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(dummy_fd, test_ip, test_port));
     conn->assemble();
 
     // Create mock config
@@ -2829,7 +2829,7 @@ VOID TEST(MpegtsSrtConnTest, HttpHooksOnStop)
     int test_port = 9000;
 
     // Create SrsMpegtsSrtConn with test parameters
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, dummy_fd, test_ip, test_port));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(dummy_fd, test_ip, test_port));
     conn->assemble();
 
     // Create mock config
@@ -4669,45 +4669,34 @@ VOID TEST(MpegtsSrtConnTest, ConstructionLeavesProcessContextAlone)
 {
     std::string before = _srs_context->get_id().c_str();
 
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, 1, "192.168.1.100", 9000));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(1, "192.168.1.100", 9000));
 
     // GOAL: construction reaches no collaborator, so a test can replace them before any work runs.
     EXPECT_STREQ(before.c_str(), _srs_context->get_id().c_str());
-    EXPECT_TRUE(NULL == conn->trd_);
+    EXPECT_TRUE(NULL == conn->owner_coroutine_);
     EXPECT_TRUE(_srs_app_factory == conn->app_factory_);
     EXPECT_TRUE(_srs_context == conn->context_);
 }
 
 VOID TEST(MpegtsSrtConnTest, AssembleWiresCollaboratorsFromInjectedDependencies)
 {
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, 1, "192.168.1.100", 9000));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(1, "192.168.1.100", 9000));
 
     // The connection owns its SRT connection, so free the default before replacing it.
     MockSrtConnection *srt_conn = new MockSrtConnection();
     srs_freep(conn->srt_conn_);
     conn->srt_conn_ = srt_conn;
 
-    MockCoroutineForRtmpConn trd;
-
-    MockAppFactoryForRtmpConn factory;
-    factory.coroutine_ = &trd;
-
     MockContextForRtmpConn context;
     context.id_ = SrsContextId().set_value("srt-cid");
 
-    conn->app_factory_ = &factory;
     conn->context_ = &context;
     conn->assemble();
 
-    // GOAL: the client identity and the coroutine are established by assemble(), through the
-    // injected context and factory.
+    // GOAL: the client identity is established by assemble(), through the injected context.
     EXPECT_EQ(1, context.generate_id_count_);
     EXPECT_EQ(1, context.set_id_count_);
-    EXPECT_EQ(1, factory.create_coroutine_count_);
-    EXPECT_STREQ("ts-srt", factory.coroutine_name_.c_str());
-    EXPECT_TRUE(conn.get() == factory.coroutine_handler_);
-    EXPECT_STREQ("srt-cid", factory.coroutine_cid_.c_str());
-    EXPECT_TRUE(&trd == conn->trd_);
+    EXPECT_STREQ("srt-cid", conn->get_id().c_str());
 
     // GOAL: the bandwidth counters measure the connection that is present at assemble(), so a
     // replaced connection is never measured through a freed pointer.
@@ -4717,38 +4706,40 @@ VOID TEST(MpegtsSrtConnTest, AssembleWiresCollaboratorsFromInjectedDependencies)
     EXPECT_TRUE(srt_conn == conn->kbps_->delta_->in_);
     EXPECT_TRUE(srt_conn == conn->kbps_->delta_->out_);
 
-    // The coroutine is borrowed from the mock factory, so the destructor must not free it.
-    conn->trd_ = NULL;
-    conn->app_factory_ = NULL;
     conn->context_ = NULL;
+}
+
+VOID TEST(MpegtsSrtConnTest, ExpireInterruptsTheCoroutine)
+{
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(1, "192.168.1.100", 9000));
+    MockCoroutineForRtmpConn owner;
+    conn->setup_owner(&owner);
+
+    conn->expire();
+    EXPECT_EQ(1, owner.interrupt_count_);
+
+    conn->on_executor_done(&owner);
+    conn->expire();
+    EXPECT_EQ(1, owner.interrupt_count_);
 }
 
 VOID TEST(MpegtsSrtConnTest, AssembleAssemblesSrtConnection)
 {
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, 1, "192.168.1.100", 9000));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(1, "192.168.1.100", 9000));
 
     // The connection owns its SRT connection, so free the default before replacing it.
     MockSrtConnection *srt_conn = new MockSrtConnection();
     srs_freep(conn->srt_conn_);
     conn->srt_conn_ = srt_conn;
 
-    MockCoroutineForRtmpConn trd;
-
-    MockAppFactoryForRtmpConn factory;
-    factory.coroutine_ = &trd;
-
     MockContextForRtmpConn context;
 
-    conn->app_factory_ = &factory;
     conn->context_ = &context;
     conn->assemble();
 
     // GOAL: the connection assembles the SRT connection it owns, which creates its socket.
     EXPECT_EQ(1, srt_conn->assemble_count_);
 
-    // The coroutine is borrowed from the mock factory, so the destructor must not free it.
-    conn->trd_ = NULL;
-    conn->app_factory_ = NULL;
     conn->context_ = NULL;
 }
 
@@ -4879,7 +4870,7 @@ VOID TEST(MpegtsSrtConnTest, AcquirePublishBridgesThroughInjectedFactory)
 {
     srs_error_t err;
 
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, 1, "192.168.1.100", 9000));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(1, "192.168.1.100", 9000));
     conn->req_->vhost_ = "__defaultVhost__";
     conn->req_->app_ = "live";
     conn->req_->stream_ = "livestream";
@@ -4918,7 +4909,7 @@ VOID TEST(MpegtsSrtConnTest, AcquirePublishAssemblesBridge)
 {
     srs_error_t err;
 
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, 1, "192.168.1.100", 9000));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(1, "192.168.1.100", 9000));
     conn->req_->vhost_ = "__defaultVhost__";
     conn->req_->app_ = "live";
     conn->req_->stream_ = "livestream";
@@ -4981,7 +4972,7 @@ VOID TEST(MpegtsSrtConnTest, PublishingReleasesStateWhenBridgePublishFails)
 {
     srs_error_t err;
 
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, 1, "192.168.1.100", 9000));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(1, "192.168.1.100", 9000));
     conn->req_->vhost_ = "__defaultVhost__";
     conn->req_->app_ = "live";
     conn->req_->stream_ = "livestream";
@@ -5027,7 +5018,7 @@ VOID TEST(MpegtsSrtConnTest, PublishingKeepsOtherPublisherWhenSrtStreamBusy)
 {
     srs_error_t err;
 
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, 1, "192.168.1.100", 9000));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(1, "192.168.1.100", 9000));
     conn->req_->vhost_ = "__defaultVhost__";
     conn->req_->app_ = "live";
     conn->req_->stream_ = "livestream";

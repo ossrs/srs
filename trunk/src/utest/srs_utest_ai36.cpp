@@ -1086,8 +1086,9 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
     tcp->assemble();
     SrsSharedResource<ISrsRtcTcpConn> *tcp_wrapper = new SrsSharedResource<ISrsRtcTcpConn>(tcp);
     SrsExecutorCoroutine *tcp_executor = new SrsExecutorCoroutine(&conn_manager, tcp_wrapper, tcp, tcp);
-    SrsMpegtsSrtConn *srt = new SrsMpegtsSrtConn(&conn_manager, srs_srt_socket_invalid(), "127.0.0.1", 10080);
+    SrsMpegtsSrtConn *srt = new SrsMpegtsSrtConn(srs_srt_socket_invalid(), "127.0.0.1", 10080);
     srt->assemble();
+    SrsExecutorCoroutine *srt_executor = new SrsExecutorCoroutine(&conn_manager, srt, srt, srt);
     SrsAppFactory factory;
     SrsContextId cid;
     ISrsRtcConnection *rtc = factory.create_rtc_connection(NULL, cid.set_value("ai36-resample"));
@@ -1096,7 +1097,7 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
     conns.push_back(executor);
     conns.push_back(httpx_executor);
     conns.push_back(tcp_executor);
-    conns.push_back(srt);
+    conns.push_back(srt_executor);
     conns.push_back(dynamic_cast<SrsRtcConnection *>(rtc));
 #ifdef SRS_RTSP
     SrsRtspConnection *rtsp = new SrsRtspConnection(new SrsTcpConnection(NULL), "127.0.0.1", 554);
@@ -1111,6 +1112,7 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
     EXPECT_TRUE(executor->resource() == rtmp);
     EXPECT_TRUE(tcp_wrapper->resource() == tcp);
     EXPECT_TRUE(tcp_executor->resource() == tcp);
+    EXPECT_TRUE(srt_executor->resource() == srt);
 #ifdef SRS_RTSP
     EXPECT_TRUE(rtsp_executor->resource() == rtsp);
 #endif
@@ -1127,6 +1129,7 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
     srs_freep(rtmp);
     srs_freep(httpx);
     srs_freep(tcp_wrapper);
+    srs_freep(srt);
 #ifdef SRS_RTSP
     srs_freep(rtsp);
 #endif
@@ -2154,12 +2157,94 @@ VOID TEST(ServerSrtClientTest, ManagesConnectionOfClient)
 
     HELPER_EXPECT_SUCCESS(server->accept_srt_client(fd));
     ASSERT_EQ(1, (int)manager.size());
-    SrsMpegtsSrtConn *conn = dynamic_cast<SrsMpegtsSrtConn *>(manager.at(0));
+    ISrsResource *resource = manager.at(0);
+    SrsMpegtsSrtConn *conn = dynamic_cast<SrsMpegtsSrtConn *>(resource->resource());
     ASSERT_TRUE(conn != NULL);
     EXPECT_STREQ("127.0.0.1", conn->ip_.c_str());
 
     // SRT is off in the global config, so the connection refuses the client and the manager frees it.
     for (int i = 0; i < 300 && !manager.empty(); i++) {
+        srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+    }
+    EXPECT_TRUE(manager.empty());
+
+    server->conn_manager_ = NULL;
+}
+
+VOID TEST(ServerSrtClientTest, KickedClient_ConnectionClosedAndLeavesManager)
+{
+    srs_error_t err;
+
+    MockSrsConfig conf;
+    HELPER_ASSERT_SUCCESS(conf.mock_parse(string(_MIN_OK_CONF) + "srt_server { enabled on; listen 10080; default_streamid \"#!::r=live/livestream,m=publish\"; } "
+                                                                 "vhost __defaultVhost__ { srt { enabled on; srt_to_rtmp off; } }"));
+    SrsConfig *config = _srs_config;
+    _srs_config = &conf;
+
+    SrsResourceManager manager("utest-ai36-srt-kick");
+    manager.assemble();
+    HELPER_EXPECT_SUCCESS(manager.start());
+
+    SrsUniquePtr<SrsServer> server(new SrsServer());
+    server->assemble();
+    server->conn_manager_ = &manager;
+
+    Ai36SrtPair pair;
+    srs_srt_t fd = srs_srt_socket_invalid();
+    HELPER_EXPECT_SUCCESS(ai36_srt_pair(&pair, &fd));
+    HELPER_EXPECT_SUCCESS(server->accept_srt_client(fd));
+
+    EXPECT_EQ(1, (int)manager.size());
+    ISrsResource *resource = manager.at(0);
+    SrsMpegtsSrtConn *conn = resource ? dynamic_cast<SrsMpegtsSrtConn *>(resource->resource()) : NULL;
+    EXPECT_TRUE(conn != NULL);
+
+    if (conn) {
+        for (int i = 0; i < 100 && conn->srt_source_->can_publish(); i++) {
+            srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        }
+        EXPECT_FALSE(conn->srt_source_->can_publish());
+        conn->expire();
+    }
+
+    char buf[1500];
+    ssize_t nread = 0;
+    pair.client_->set_recv_timeout(1 * SRS_UTIME_SECONDS);
+    err = pair.client_->recvmsg(buf, sizeof(buf), &nread);
+    EXPECT_EQ(ERROR_SRT_IO, srs_error_code(err));
+    srs_freep(err);
+    EXPECT_TRUE(manager.empty());
+
+    server->conn_manager_ = NULL;
+    _srs_config = config;
+}
+
+VOID TEST(ServerSrtClientTest, CoroutineStartFails_ConnectionLeavesManager)
+{
+    srs_error_t err;
+
+    SrsResourceManager manager("utest-ai36-srt-start");
+    manager.assemble();
+    HELPER_ASSERT_SUCCESS(manager.start());
+
+    SrsUniquePtr<SrsServer> server(new SrsServer());
+    server->assemble();
+    server->conn_manager_ = &manager;
+
+    Ai36SrtPair pair;
+    srs_srt_t fd = srs_srt_socket_invalid();
+    HELPER_ASSERT_SUCCESS(ai36_srt_pair(&pair, &fd));
+
+    MockAppFactoryForRtmpConn factory;
+    factory.coroutine_ = new MockCoroutineStartFails();
+    ISrsAppFactory *app_factory = _srs_app_factory;
+    _srs_app_factory = &factory;
+    err = server->accept_srt_client(fd);
+    _srs_app_factory = app_factory;
+    EXPECT_EQ(ERROR_ST_CREATE_CYCLE_THREAD, srs_error_code(err));
+    srs_freep(err);
+
+    for (int i = 0; i < 100 && !manager.empty(); i++) {
         srs_usleep(10 * SRS_UTIME_MILLISECONDS);
     }
     EXPECT_TRUE(manager.empty());

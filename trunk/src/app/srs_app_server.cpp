@@ -1283,17 +1283,8 @@ srs_error_t SrsServer::accept_srt_client(srs_srt_t srt_fd)
         srs_srt_close(srt_fd);
         return srs_error_wrap(err, "srt fd to resource");
     }
-    srs_assert(resource);
 
-    conn_manager_->add(resource);
-
-    // conn_manager_ owns the conn, so it is not freed here.
-    ISrsStartable *conn = dynamic_cast<ISrsStartable *>(resource);
-    if ((err = conn->start()) != srs_success) {
-        return srs_error_wrap(err, "start srt conn coroutine");
-    }
-
-    return err;
+    return start_resource(resource);
 }
 
 srs_error_t SrsServer::srt_fd_to_resource(srs_srt_t srt_fd, ISrsResource **pr)
@@ -1313,9 +1304,8 @@ srs_error_t SrsServer::srt_fd_to_resource(srs_srt_t srt_fd, ISrsResource **pr)
     // Creating the objects below may change the context id.
     SrsContextRestore(_srs_context->get_id());
 
-    SrsMpegtsSrtConn *conn = new SrsMpegtsSrtConn(conn_manager_, srt_fd, ip, port);
-    conn->assemble();
-    *pr = conn;
+    SrsMpegtsSrtConn *conn = new SrsMpegtsSrtConn(srt_fd, ip, port);
+    *pr = srs_create_executor(conn_manager_, conn);
 
     return err;
 }
