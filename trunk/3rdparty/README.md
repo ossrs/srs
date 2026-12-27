@@ -9,8 +9,8 @@ nginx-1.5.7.zip
 * for srs to support hls streaming.
 
 srt-1-fit
-srt-1.5.6.tar.gz
-* https://github.com/Haivision/srt/releases/tag/v1.5.6
+srt-1.5.7.tar.gz
+* https://github.com/Haivision/srt/releases/tag/v1.5.7
 * https://ossrs.net/lts/zh-cn/license#srt
 
 openssl-1.1-fit
