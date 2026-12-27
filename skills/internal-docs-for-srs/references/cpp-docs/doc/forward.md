@@ -187,7 +187,9 @@ curl http://127.0.0.1:1985/api/v1/forwards/
       "name": "livestream",
       "url": "rtmp://192.168.1.6:1935/live/livestream",
       "state": "forwarding",
-      "state_at": 1760086530123
+      "state_at": 1760086530123,
+      "error": "",
+      "send_bytes": 1310720
     }
   ]
 }
@@ -203,6 +205,8 @@ The fields of each forward:
 * `url`: The RTMP url the forwarder publishes to, with the stream key and query. For `destination`, it is the destination with the app, stream and query of the publisher; for `backend`, it is the url the backend returned. SRS may append a `vhost` param, for example, `?vhost=localhost` when the publisher used `rtmp://localhost/live/livestream`, or the IP of a backend url without a `vhost` param.
 * `state`: `connecting` until the publish to the destination succeeds, `forwarding` while sending, or `retrying` during the 3 seconds wait after an error.
 * `state_at`: When the forward entered this state, in Unix milliseconds.
+* `error`: The last error, such as a failed connect, or the code and description when the destination rejects the publish. It is kept after the forward recovers, and is empty if the forward never failed.
+* `send_bytes`: The bytes of media sent since the forward started, over all its connections. If it stops growing while the state is `forwarding`, the destination does not receive.
 
 A forwarder exists only while its stream is publishing; it is removed when the stream unpublishes. To query the forwards
 of one stream, use `?stream=<stream id>`; to query one forward, use its id:

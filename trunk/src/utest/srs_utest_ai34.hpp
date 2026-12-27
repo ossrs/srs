@@ -69,6 +69,8 @@ public:
     SrsRtmpFormat live_format_;
     std::vector<std::vector<SrsMediaPacket *> > live_;
     int live_errors_;
+    // The level of the onStatus the destination sends back, once, if not empty.
+    std::string status_level_;
 
 public:
     MockRtmpClientForForwarder();

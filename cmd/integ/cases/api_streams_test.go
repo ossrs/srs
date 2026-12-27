@@ -37,7 +37,7 @@ var (
 		"send_bytes", "recv_bytes", "kbps",
 	}
 	kbpsFields    = []string{"recv_30s", "send_30s"}
-	forwardFields = []string{"id", "stream", "vhost", "app", "name", "url", "state", "state_at"}
+	forwardFields = []string{"id", "stream", "vhost", "app", "name", "url", "state", "state_at", "error", "send_bytes"}
 )
 
 // apiClientOf is a client of the API, by its id.

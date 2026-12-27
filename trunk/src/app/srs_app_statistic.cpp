@@ -314,6 +314,7 @@ SrsStatisticForward::SrsStatisticForward()
 {
     state_ = SrsForwardStateConnecting;
     state_at_ = 0;
+    send_bytes_ = 0;
 }
 
 SrsStatisticForward::~SrsStatisticForward()
@@ -332,6 +333,8 @@ srs_error_t SrsStatisticForward::dumps(SrsJsonObject *obj)
     obj->set("url", SrsJsonAny::str(url_.c_str()));
     obj->set("state", SrsJsonAny::str(srs_forward_state_string(state_).c_str()));
     obj->set("state_at", SrsJsonAny::integer(srsu2ms(state_at_)));
+    obj->set("error", SrsJsonAny::str(error_.c_str()));
+    obj->set("send_bytes", SrsJsonAny::integer(send_bytes_));
 
     return err;
 }
@@ -645,6 +648,22 @@ void SrsStatistic::on_forward_state(std::string id, SrsForwardState state)
 
     forward->state_ = state;
     forward->state_at_ = clk_->now();
+}
+
+void SrsStatistic::on_forward_error(std::string id, std::string error)
+{
+    SrsStatisticForward *forward = find_forward(id);
+    if (forward) {
+        forward->error_ = error;
+    }
+}
+
+void SrsStatistic::on_forward_send(std::string id, int64_t bytes)
+{
+    SrsStatisticForward *forward = find_forward(id);
+    if (forward) {
+        forward->send_bytes_ += bytes;
+    }
 }
 
 void SrsStatistic::on_forward_stop(std::string id)

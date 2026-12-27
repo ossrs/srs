@@ -23,6 +23,7 @@ class ISrsRequest;
 class SrsRtmpSource;
 class SrsOriginHub;
 class ISrsOriginHub;
+class SrsRtmpCommonMessage;
 class SrsKbps;
 class SrsSimpleRtmpClient;
 class ISrsBasicRtmpClient;
@@ -110,6 +111,8 @@ SRS_DECLARE_PRIVATE: // clang-format on
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     virtual srs_error_t forward();
+    // Fail if the destination rejects the publish.
+    virtual srs_error_t on_recv_message(SrsRtmpCommonMessage *msg);
     virtual srs_error_t enqueue(SrsMediaPacket *msg);
 };
 

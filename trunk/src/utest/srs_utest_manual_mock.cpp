@@ -839,6 +839,14 @@ void MockAppStatistic::on_forward_state(std::string id, SrsForwardState state)
 {
 }
 
+void MockAppStatistic::on_forward_error(std::string id, std::string error)
+{
+}
+
+void MockAppStatistic::on_forward_send(std::string id, int64_t bytes)
+{
+}
+
 void MockAppStatistic::on_forward_stop(std::string id)
 {
 }

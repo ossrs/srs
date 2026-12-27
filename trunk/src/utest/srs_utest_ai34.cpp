@@ -13,6 +13,7 @@
 #include <srs_core_autofree.hpp>
 #include <srs_kernel_codec.hpp>
 #include <srs_kernel_error.hpp>
+#include <srs_protocol_amf0.hpp>
 #include <srs_protocol_json.hpp>
 #include <srs_protocol_rtc_stun.hpp>
 #include <srs_protocol_rtmp_stack.hpp>
@@ -107,12 +108,36 @@ srs_error_t MockRtmpClientForForwarder::recv_message(SrsRtmpCommonMessage **pmsg
     if (recv_error_ != srs_success) {
         return srs_error_copy(recv_error_);
     }
+    if (!status_level_.empty()) {
+        SrsMessageHeader header;
+        header.initialize_amf0_script(1, 1);
+        header.message_type_ = RTMP_MSG_AMF0CommandMessage;
+        SrsRtmpCommonMessage *msg = new SrsRtmpCommonMessage();
+        srs_error_t err = msg->create(&header, new char[1], 1);
+        *pmsg = msg;
+        return err;
+    }
     // A destination that sends nothing back: the forwarder reads with a short timeout.
     return srs_error_new(ERROR_SOCKET_TIMEOUT, "mock recv timeout");
 }
 
 srs_error_t MockRtmpClientForForwarder::decode_message(SrsRtmpCommonMessage *msg, SrsRtmpCommand **ppacket)
 {
+    if (status_level_ == "undecodable") {
+        status_level_ = "";
+        return srs_error_new(ERROR_RTMP_AMF0_DECODE, "mock decode");
+    }
+
+    SrsAmf0Object *status = SrsAmf0Any::object();
+    status->set(StatusLevel, SrsAmf0Any::str(status_level_.c_str()));
+    status->set(StatusCode, SrsAmf0Any::str("NetStream.Publish.BadName"));
+    status->set(StatusDescription, SrsAmf0Any::str("Bad key"));
+
+    SrsCallPacket *call = new SrsCallPacket();
+    call->command_name_ = RTMP_AMF0_COMMAND_ON_STATUS;
+    call->arguments_ = status;
+    *ppacket = call;
+    status_level_ = "";
     return srs_success;
 }
 
@@ -1510,6 +1535,35 @@ VOID TEST(ForwarderTest, VideoOnlyOverflowWaitsForNextKeyframe)
     EXPECT_STREQ("VKpNt", utest_forward_markers(sdk->sent_).c_str());
     EXPECT_STREQ("0,100,200,1400,1500", utest_forward_join(utest_forward_timestamps(sdk)).c_str());
     EXPECT_EQ(0, sdk->live_errors_);
+}
+
+// The destination rejects the publish with an onStatus of level error, which ends the connection. Other statuses,
+// and a command SRS can't decode, don't: the forward goes on until the coroutine quits.
+VOID TEST(ForwarderTest, DestinationStatusErrorEndsConnection)
+{
+    srs_error_t err;
+
+    const char *levels[] = {"error", "status", "warning", "undecodable"};
+    int codes[] = {ERROR_RTMP_FORWARD_REJECTED, ERROR_THREAD_DUMMY, ERROR_THREAD_DUMMY, ERROR_THREAD_DUMMY};
+    for (int i = 0; i < 4; i++) {
+        SrsUniquePtr<MockOriginHub> hub(new MockOriginHub());
+        SrsUniquePtr<MockAppFactoryForForwarderCycle> factory(new MockAppFactoryForForwarderCycle());
+        SrsUniquePtr<MockAppConfig> config(new MockAppConfig());
+        SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
+
+        SrsUniquePtr<SrsForwarder> forwarder(new SrsForwarder(hub.get(), req.get()));
+        HELPER_EXPECT_SUCCESS(forwarder->initialize(req.get(), "127.0.0.1:19350"));
+
+        utest_forward_wire(forwarder.get(), factory.get(), config.get(), 2);
+        utest_forward_next_client(forwarder.get(), factory.get())->status_level_ = levels[i];
+
+        err = forwarder->do_cycle();
+        EXPECT_EQ(codes[i], srs_error_code(err)) << levels[i];
+        if (i == 0) {
+            EXPECT_TRUE(srs_error_summary(err).find("NetStream.Publish.BadName") != std::string::npos);
+        }
+        srs_freep(err);
+    }
 }
 
 // on_unpublish() stops the coroutine and closes the client; with no client yet it only stops.

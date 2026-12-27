@@ -3368,6 +3368,14 @@ void MockStatisticForResampleKbps::on_forward_state(std::string id, SrsForwardSt
 {
 }
 
+void MockStatisticForResampleKbps::on_forward_error(std::string id, std::string error)
+{
+}
+
+void MockStatisticForResampleKbps::on_forward_send(std::string id, int64_t bytes)
+{
+}
+
 void MockStatisticForResampleKbps::on_forward_stop(std::string id)
 {
 }

@@ -2901,6 +2901,14 @@ void MockStatisticForRtcApi::on_forward_state(std::string id, SrsForwardState st
 {
 }
 
+void MockStatisticForRtcApi::on_forward_error(std::string id, std::string error)
+{
+}
+
+void MockStatisticForRtcApi::on_forward_send(std::string id, int64_t bytes)
+{
+}
+
 void MockStatisticForRtcApi::on_forward_stop(std::string id)
 {
 }
@@ -6159,6 +6167,14 @@ void MockStatisticForHooks::on_forward_state(std::string id, SrsForwardState sta
 {
 }
 
+void MockStatisticForHooks::on_forward_error(std::string id, std::string error)
+{
+}
+
+void MockStatisticForHooks::on_forward_send(std::string id, int64_t bytes)
+{
+}
+
 void MockStatisticForHooks::on_forward_stop(std::string id)
 {
 }
@@ -6749,6 +6765,31 @@ VOID TEST(StatisticForwardTest, StartStateAndStop)
     stat.clk_ = NULL;
 }
 
+VOID TEST(StatisticForwardTest, ErrorAndSendBytes)
+{
+    SrsStatistic stat;
+    MockSrsRequest req("__defaultVhost__", "live", "livestream");
+    stat.on_forward_start("fwd-1", &req, "rtmp://127.0.0.1:19350/live/livestream");
+
+    SrsStatisticForward *forward = stat.find_forward("fwd-1");
+    ASSERT_TRUE(forward != NULL);
+    EXPECT_STREQ("", forward->error_.c_str());
+    EXPECT_EQ(0, forward->send_bytes_);
+
+    stat.on_forward_send("fwd-1", 100);
+    stat.on_forward_error("fwd-1", "timeout");
+    stat.on_forward_state("fwd-1", SrsForwardStateRetrying);
+    stat.on_forward_state("fwd-1", SrsForwardStateForwarding);
+    stat.on_forward_send("fwd-1", 20);
+    EXPECT_STREQ("timeout", forward->error_.c_str());
+    EXPECT_EQ(120, forward->send_bytes_);
+
+    // An unknown id changes nothing.
+    stat.on_forward_send("fwd-x", 1);
+    stat.on_forward_error("fwd-x", "x");
+    EXPECT_TRUE(stat.find_forward("fwd-x") == NULL);
+}
+
 // The names of the states in the HTTP API.
 VOID TEST(StatisticForwardTest, StateNames)
 {
@@ -6783,9 +6824,9 @@ VOID TEST(StatisticForwardTest, DumpsExactFields)
     ASSERT_TRUE(arr->at(0)->is_object());
     SrsJsonObject *obj = arr->at(0)->to_object();
 
-    const char *keys[] = {"id", "stream", "vhost", "app", "name", "url", "state", "state_at"};
-    ASSERT_EQ(8, obj->count());
-    for (int i = 0; i < 8; i++) {
+    const char *keys[] = {"id", "stream", "vhost", "app", "name", "url", "state", "state_at", "error", "send_bytes"};
+    ASSERT_EQ(10, obj->count());
+    for (int i = 0; i < 10; i++) {
         EXPECT_STREQ(keys[i], obj->key_at(i).c_str()) << "#" << i;
     }
 

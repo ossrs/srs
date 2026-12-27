@@ -233,6 +233,7 @@ srs_error_t SrsForwarder::cycle()
         }
 
         if ((err = do_cycle()) != srs_success) {
+            stat_->on_forward_error(id_, srs_error_summary(err));
             srs_warn("Forwarder: Ignore error, %s", srs_error_desc(err).c_str());
             srs_freep(err);
         }
@@ -346,7 +347,10 @@ srs_error_t SrsForwarder::forward()
             }
             srs_freep(err);
 
-            srs_freep(msg);
+            SrsUniquePtr<SrsRtmpCommonMessage> msg_uptr(msg);
+            if (msg && (err = on_recv_message(msg)) != srs_success) {
+                return srs_error_wrap(err, "destination");
+            }
         }
 
         // SrsMessageArray does not free its messages; send_and_free_messages() does.
@@ -363,10 +367,50 @@ srs_error_t SrsForwarder::forward()
             continue;
         }
 
+        int64_t bytes = 0;
+        for (int i = 0; i < count; i++) {
+            bytes += msgs.msgs_[i]->size();
+        }
+
         if ((err = sdk_->send_and_free_messages(msgs.msgs_, count)) != srs_success) {
             return srs_error_wrap(err, "send messages");
         }
+
+        stat_->on_forward_send(id_, bytes);
     }
 
     return err;
+}
+
+srs_error_t SrsForwarder::on_recv_message(SrsRtmpCommonMessage *msg)
+{
+    srs_error_t err = srs_success;
+
+    if (!msg->header_.is_amf0_command() && !msg->header_.is_amf3_command()) {
+        return err;
+    }
+
+    // Other servers send commands SRS can't decode, which don't stop the forward.
+    SrsRtmpCommand *packet_raw = NULL;
+    if ((err = sdk_->decode_message(msg, &packet_raw)) != srs_success) {
+        srs_freep(err);
+        return srs_success;
+    }
+    SrsUniquePtr<SrsRtmpCommand> packet(packet_raw);
+
+    SrsCallPacket *call = dynamic_cast<SrsCallPacket *>(packet.get());
+    if (!call || call->command_name_ != RTMP_AMF0_COMMAND_ON_STATUS || !call->arguments_ || !call->arguments_->is_object()) {
+        return err;
+    }
+
+    SrsAmf0Object *status = call->arguments_->to_object();
+    SrsAmf0Any *level = status->ensure_property_string(StatusLevel);
+    if (!level || level->to_str() != StatusLevelError) {
+        return err;
+    }
+
+    SrsAmf0Any *code = status->ensure_property_string(StatusCode);
+    SrsAmf0Any *desc = status->ensure_property_string(StatusDescription);
+    return srs_error_new(ERROR_RTMP_FORWARD_REJECTED, "rejected, code=%s, description=%s", code ? code->to_str().c_str() : "",
+                         desc ? desc->to_str().c_str() : "");
 }

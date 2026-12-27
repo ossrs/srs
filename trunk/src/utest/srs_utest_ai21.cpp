@@ -1539,6 +1539,14 @@ void MockSrtStatistic::on_forward_state(std::string id, SrsForwardState state)
 {
 }
 
+void MockSrtStatistic::on_forward_error(std::string id, std::string error)
+{
+}
+
+void MockSrtStatistic::on_forward_send(std::string id, int64_t bytes)
+{
+}
+
 void MockSrtStatistic::on_forward_stop(std::string id)
 {
 }
