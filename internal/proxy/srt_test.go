@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1031,5 +1032,134 @@ func TestSRSSRTProxyServer_HandleClientUDP_BadHandshakeUnmarshalError(t *testing
 	err := f.server.handleClientUDP(context.Background(), &net.UDPAddr{}, bad)
 	if err == nil || !strings.Contains(err.Error(), "Invalid packet length") {
 		t.Fatalf("expected unmarshal err, got %v", err)
+	}
+}
+
+const srtFakeOriginSocketID uint32 = 0x0abc0def
+
+func newSRTFakeOrigin(t *testing.T) (port string) {
+	t.Helper()
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, addr, err := conn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+
+			hs := &SRTHandshakePacket{}
+			if hs.UnmarshalBinary(buf[:n]) != nil || !hs.IsHandshake() {
+				continue
+			}
+
+			answer := &SRTHandshakePacket{ControlFlag: 0x80, HandshakeType: 1, SynCookie: 0x0c00c1e0, PeerIP: net.ParseIP("127.0.0.1")}
+			if hs.SynCookie != 0 {
+				answer.HandshakeType, answer.SRTSocketID = 0xFFFFFFFF, srtFakeOriginSocketID
+			}
+			b, _ := answer.MarshalBinary()
+			conn.WriteTo(b, addr)
+		}
+	}()
+	return strconv.Itoa(conn.LocalAddr().(*net.UDPAddr).Port)
+}
+
+func drainServerWrite(t *testing.T, l *blockingUDPListener, wantAddr net.Addr) []byte {
+	t.Helper()
+	select {
+	case got := <-l.writes:
+		if got.addr != wantAddr {
+			t.Fatalf("listener addr=%v, want %v", got.addr, wantAddr)
+		}
+		return got.data
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for listener write")
+		return nil
+	}
+}
+
+func sendSRTInduction(t *testing.T, f *srtServerFixture, client net.Addr, socketID uint32) {
+	t.Helper()
+	data := marshalOrFatal(t, newHandshake0(socketID))
+	if err := f.server.handleClientUDP(context.Background(), client, data); err != nil {
+		t.Fatalf("induction: %v", err)
+	}
+	drainServerWrite(t, f.listener, client)
+}
+
+func sendSRTConclusion(t *testing.T, f *srtServerFixture, client net.Addr, socketID uint32) {
+	t.Helper()
+	data := marshalOrFatal(t, newHandshake2(socketID, 0x418d5e4e, "#!::r=live/stream,m=publish"))
+	if err := f.server.handleClientUDP(context.Background(), client, data); err != nil {
+		t.Fatalf("conclusion: %v", err)
+	}
+
+	answer := &SRTHandshakePacket{}
+	if err := answer.UnmarshalBinary(drainServerWrite(t, f.listener, client)); err != nil {
+		t.Fatalf("unmarshal the answer: %v", err)
+	}
+	if answer.SRTSocketID != srtFakeOriginSocketID {
+		t.Fatalf("connected to socket ID 0x%08x, want the origin's 0x%08x", answer.SRTSocketID, srtFakeOriginSocketID)
+	}
+}
+
+func TestSRSSRTProxyServer_HandleClientUDP_ConclusionWithoutInductionRefused(t *testing.T) {
+	const socketID uint32 = 0x11112222
+	for name, nextSocketID := range map[string]uint32{
+		"then the same client connects": socketID,
+		"then another client connects":  0x33334444,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSRTServerFixture()
+			f.server.listener = f.listener
+			f.lb.PickReturns(&lb.OriginServer{IP: "127.0.0.1", SRT: []string{newSRTFakeOrigin(t)}}, nil)
+			client := &net.UDPAddr{IP: net.ParseIP("1.2.3.4"), Port: 9000}
+
+			data := marshalOrFatal(t, newHandshake2(socketID, 0x12345678, "#!::r=live/stream,m=publish"))
+			err := f.server.handleClientUDP(context.Background(), client, data)
+			if err == nil || !strings.Contains(err.Error(), "no handshake 0") {
+				t.Fatalf("err=%v, want no handshake 0", err)
+			}
+			if f.lb.PickCallCount() != 0 {
+				t.Fatal("a conclusion without an induction picked an origin")
+			}
+
+			sendSRTInduction(t, f, client, nextSocketID)
+			sendSRTConclusion(t, f, client, nextSocketID)
+		})
+	}
+}
+
+func TestSRSSRTProxyServer_HandleClientUDP_TruncatedExtensionRefused(t *testing.T) {
+	hsreq := []byte{0x00, 0x01, 0x00, 0x01, 0xde, 0xad, 0xbe, 0xef}
+	for name, extra := range map[string][]byte{
+		"2 bytes":                         {0x00, 0x05},
+		"3 bytes":                         {0x00, 0x05, 0x00},
+		"2 bytes after a whole extension": append(bytes.Clone(hsreq), 0x00, 0x05),
+		"3 bytes after a whole extension": append(bytes.Clone(hsreq), 0x00, 0x05, 0x00),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSRTServerFixture()
+			f.server.listener = f.listener
+			f.lb.PickReturns(&lb.OriginServer{IP: "127.0.0.1", SRT: []string{newSRTFakeOrigin(t)}}, nil)
+			client := &net.UDPAddr{IP: net.ParseIP("1.2.3.4"), Port: 9000}
+			const socketID uint32 = 0x11112222
+
+			sendSRTInduction(t, f, client, socketID)
+
+			conclusion := newHandshake2(socketID, 0x418d5e4e, "")
+			conclusion.ExtraData = extra
+			err := f.server.handleClientUDP(context.Background(), client, marshalOrFatal(t, conclusion))
+			if err == nil || !strings.Contains(err.Error(), "parse stream id") {
+				t.Fatalf("err=%v, want parse stream id", err)
+			}
+
+			sendSRTConclusion(t, f, client, socketID)
+		})
 	}
 }
