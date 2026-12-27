@@ -76,7 +76,12 @@ SRS_DECLARE_PRIVATE: // clang-format on
     AVPacket *enc_packet_;
 
     SwrContext *swr_;
+    // The input the resampler is built for, from the decoded frame.
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    AVChannelLayout swr_in_layout_;
+#else
     uint64_t swr_in_layout_;
+#endif
     int swr_in_format_;
     int swr_in_rate_;
     uint8_t **swr_data_;
