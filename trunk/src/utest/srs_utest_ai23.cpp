@@ -2408,6 +2408,14 @@ bool MockRtcConnectionForTcpConn::is_disposing()
     return false;
 }
 
+void MockRtcConnectionForTcpConn::enter()
+{
+}
+
+void MockRtcConnectionForTcpConn::leave()
+{
+}
+
 void MockRtcConnectionForTcpConn::switch_to_context()
 {
 }
@@ -4674,6 +4682,14 @@ bool MockRtcConnectionForUdpNetwork::is_disposing()
     return false;
 }
 
+void MockRtcConnectionForUdpNetwork::enter()
+{
+}
+
+void MockRtcConnectionForUdpNetwork::leave()
+{
+}
+
 void MockRtcConnectionForUdpNetwork::switch_to_context()
 {
 }
@@ -6055,6 +6071,14 @@ bool MockRtcConnectionForTcpConnHandshake::is_alive()
 bool MockRtcConnectionForTcpConnHandshake::is_disposing()
 {
     return false;
+}
+
+void MockRtcConnectionForTcpConnHandshake::enter()
+{
+}
+
+void MockRtcConnectionForTcpConnHandshake::leave()
+{
 }
 
 void MockRtcConnectionForTcpConnHandshake::switch_to_context()

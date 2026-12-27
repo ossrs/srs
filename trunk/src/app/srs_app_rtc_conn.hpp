@@ -736,6 +736,8 @@ public:
     virtual void alive() = 0;
     virtual bool is_alive() = 0;
     virtual bool is_disposing() = 0;
+    virtual void enter() = 0;
+    virtual void leave() = 0;
     virtual void switch_to_context() = 0;
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp) = 0;
     virtual srs_error_t add_player(SrsRtcUserConfig *ruc, SrsSdp &local_sdp) = 0;
@@ -782,6 +784,11 @@ SRS_DECLARE_PRIVATE: // clang-format on
 
 public:
     bool disposing_;
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    int nn_holders_;
+    srs_cond_t holders_left_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -907,6 +914,8 @@ public:
     srs_error_t on_dtls_alert(std::string type, std::string desc);
     bool is_alive();
     bool is_disposing();
+    void enter();
+    void leave();
     void alive();
 
 public:

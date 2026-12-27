@@ -3483,6 +3483,14 @@ bool MockRtcConnectionForUpdateSessions::is_disposing()
     return is_disposing_;
 }
 
+void MockRtcConnectionForUpdateSessions::enter()
+{
+}
+
+void MockRtcConnectionForUpdateSessions::leave()
+{
+}
+
 void MockRtcConnectionForUpdateSessions::switch_to_context()
 {
     switch_to_context_called_ = true;

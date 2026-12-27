@@ -383,6 +383,8 @@ public:
     virtual void alive();
     virtual bool is_alive();
     virtual bool is_disposing();
+    virtual void enter();
+    virtual void leave();
     virtual void switch_to_context();
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual srs_error_t add_player(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);

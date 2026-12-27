@@ -2256,6 +2256,9 @@ SrsRtcConnection::SrsRtcConnection(ISrsExecRtcAsyncTask *exec, const SrsContextI
     session_timeout_ = 0;
     disposing_ = false;
 
+    nn_holders_ = 0;
+    holders_left_ = srs_cond_new();
+
     streams_state_ = SrsRtcStreamsInit;
 
     twcc_id_ = 0;
@@ -2314,6 +2317,7 @@ SrsRtcConnection::~SrsRtcConnection()
     srs_freep(req_);
     srs_freep(pli_epp_);
     srs_freep(rand_);
+    srs_cond_destroy(holders_left_);
 
     publish_token_ = NULL;
     circuit_breaker_ = NULL;
@@ -2359,6 +2363,10 @@ void SrsRtcConnection::on_disposing(ISrsResource *c)
         if (owner.get()) {
             owner->interrupt();
         }
+    }
+
+    while (nn_holders_ > 0) {
+        srs_cond_wait(holders_left_);
     }
 
     // Over UDP, the listener's coroutine starts the streams, and the session cannot stop it. A publish may wait in
@@ -2902,6 +2910,20 @@ bool SrsRtcConnection::is_alive()
 bool SrsRtcConnection::is_disposing()
 {
     return disposing_;
+}
+
+void SrsRtcConnection::enter()
+{
+    nn_holders_++;
+}
+
+void SrsRtcConnection::leave()
+{
+    nn_holders_--;
+
+    if (disposing_ && nn_holders_ == 0) {
+        srs_cond_signal(holders_left_);
+    }
 }
 
 void SrsRtcConnection::alive()

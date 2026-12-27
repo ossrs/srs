@@ -26,6 +26,7 @@ class SrsRtcConnection;
 class ISrsRtcConnection;
 class ISrsRequest;
 class SrsSdp;
+class SrsStunPacket;
 class SrsRtcSource;
 class SrsResourceManager;
 class SrsAsyncCallWorker;
@@ -158,6 +159,11 @@ public:
 
 public:
     virtual srs_error_t on_udp_packet(ISrsUdpMuxSocket *skt);
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    srs_error_t do_on_stun(ISrsRtcConnection *session, ISrsUdpMuxSocket *skt, SrsStunPacket *ping);
+    srs_error_t do_on_udp_packet(ISrsRtcConnection *session, char *data, int size, bool is_rtp_or_rtcp, bool is_rtcp);
 };
 
 extern srs_error_t api_server_as_candidates(ISrsAppConfig *config, std::string api, std::set<std::string> &candidate_ips);

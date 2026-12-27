@@ -543,12 +543,7 @@ srs_error_t SrsRtcSessionManager::on_udp_packet(ISrsUdpMuxSocket *skt)
         string peer_id = skt->peer_id();
         session = (ISrsRtcConnection *)conn_manager_->find_by_id(peer_id);
     }
-    // A removed session is found until the manager frees it, which happens whenever a send of this packet switches
-    // coroutines, so take it as gone.
-    // TODO: FIXME: Refine the lifetime of the session. It is a raw pointer, and the manager frees it once it is removed
-    // and this coroutine switches. A STUN or DTLS response is one send, which never lets the manager run, but a NACK
-    // resend sends many packets and yields between them, so a session removed meanwhile may be freed while this
-    // packet still uses it.
+    // A removed session is found until the manager disposes it, so take it as gone.
     if (session && session->is_disposing()) {
         session = NULL;
     }
@@ -586,14 +581,10 @@ srs_error_t SrsRtcSessionManager::on_udp_packet(ISrsUdpMuxSocket *skt)
                                  ping.get_username().c_str(), peer_id.c_str(), fast_id);
         }
 
-        // For each binding request, update the UDP socket, once the session accepted the request.
-        if (ping.is_binding_request()) {
-            SrsRtcUdpNetwork *udp_network = dynamic_cast<SrsRtcUdpNetwork *>(session->udp());
-            srs_assert(udp_network);
-            return udp_network->on_stun(skt, &ping, data, size);
-        }
-
-        return session->udp()->on_stun(&ping, data, size);
+        session->enter(); // void
+        err = do_on_stun(session, skt, &ping);
+        session->leave(); // void
+        return err;
     }
 
     // DTLS, RTP and RTCP never change the peer address.
@@ -601,6 +592,28 @@ srs_error_t SrsRtcSessionManager::on_udp_packet(ISrsUdpMuxSocket *skt)
         string peer_id = skt->peer_id();
         return srs_error_new(ERROR_RTC_STUN, "no session, peer_id=%s, fast=%" PRId64, peer_id.c_str(), fast_id);
     }
+
+    session->enter(); // void
+    err = do_on_udp_packet(session, data, size, is_rtp_or_rtcp, is_rtcp);
+    session->leave(); // void
+    return err;
+}
+
+srs_error_t SrsRtcSessionManager::do_on_stun(ISrsRtcConnection *session, ISrsUdpMuxSocket *skt, SrsStunPacket *ping)
+{
+    // For each binding request, update the UDP socket, once the session accepted the request.
+    if (ping->is_binding_request()) {
+        SrsRtcUdpNetwork *udp_network = dynamic_cast<SrsRtcUdpNetwork *>(session->udp());
+        srs_assert(udp_network);
+        return udp_network->on_stun(skt, ping, skt->data(), skt->size());
+    }
+
+    return session->udp()->on_stun(ping, skt->data(), skt->size());
+}
+
+srs_error_t SrsRtcSessionManager::do_on_udp_packet(ISrsRtcConnection *session, char *data, int size, bool is_rtp_or_rtcp, bool is_rtcp)
+{
+    srs_error_t err = srs_success;
 
     // RTP does not switch to the session context, except on error, for performance.
     if (is_rtp_or_rtcp && !is_rtcp) {
