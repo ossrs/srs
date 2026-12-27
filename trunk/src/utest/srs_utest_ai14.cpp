@@ -3333,7 +3333,6 @@ VOID TEST(AppOriginHubTest, CreateBackendForwardersTypicalScenario)
         hub->ng_exec_ = mock_ng_exec;
         hub->stat_ = mock_stat;
         hub->config_ = mock_config;
-        srs_freep(hub->hooks_);
         hub->hooks_ = mock_hooks;
 
         // Configure backend URL

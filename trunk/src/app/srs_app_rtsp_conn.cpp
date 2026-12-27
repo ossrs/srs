@@ -394,6 +394,7 @@ SrsRtspConnection::SrsRtspConnection(ISrsProtocolReadWriter *skt, std::string ci
     rand_ = new SrsRand();
 
     skt_ = skt;
+    write_lock_ = srs_mutex_new();
     source_ = NULL;
     player_ = NULL;
     on_play_passed_ = false;
@@ -447,6 +448,8 @@ SrsRtspConnection::~SrsRtspConnection()
     }
     srs_freep(cache_buffer_);
 
+    srs_mutex_destroy(write_lock_);
+
     // The connection owns the client's socket, which the stack and the TCP networks only borrow, so
     // free it after them; this closes the TCP connection.
     srs_freep(skt_);
@@ -485,6 +488,8 @@ srs_error_t SrsRtspConnection::do_send_packet(SrsRtpPacket *pkt)
         }
         iov->iov_len = cache_buffer_->pos();
     }
+
+    SrsLocker(&write_lock_);
 
     ssize_t write = 0;
     if ((err = network->write(iov->iov_base, iov->iov_len, &write)) != srs_success) {
@@ -597,7 +602,7 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
     if (req->is_options()) {
         srs_trace("RTSP: OPTIONS cseq=%ld, url=%s, client=%s:%d", req->seq_, req->uri_.c_str(), ip_.c_str(), port_);
         SrsUniquePtr<SrsRtspOptionsResponse> res(new SrsRtspOptionsResponse((int)req->seq_));
-        if ((err = rtsp_->send_message(res.get())) != srs_success) {
+        if ((err = send_response(res.get())) != srs_success) {
             return srs_error_wrap(err, "response option");
         }
     } else if (req->is_describe()) {
@@ -612,7 +617,7 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
             SrsUniquePtr<SrsRtspResponse> res(new SrsRtspResponse((int)req->seq_));
             res->status_ = SRS_CONSTS_RTSP_MethodNotValidInThisState;
             res->session_ = session_id_;
-            if ((err = rtsp_->send_message(res.get())) != srs_success) {
+            if ((err = send_response(res.get())) != srs_success) {
                 return srs_error_wrap(err, "response describe");
             }
             srs_warn("RTSP: DESCRIBE cseq=%ld while playing, session=%s", req->seq_, session_id_.c_str());
@@ -637,7 +642,7 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
         }
 
         res->sdp_ = sdp;
-        if ((err = rtsp_->send_message(res.get())) != srs_success) {
+        if ((err = send_response(res.get())) != srs_success) {
             return srs_error_wrap(err, "response describe");
         }
 
@@ -651,7 +656,7 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
             SrsUniquePtr<SrsRtspResponse> res(new SrsRtspResponse((int)req->seq_));
             res->status_ = SRS_CONSTS_RTSP_MethodNotValidInThisState;
             res->session_ = session_id_;
-            if ((err = rtsp_->send_message(res.get())) != srs_success) {
+            if ((err = send_response(res.get())) != srs_success) {
                 return srs_error_wrap(err, "response setup");
             }
             srs_warn("RTSP: SETUP cseq=%ld while playing, session=%s", req->seq_, session_id_.c_str());
@@ -664,7 +669,7 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
             SrsUniquePtr<SrsRtspResponse> res(new SrsRtspResponse((int)req->seq_));
             res->status_ = SRS_CONSTS_RTSP_BadRequest;
             res->session_ = session_id_;
-            if ((err = rtsp_->send_message(res.get())) != srs_success) {
+            if ((err = send_response(res.get())) != srs_success) {
                 return srs_error_wrap(err, "response setup");
             }
             srs_warn("RTSP: SETUP cseq=%ld without transport, session=%s", req->seq_, session_id_.c_str());
@@ -694,7 +699,7 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
         // TODO: FIXME: listen local port
         res->local_port_min_ = 0;
         res->local_port_max_ = 0;
-        if ((err = rtsp_->send_message(res.get())) != srs_success) {
+        if ((err = send_response(res.get())) != srs_success) {
             return srs_error_wrap(err, "response setup");
         }
         srs_trace("RTSP: SETUP cseq=%ld, session=%s, transport=%s/%s/%s, ssrc=%u, client_port=%d-%d",
@@ -708,14 +713,14 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
         // Without one, the player would have nothing to send on.
         if (!has_setup_track()) {
             res->status_ = SRS_CONSTS_RTSP_MethodNotValidInThisState;
-            if ((err = rtsp_->send_message(res.get())) != srs_success) {
+            if ((err = send_response(res.get())) != srs_success) {
                 return srs_error_wrap(err, "response play");
             }
             srs_warn("RTSP: PLAY cseq=%ld without SETUP, session=%s", req->seq_, session_id_.c_str());
             return err;
         }
 
-        if ((err = rtsp_->send_message(res.get())) != srs_success) {
+        if ((err = send_response(res.get())) != srs_success) {
             return srs_error_wrap(err, "response record");
         }
 
@@ -726,7 +731,7 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
     } else if (req->is_teardown()) {
         SrsUniquePtr<SrsRtspResponse> res(new SrsRtspResponse((int)req->seq_));
         res->session_ = session_id_;
-        if ((err = rtsp_->send_message(res.get())) != srs_success) {
+        if ((err = send_response(res.get())) != srs_success) {
             return srs_error_wrap(err, "response teardown");
         }
 
@@ -740,13 +745,20 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
         SrsUniquePtr<SrsRtspResponse> res(new SrsRtspResponse((int)req->seq_));
         res->status_ = SRS_CONSTS_RTSP_NotImplemented;
         res->session_ = session_id_;
-        if ((err = rtsp_->send_message(res.get())) != srs_success) {
+        if ((err = send_response(res.get())) != srs_success) {
             return srs_error_wrap(err, "response %s", req->method_.c_str());
         }
         srs_warn("RTSP: %s cseq=%ld not implemented, session=%s", req->method_.c_str(), req->seq_, session_id_.c_str());
     }
 
     return err;
+}
+
+srs_error_t SrsRtspConnection::send_response(SrsRtspResponse *res)
+{
+    SrsLocker(&write_lock_);
+
+    return rtsp_->send_message(res);
 }
 
 srs_error_t SrsRtspConnection::do_describe(SrsRtspRequest *req, std::string &sdp)
@@ -959,6 +971,10 @@ srs_error_t SrsRtspConnection::do_teardown()
     if (player_) {
         player_->stop();
     }
+
+    // If the player interrupts this coroutine while it is not waiting, ST keeps the interrupt and fails the
+    // next wait, which is the on_stop hook. Sleep to take the interrupt here, or the hook is lost.
+    srs_usleep(0);
 
     // A TEARDOWN, or the end of the connection: the client closed it, or SRS dropped it.
     http_hooks_on_stop();

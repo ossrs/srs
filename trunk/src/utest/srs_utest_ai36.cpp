@@ -47,6 +47,7 @@
 #include <srs_utest_ai17.hpp>
 #include <srs_utest_ai29.hpp>
 #include <srs_utest_ai34.hpp>
+#include <srs_utest_ai42.hpp>
 #include <srs_utest_manual_http.hpp>
 #include <srs_utest_manual_kernel.hpp>
 #include <srs_utest_manual_service.hpp>
@@ -1457,6 +1458,7 @@ public:
     SrsTcpConnection *client_;
     SrsRtspConnection *conn_;
     string url_;
+    string hooks_;
     int cseq_;
 
 public:
@@ -1501,7 +1503,8 @@ public:
     {
         srs_error_t err = srs_success;
 
-        if ((err = conf_.mock_parse(string(_MIN_OK_CONF) + "vhost __defaultVhost__ { rtsp { enabled on; } }")) != srs_success) {
+        string vhost = "vhost __defaultVhost__ { rtsp { enabled on; } " + hooks_ + "}";
+        if ((err = conf_.mock_parse(string(_MIN_OK_CONF) + vhost)) != srs_success) {
             return srs_error_wrap(err, "config");
         }
         _srs_config = &conf_;
@@ -1579,6 +1582,13 @@ public:
             if ((err = client_->read_fully(&c, 1, NULL)) != srs_success) {
                 return srs_error_wrap(err, "answer of %s", method.c_str());
             }
+
+            if (answer.empty() && c == '$') {
+                if ((err = read_frame_body()) != srs_success) {
+                    return srs_error_wrap(err, "frame before answer of %s", method.c_str());
+                }
+                continue;
+            }
             answer.push_back(c);
         }
         if (answer.find("RTSP/1.0 200 ") != 0) {
@@ -1591,6 +1601,19 @@ public:
             return client_->read_fully(&body[0], body.size(), NULL);
         }
         return err;
+    }
+
+    srs_error_t read_frame_body()
+    {
+        srs_error_t err = srs_success;
+
+        uint8_t header[3];
+        if ((err = client_->read_fully(header, sizeof(header), NULL)) != srs_success) {
+            return srs_error_wrap(err, "header");
+        }
+
+        vector<char> body((header[1] << 8) | header[2]);
+        return client_->read_fully(&body[0], body.size(), NULL);
     }
 
     srs_error_t play_video()
@@ -1631,6 +1654,29 @@ public:
         return source_->on_rtp(&pkt);
     }
 
+    // Publish while the client reads nothing, until the sender waits for the socket.
+    bool block_sender()
+    {
+        SrsRtspConsumer *consumer = source_->consumers_.at(0);
+        for (int i = 0; i < 20000 && consumer->queue_.size() < 1000; i++) {
+            srs_error_t err = publish(2001, SrsFrameTypeVideo);
+            srs_freep(err);
+            if (i % 100 == 0) {
+                srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+            }
+        }
+        return consumer->queue_.size() >= 1000;
+    }
+
+    void reset_client()
+    {
+        struct linger opt;
+        opt.l_onoff = 1;
+        opt.l_linger = 0;
+        ::setsockopt(srs_netfd_fileno(client_->stfd_), SOL_SOCKET, SO_LINGER, (char *)&opt, sizeof(opt));
+        srs_freep(client_);
+    }
+
     bool wait_server_closed(srs_utime_t timeout)
     {
         srs_utime_t start = srs_time_now_realtime();
@@ -1660,6 +1706,63 @@ VOID TEST(ServerRtspPlayerTest, PlayerStopsReading_ConnectionClosed)
 
     EXPECT_TRUE(player.wait_server_closed(3 * SRS_UTIME_SECONDS));
     EXPECT_FALSE(player.source_->has_players());
+}
+
+VOID TEST(ServerRtspPlayerTest, PlayerStopsReadingAndSendsRequest_ConnectionClosed)
+{
+    srs_error_t err;
+
+    RtspPlayerForAi36 player;
+    HELPER_ASSERT_SUCCESS(player.connect());
+    HELPER_ASSERT_SUCCESS(player.play_video());
+
+    player.conn_->skt_->set_send_timeout(500 * SRS_UTIME_MILLISECONDS);
+    ASSERT_TRUE(player.block_sender());
+
+    HELPER_ASSERT_SUCCESS(player.send("GET_PARAMETER", player.url_, ""));
+    EXPECT_TRUE(player.wait_server_closed(3 * SRS_UTIME_SECONDS));
+    EXPECT_FALSE(player.source_->has_players());
+}
+
+VOID TEST(ServerRtspPlayerTest, SlowPlayerGoneAfterRequest_OnStopDelivered)
+{
+    srs_error_t err;
+
+    string methods[] = {"GET_PARAMETER", "OPTIONS", "TEARDOWN"};
+    for (int i = 0; i < 3; i++) {
+        HttpUtestOneReplyServer hook("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n0");
+        HELPER_ASSERT_SUCCESS(hook.start());
+
+        RtspPlayerForAi36 player;
+        player.hooks_ = "http_hooks { enabled on; on_stop " + hook.url() + "/hooks; } ";
+        HELPER_ASSERT_SUCCESS(player.connect());
+        HELPER_ASSERT_SUCCESS(player.play_video());
+        ASSERT_TRUE(player.block_sender());
+
+        HELPER_ASSERT_SUCCESS(player.send(methods[i], player.url_, ""));
+        srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+        player.reset_client();
+
+        EXPECT_TRUE(player.wait_server_closed(3 * SRS_UTIME_SECONDS)) << methods[i];
+        EXPECT_NE(string::npos, hook.request_.find("on_stop")) << methods[i];
+    }
+}
+
+VOID TEST(ServerRtspPlayerTest, SlowPlayerPlaysAgainOrStops_ConnectionStillUsable)
+{
+    srs_error_t err;
+
+    string methods[] = {"PLAY", "TEARDOWN"};
+    for (int i = 0; i < 2; i++) {
+        RtspPlayerForAi36 player;
+        HELPER_ASSERT_SUCCESS(player.connect());
+        HELPER_ASSERT_SUCCESS(player.play_video());
+        ASSERT_TRUE(player.block_sender());
+
+        HELPER_EXPECT_SUCCESS(player.request(methods[i], player.url_, ""));
+        HELPER_EXPECT_SUCCESS(player.request("OPTIONS", player.url_, ""));
+        EXPECT_FALSE(player.manager_->empty()) << methods[i];
+    }
 }
 
 VOID TEST(ServerRtspPlayerTest, ClientSilentBeforePlay_ConnectionClosed)

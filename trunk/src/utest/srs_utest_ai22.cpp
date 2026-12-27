@@ -593,7 +593,7 @@ srs_error_t MockSocketForRtspConn::writev(const iovec *iov, int iov_size, ssize_
 
 MockBlockingSocketForRtspConn::MockBlockingSocketForRtspConn() : MockSocketForRtspConn(NULL)
 {
-    hold_ = false;
+    hold_ms_ = 0;
     write_count_ = 0;
 }
 
@@ -610,7 +610,7 @@ srs_error_t MockBlockingSocketForRtspConn::write(void *buf, size_t size, ssize_t
         channels_.push_back(((uint8_t *)buf)[1]);
     }
 
-    while (hold_) {
+    for (; hold_ms_ > 0; hold_ms_--) {
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     }
 
@@ -2395,7 +2395,7 @@ VOID TEST(RtspConnectionTest, SetupWhilePlayingIsRefused)
     MockRtspSenderForRtspConn sender(conn.get(), pkt.get());
     SrsUniquePtr<SrsSTCoroutine> trd(new SrsSTCoroutine("rtsp_sender", &sender));
 
-    skt->hold_ = true;
+    skt->hold_ms_ = 20;
     HELPER_EXPECT_SUCCESS(trd->start());
     while (skt->write_count_ == 0) {
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
@@ -2422,8 +2422,7 @@ VOID TEST(RtspConnectionTest, SetupWhilePlayingIsRefused)
     EXPECT_STREQ("session1", mock_rtsp->last_response_session_.c_str());
     EXPECT_TRUE(conn->networks_[12345] == network);
 
-    // GOAL: the client reads again, and the player finishes the packet on the channel it was set up on.
-    skt->hold_ = false;
+    // GOAL: the player finishes the packet on the channel it was set up on.
     while (!sender.done_) {
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     }

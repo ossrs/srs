@@ -30,6 +30,7 @@ class SrsEphemeralDelta;
 class SrsRtspConnection;
 class SrsSecurity;
 class SrsRtspRequest;
+class SrsRtspResponse;
 class SrsRtspStack;
 class ISrsRtspConnection;
 class ISrsRtspSendTrack;
@@ -160,6 +161,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
     ISrsEphemeralDelta *delta_;
     // The client's socket, owned: freed by the destructor, which closes the connection.
     ISrsProtocolReadWriter *skt_;
+    srs_mutex_t write_lock_;
     ISrsSecurity *security_;
     iovec *cache_iov_;
     SrsBuffer *cache_buffer_;
@@ -208,6 +210,7 @@ public:
 SRS_DECLARE_PRIVATE: // clang-format on
     srs_error_t do_cycle();
     srs_error_t on_rtsp_request(SrsRtspRequest *req_raw);
+    srs_error_t send_response(SrsRtspResponse *res);
 
 public:
     virtual void expire();
