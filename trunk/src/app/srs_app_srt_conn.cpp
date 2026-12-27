@@ -384,10 +384,6 @@ srs_error_t SrsMpegtsSrtConn::do_cycle()
         srs_trace("stream publish token acquired, type=srt, url=%s", req_->get_stream_url().c_str());
     }
 
-    if ((err = srt_sources_->fetch_or_create(req_, srt_source_)) != srs_success) {
-        return srs_error_wrap(err, "fetch srt source");
-    }
-
     if ((err = http_hooks_on_connect()) != srs_success) {
         return srs_error_wrap(err, "on connect");
     }
@@ -462,6 +458,10 @@ srs_error_t SrsMpegtsSrtConn::playing()
 srs_error_t SrsMpegtsSrtConn::acquire_publish()
 {
     srs_error_t err = srs_success;
+
+    if ((err = srt_sources_->fetch_or_create(req_, srt_source_)) != srs_success) {
+        return srs_error_wrap(err, "fetch srt source");
+    }
 
     if (!srt_source_->can_publish()) {
         return srs_error_new(ERROR_SRT_SOURCE_BUSY, "srt stream %s busy", req_->get_stream_url().c_str());
@@ -576,6 +576,10 @@ srs_error_t SrsMpegtsSrtConn::do_playing()
     srs_utime_t timeout = config_->get_srto_peeridletimeout();
     srt_conn_->set_recv_timeout(timeout);
     srt_conn_->set_send_timeout(timeout);
+
+    if ((err = srt_sources_->fetch_or_create(req_, srt_source_)) != srs_success) {
+        return srs_error_wrap(err, "fetch srt source");
+    }
 
     ISrsSrtConsumer *consumer_raw = NULL;
     if ((err = srt_source_->create_consumer(consumer_raw)) != srs_success) {

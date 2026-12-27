@@ -4876,8 +4876,9 @@ VOID TEST(MpegtsSrtConnTest, AcquirePublishBridgesThroughInjectedFactory)
     conn->req_->stream_ = "livestream";
 
     MockSrtSource *srt_source = new MockSrtSource();
-    conn->srt_source_ = SrsSharedPtr<SrsSrtSource>(srt_source);
-    HELPER_EXPECT_SUCCESS(srt_source->initialize(conn->req_));
+    MockSrtSourceManager srt_sources;
+    srt_sources.mock_source_ = SrsSharedPtr<SrsSrtSource>(srt_source);
+    conn->srt_sources_ = &srt_sources;
 
     // The mock config enables SRT to RTMP and disables WebRTC, so only the RTMP bridge is built.
     MockAppConfig config;
@@ -4915,8 +4916,9 @@ VOID TEST(MpegtsSrtConnTest, AcquirePublishAssemblesBridge)
     conn->req_->stream_ = "livestream";
 
     MockSrtSource *srt_source = new MockSrtSource();
-    conn->srt_source_ = SrsSharedPtr<SrsSrtSource>(srt_source);
-    HELPER_EXPECT_SUCCESS(srt_source->initialize(conn->req_));
+    MockSrtSourceManager srt_sources;
+    srt_sources.mock_source_ = SrsSharedPtr<SrsSrtSource>(srt_source);
+    conn->srt_sources_ = &srt_sources;
 
     // The mock config enables SRT to RTMP and disables WebRTC, so only the RTMP bridge is built.
     MockAppConfig config;
@@ -4978,8 +4980,9 @@ VOID TEST(MpegtsSrtConnTest, PublishingReleasesStateWhenBridgePublishFails)
     conn->req_->stream_ = "livestream";
 
     SrsSrtSource *srt_source = new SrsSrtSource();
-    conn->srt_source_ = SrsSharedPtr<SrsSrtSource>(srt_source);
-    HELPER_EXPECT_SUCCESS(srt_source->initialize(conn->req_));
+    MockSrtSourceManager srt_sources;
+    srt_sources.mock_source_ = SrsSharedPtr<SrsSrtSource>(srt_source);
+    conn->srt_sources_ = &srt_sources;
 
     // The mock config enables SRT to RTMP, so the bridge publishes the failing RTMP target.
     MockAppConfig config;
@@ -5025,8 +5028,10 @@ VOID TEST(MpegtsSrtConnTest, PublishingKeepsOtherPublisherWhenSrtStreamBusy)
 
     // Another session is publishing the SRT stream.
     SrsSrtSource *srt_source = new SrsSrtSource();
-    conn->srt_source_ = SrsSharedPtr<SrsSrtSource>(srt_source);
-    HELPER_EXPECT_SUCCESS(srt_source->initialize(conn->req_));
+    MockSrtSourceManager srt_sources;
+    srt_sources.mock_source_ = SrsSharedPtr<SrsSrtSource>(srt_source);
+    conn->srt_sources_ = &srt_sources;
+    HELPER_EXPECT_SUCCESS(srt_sources.fetch_or_create(conn->req_, conn->srt_source_));
     HELPER_EXPECT_SUCCESS(srt_source->on_publish());
 
     MockAppConfig config;

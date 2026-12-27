@@ -5497,6 +5497,122 @@ VOID TEST(AppSrtConnTest, ClientKickedByApi_EndsWithHooksPaired)
     }
 }
 
+class SrtConnUtestSlowHooks : public RtmpConnUtestHooks
+{
+public:
+    SrsSrtSourceManager *sources_;
+
+public:
+    SrtConnUtestSlowHooks(SrsSrtSourceManager *sources)
+    {
+        sources_ = sources;
+    }
+    virtual ~SrtConnUtestSlowHooks()
+    {
+    }
+
+public:
+    srs_error_t sweep(ISrsRequest *req)
+    {
+        SrsSharedPtr<SrsSrtSource> source = sources_->fetch(req);
+        if (source.get()) {
+            source->stream_die_at_ -= 3 * SRS_UTIME_SECONDS;
+        }
+
+        return sources_->notify(0, 0, 0);
+    }
+    virtual srs_error_t on_publish(std::string url, ISrsRequest *req, SrsRtmpConnType type)
+    {
+        srs_error_t err = srs_success;
+
+        if ((err = sweep(req)) != srs_success) {
+            return srs_error_wrap(err, "sweep");
+        }
+
+        return RtmpConnUtestHooks::on_publish(url, req, type);
+    }
+    virtual srs_error_t on_play(std::string url, ISrsRequest *req, SrsRtmpConnType type)
+    {
+        srs_error_t err = srs_success;
+
+        if ((err = sweep(req)) != srs_success) {
+            return srs_error_wrap(err, "sweep");
+        }
+
+        return RtmpConnUtestHooks::on_play(url, req, type);
+    }
+};
+
+VOID TEST(AppSrtConnTest, EncoderWithSlowOnPublish_PlayersGetStream)
+{
+    srs_error_t err;
+
+    SrtConnUtestClient c;
+    HELPER_ASSERT_SUCCESS(c.open(srt_conn_utest_vhost(), "#!::r=live/livestream,m=publish"));
+    SrtConnUtestSlowHooks hooks(&c.srt_sources_);
+    c.conn_->hooks_ = &hooks;
+
+    HELPER_ASSERT_SUCCESS(c.start());
+    for (int i = 0; i < 1000 && c.conn_->srt_source_->can_publish(); i++) {
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    }
+    EXPECT_FALSE(c.conn_->srt_source_->can_publish());
+
+    SrsSharedPtr<SrsSrtSource> played;
+    HELPER_ASSERT_SUCCESS(c.srt_sources_.fetch_or_create(&c.req_, played));
+    EXPECT_FALSE(played->can_publish());
+
+    ISrsSrtConsumer *player_raw = NULL;
+    HELPER_ASSERT_SUCCESS(played->create_consumer(player_raw));
+    SrsUniquePtr<ISrsSrtConsumer> player(player_raw);
+
+    c.io_->client_sends(srt_conn_utest_ts(7));
+    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+
+    SrsSrtPacket *pkt = NULL;
+    HELPER_EXPECT_SUCCESS(player->dump_packet(&pkt));
+    EXPECT_TRUE(pkt != NULL);
+    srs_freep(pkt);
+
+    c.io_->client_closes();
+    c.wait_done();
+    EXPECT_TRUE(c.done_);
+    EXPECT_STREQ("on_connect,on_publish,on_unpublish,on_close", hooks.called().c_str());
+}
+
+VOID TEST(AppSrtConnTest, PlayerBeforeEncoderWithSlowOnPlay_GetsStream)
+{
+    srs_error_t err;
+
+    SrtConnUtestClient c;
+    HELPER_ASSERT_SUCCESS(c.open(srt_conn_utest_vhost(), "#!::r=live/livestream,m=request"));
+    SrtConnUtestSlowHooks hooks(&c.srt_sources_);
+    c.conn_->hooks_ = &hooks;
+
+    HELPER_ASSERT_SUCCESS(c.start());
+    for (int i = 0; i < 1000 && c.conn_->srt_source_->consumers_.empty(); i++) {
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    }
+    EXPECT_FALSE(c.conn_->srt_source_->consumers_.empty());
+
+    SrsSharedPtr<SrsSrtSource> published;
+    HELPER_ASSERT_SUCCESS(c.srt_sources_.fetch_or_create(&c.req_, published));
+    HELPER_ASSERT_SUCCESS(published->on_publish());
+
+    string msg = srt_conn_utest_ts(7);
+    SrsSrtPacket pkt;
+    pkt.wrap((char *)msg.data(), (int)msg.size());
+    HELPER_ASSERT_SUCCESS(published->on_srt_packet(&pkt));
+    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(1, c.io_->nb_writes_);
+
+    published->on_unpublish();
+    c.conn_->expire();
+    c.wait_done();
+    EXPECT_TRUE(c.done_);
+    EXPECT_STREQ("on_connect,on_play,on_stop,on_close", hooks.called().c_str());
+}
+
 // An encoder sends what is not a TS of 188-byte packets: a TS of 204-byte packets, as DVB with Reed-Solomon bytes, or
 // raw H.264. SRT carries TS of 188-byte packets only, so the publish ends, the stream is left and the hooks stay
 // paired.
