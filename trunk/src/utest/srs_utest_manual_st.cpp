@@ -7,10 +7,13 @@
 #include <srs_kernel_error.hpp>
 #include <srs_kernel_utility.hpp>
 #include <srs_protocol_st.hpp>
+#include <srs_protocol_utility.hpp>
 #include <srs_utest_manual_st.hpp>
 #include <time.h>
 
+#include <atomic>
 #include <chrono>
+#include <thread>
 
 using namespace std;
 
@@ -570,4 +573,233 @@ VOID TEST(StSocketTest, RandomPortUdpListenIPv6)
 
     // Verify they are different file descriptors
     EXPECT_NE(actual_fd, client_actual_fd);
+}
+
+// The fake resolver runs in the resolver threads, so it uses only atomics.
+static std::atomic<int> _mock_dns_calls(0);
+static std::atomic<int> _mock_dns_block_ms(0);
+static std::atomic<bool> _mock_dns_hold(false);
+static std::atomic<int> _mock_dns_running(0);
+
+static int mock_dns_getaddrinfo(const char *node, const char *service, const addrinfo *hints, addrinfo **res)
+{
+    if (hints->ai_flags & AI_NUMERICHOST) {
+        return getaddrinfo(node, service, hints, res);
+    }
+
+    _mock_dns_running++;
+    _mock_dns_calls++;
+    std::this_thread::sleep_for(std::chrono::milliseconds(_mock_dns_block_ms));
+    while (_mock_dns_hold) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    int r0 = string(node) == "bad.test" ? EAI_NONAME : getaddrinfo("127.0.0.1", service, hints, res);
+    _mock_dns_running--;
+    return r0;
+}
+
+class MockDnsScope
+{
+public:
+    MockDnsScope(int block_ms, bool hold)
+    {
+        _mock_dns_calls = 0;
+        _mock_dns_block_ms = block_ms;
+        _mock_dns_hold = hold;
+        _pfn_srs_getaddrinfo = mock_dns_getaddrinfo;
+    }
+    ~MockDnsScope()
+    {
+        _mock_dns_hold = false;
+        while (_mock_dns_running) {
+            srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        }
+        _pfn_srs_getaddrinfo = (SRS_GETADDRINFO_PFN)getaddrinfo;
+    }
+};
+
+struct MockDnsTicker {
+    bool quit_;
+    srs_utime_t max_gap_;
+};
+
+static void *mock_dns_ticker(void *arg)
+{
+    MockDnsTicker *ticker = (MockDnsTicker *)arg;
+    while (!ticker->quit_) {
+        srs_utime_t starttime = srs_time_now_realtime();
+        srs_usleep(5 * SRS_UTIME_MILLISECONDS);
+        ticker->max_gap_ = srs_max(ticker->max_gap_, srs_time_now_realtime() - starttime);
+    }
+    return NULL;
+}
+
+struct MockDnsClient {
+    string host_;
+    int port_;
+    bool done_;
+    int code_;
+};
+
+static void *mock_dns_connect(void *arg)
+{
+    MockDnsClient *client = (MockDnsClient *)arg;
+
+    srs_netfd_t fd = NULL;
+    srs_error_t err = srs_tcp_connect(client->host_, client->port_, SRS_UTIME_SECONDS, &fd);
+    client->code_ = srs_error_code(err);
+    client->done_ = true;
+
+    srs_freep(err);
+    srs_close_stfd(fd);
+    return NULL;
+}
+
+VOID TEST(StDnsTest, SlowLookupBlocksOnlyItsCoroutine)
+{
+    srs_error_t err;
+
+    srs_netfd_t listen_fd = NULL;
+    int port = 0;
+    HELPER_ASSERT_SUCCESS(srs_utest_tcp_listen("127.0.0.1", &port, &listen_fd));
+    SrsUniquePtr<srs_netfd_t> listen_fd_ptr(&listen_fd, srs_close_stfd_ptr);
+
+    MockDnsScope scope(600, false);
+    MockDnsTicker ticker = {false, 0};
+    st_thread_t trd = st_thread_create(mock_dns_ticker, &ticker, 1, 0);
+    ASSERT_TRUE(trd != NULL);
+    srs_usleep(20 * SRS_UTIME_MILLISECONDS);
+
+    srs_netfd_t fd = NULL;
+    HELPER_EXPECT_SUCCESS(srs_tcp_connect("slow.test", port, SRS_UTIME_SECONDS, &fd));
+    EXPECT_TRUE(fd != NULL);
+    srs_close_stfd(fd);
+
+    ticker.quit_ = true;
+    st_thread_join(trd, NULL);
+
+    EXPECT_EQ(1, _mock_dns_calls);
+    EXPECT_LT(srsu2msi(ticker.max_gap_), 300);
+}
+
+VOID TEST(StDnsTest, NumericHostNeedsNoLookup)
+{
+    srs_error_t err;
+
+    srs_netfd_t listen_fd = NULL;
+    int port = 0;
+    HELPER_ASSERT_SUCCESS(srs_utest_tcp_listen("127.0.0.1", &port, &listen_fd));
+    SrsUniquePtr<srs_netfd_t> listen_fd_ptr(&listen_fd, srs_close_stfd_ptr);
+
+    MockDnsScope scope(0, false);
+    srs_netfd_t fd = NULL;
+    HELPER_EXPECT_SUCCESS(srs_tcp_connect("127.0.0.1", port, SRS_UTIME_SECONDS, &fd));
+    srs_close_stfd(fd);
+    EXPECT_EQ(0, _mock_dns_calls);
+}
+
+VOID TEST(StDnsTest, UnknownHostFails)
+{
+    srs_error_t err;
+
+    MockDnsScope scope(0, false);
+    srs_netfd_t fd = NULL;
+    HELPER_EXPECT_FAILED(srs_tcp_connect("bad.test", 1935, SRS_UTIME_SECONDS, &fd));
+    EXPECT_TRUE(fd == NULL);
+    EXPECT_EQ(1, _mock_dns_calls);
+}
+
+VOID TEST(StDnsTest, SameHostSharesOneLookup)
+{
+    srs_error_t err;
+
+    srs_netfd_t listen_fd = NULL;
+    int port = 0;
+    HELPER_ASSERT_SUCCESS(srs_utest_tcp_listen("127.0.0.1", &port, &listen_fd));
+    SrsUniquePtr<srs_netfd_t> listen_fd_ptr(&listen_fd, srs_close_stfd_ptr);
+
+    MockDnsScope scope(50, false);
+    MockDnsClient clients[8];
+    st_thread_t trds[8];
+    for (int i = 0; i < 8; i++) {
+        clients[i].host_ = "same.test";
+        clients[i].port_ = port;
+        clients[i].done_ = false;
+        clients[i].code_ = -1;
+        trds[i] = st_thread_create(mock_dns_connect, &clients[i], 1, 0);
+        ASSERT_TRUE(trds[i] != NULL);
+    }
+
+    for (int i = 0; i < 8; i++) {
+        st_thread_join(trds[i], NULL);
+        EXPECT_EQ(ERROR_SUCCESS, clients[i].code_);
+    }
+    EXPECT_EQ(1, _mock_dns_calls);
+
+    // The result is not cached, because a DNS record may change.
+    srs_netfd_t fd = NULL;
+    HELPER_EXPECT_SUCCESS(srs_tcp_connect("same.test", port, SRS_UTIME_SECONDS, &fd));
+    srs_close_stfd(fd);
+    EXPECT_EQ(2, _mock_dns_calls);
+}
+
+VOID TEST(StDnsTest, StuckLookupTimeoutThenRecover)
+{
+    srs_error_t err;
+
+    srs_netfd_t listen_fd = NULL;
+    int port = 0;
+    HELPER_ASSERT_SUCCESS(srs_utest_tcp_listen("127.0.0.1", &port, &listen_fd));
+    SrsUniquePtr<srs_netfd_t> listen_fd_ptr(&listen_fd, srs_close_stfd_ptr);
+
+    MockDnsScope scope(0, true);
+    srs_utime_t timeout = _srs_dns_timeout;
+    _srs_dns_timeout = 50 * SRS_UTIME_MILLISECONDS;
+
+    srs_netfd_t fd = NULL;
+    HELPER_EXPECT_FAILED(srs_tcp_connect("stuck.test", port, SRS_UTIME_SECONDS, &fd));
+    HELPER_EXPECT_FAILED(srs_tcp_connect("stuck.test", port, SRS_UTIME_SECONDS, &fd));
+    EXPECT_EQ(1, _mock_dns_calls);
+
+    _srs_dns_timeout = timeout;
+    _mock_dns_hold = false;
+    HELPER_EXPECT_SUCCESS(srs_tcp_connect("stuck.test", port, SRS_UTIME_SECONDS, &fd));
+    srs_close_stfd(fd);
+}
+
+VOID TEST(StDnsTest, InterruptStopsTheWait)
+{
+    MockDnsScope scope(0, true);
+
+    MockDnsClient client = {"stop.test", 1935, false, 0};
+    st_thread_t trd = st_thread_create(mock_dns_connect, &client, 1, 0);
+    ASSERT_TRUE(trd != NULL);
+    srs_usleep(20 * SRS_UTIME_MILLISECONDS);
+    EXPECT_FALSE(client.done_);
+
+    srs_utime_t starttime = srs_time_now_realtime();
+    st_thread_interrupt(trd);
+    st_thread_join(trd, NULL);
+    EXPECT_TRUE(client.done_);
+    EXPECT_NE(ERROR_SUCCESS, client.code_);
+    EXPECT_LT(srsu2msi(srs_time_now_realtime() - starttime), 1000);
+}
+
+VOID TEST(StDnsTest, LimitStuckLookups)
+{
+    srs_error_t err;
+
+    MockDnsScope scope(0, true);
+    srs_utime_t timeout = _srs_dns_timeout;
+    _srs_dns_timeout = 1 * SRS_UTIME_MILLISECONDS;
+
+    srs_netfd_t fd = NULL;
+    for (int i = 0; i < 100; i++) {
+        HELPER_EXPECT_FAILED(srs_tcp_connect("host" + srs_strconv_format_int(i) + ".test", 1935, SRS_UTIME_SECONDS, &fd));
+    }
+    EXPECT_LE(_mock_dns_calls, 64);
+    EXPECT_GT(_mock_dns_calls, 0);
+
+    _srs_dns_timeout = timeout;
 }

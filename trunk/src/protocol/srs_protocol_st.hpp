@@ -53,6 +53,11 @@ extern void srs_thread_yield();
 typedef void *(*_ST_THREAD_CREATE_PFN)(void *(*start)(void *arg), void *arg, int joinable, int stack_size);
 extern _ST_THREAD_CREATE_PFN _pfn_st_thread_create;
 
+// For utest to mock the system resolver.
+typedef int (*SRS_GETADDRINFO_PFN)(const char *node, const char *service, const addrinfo *hints, addrinfo **res);
+extern SRS_GETADDRINFO_PFN _pfn_srs_getaddrinfo;
+extern srs_utime_t _srs_dns_timeout;
+
 extern srs_error_t srs_tcp_connect(std::string server, int port, srs_utime_t tm, srs_netfd_t *pstfd);
 
 extern srs_error_t srs_tcp_listen(std::string ip, int port, srs_netfd_t *pfd);
