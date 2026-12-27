@@ -62,6 +62,18 @@ using namespace std;
 #endif
 #include <srs_app_factory.hpp>
 
+template <typename T>
+static ISrsResource *srs_create_executor(ISrsResourceManager *manager, T *conn)
+{
+    conn->assemble();
+
+    SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(manager, conn, conn, conn);
+    executor->assemble();
+    conn->setup_owner(executor);
+
+    return executor;
+}
+
 SrsServer *_srs_server = NULL;
 
 SrsAsyncCallWorker *_srs_dvr_async = NULL;
@@ -1484,33 +1496,18 @@ srs_error_t SrsServer::do_on_tcp_client(ISrsListener *listener, srs_netfd_t &stf
     if (listener == rtmp_listener_ || listener == rtmps_listener_) {
         ISrsRtmpTransport *transport = listener == rtmps_listener_ ? new SrsRtmpsTransport(stfd2) : new SrsRtmpTransport(stfd2);
         SrsRtmpConn *conn = new SrsRtmpConn(transport, ip, port);
-        conn->assemble();
-
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, conn, conn, conn);
-        executor->assemble();
-        conn->setup_owner(executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
     } else if (listener == api_listener_ || listener == apis_listener_) {
         string key = listener == apis_listener_ ? config_->get_https_api_ssl_key() : "";
         string cert = listener == apis_listener_ ? config_->get_https_api_ssl_cert() : "";
         SrsHttpxConn *conn = new SrsHttpxConn(new SrsTcpConnection(stfd2), http_api_mux_, ip, port, key, cert);
         conn->set_api_listener(true);
-        conn->assemble();
-
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, conn, conn, conn);
-        executor->assemble();
-        conn->setup_owner(executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
     } else if (listener == http_listener_ || listener == https_listener_) {
         string key = listener == https_listener_ ? config_->get_https_stream_ssl_key() : "";
         string cert = listener == https_listener_ ? config_->get_https_stream_ssl_cert() : "";
         SrsHttpxConn *conn = new SrsHttpxConn(new SrsTcpConnection(stfd2), http_server_, ip, port, key, cert);
-        conn->assemble();
-
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, conn, conn, conn);
-        executor->assemble();
-        conn->setup_owner(executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
     } else if (listener == webrtc_listener_) {
         SrsRtcTcpConn *conn = new SrsRtcTcpConn(new SrsTcpConnection(stfd2), ip, port);
         conn->assemble();
@@ -1523,22 +1520,12 @@ srs_error_t SrsServer::do_on_tcp_client(ISrsListener *listener, srs_netfd_t &stf
 #ifdef SRS_RTSP
     } else if (listener == rtsp_listener_) {
         SrsRtspConnection *conn = new SrsRtspConnection(new SrsTcpConnection(stfd2), ip, port);
-        conn->assemble();
-
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, conn, conn, conn);
-        executor->assemble();
-        conn->setup_owner(executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
 #endif
     } else if (listener == exporter_listener_) {
         // TODO: FIXME: Maybe should support https metrics.
         SrsHttpxConn *conn = new SrsHttpxConn(new SrsTcpConnection(stfd2), http_api_mux_, ip, port, "", "");
-        conn->assemble();
-
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, conn, conn, conn);
-        executor->assemble();
-        conn->setup_owner(executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
     } else {
         srs_close_stfd(stfd2);
         srs_warn("Close for invalid fd=%d, ip=%s:%d", fd, ip.c_str(), port);
@@ -1590,12 +1577,7 @@ srs_error_t SrsServer::on_peeked_client(ISrsListener *listener, srs_netfd_t stfd
         string key = listener == https_listener_ ? config_->get_https_stream_ssl_key() : "";
         string cert = listener == https_listener_ ? config_->get_https_stream_ssl_cert() : "";
         SrsHttpxConn *conn = new SrsHttpxConn(io, http_server_, ip, port, key, cert);
-        conn->assemble();
-
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, conn, conn, conn);
-        executor->assemble();
-        conn->setup_owner(executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
     }
 
     return start_resource(resource);
