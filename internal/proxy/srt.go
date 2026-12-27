@@ -301,6 +301,10 @@ func (v *SRTConnection) handleHandshake(ctx context.Context, pkt *SRTHandshakePa
 		return errors.Wrapf(err, "parse stream id")
 	}
 
+	if v.handshake0 == nil {
+		return errors.Errorf("no handshake 0 for %v", streamID)
+	}
+
 	// Save handshake packet.
 	v.handshake2 = pkt
 	logger.Debug(ctx, "SRT Handshake 2: %v, sid=%v", v.handshake2, streamID)
@@ -541,8 +545,8 @@ func (v *SRTHandshakePacket) IsHandshake() bool {
 func (v *SRTHandshakePacket) StreamID() (string, error) {
 	p := v.ExtraData
 	for {
-		if len(p) < 2 {
-			return "", errors.Errorf("Require 2 bytes, actual=%v, extra=%v", len(p), len(v.ExtraData))
+		if len(p) < 4 {
+			return "", errors.Errorf("Require 4 bytes, actual=%v, extra=%v", len(p), len(v.ExtraData))
 		}
 
 		extType := binary.BigEndian.Uint16(p)
