@@ -5200,7 +5200,7 @@ public:
 public:
     RtspCycleFixture(int nb_pulls) : trd_(nb_pulls)
     {
-        conn_ = new SrsRtspConnection(NULL, "127.0.0.1", 8554);
+        conn_ = new SrsRtspConnection(new MockSocketForRtspConn(NULL), "127.0.0.1", 8554);
         rtsp_ = new MockRtspStack();
         srs_freep(conn_->rtsp_);
         conn_->rtsp_ = rtsp_;

@@ -23,6 +23,7 @@
 #include <srs_app_utility.hpp>
 #ifdef SRS_RTSP
 #include <srs_app_rtsp_conn.hpp>
+#include <srs_app_rtsp_source.hpp>
 #endif
 #include <srs_app_srt_listener.hpp>
 #include <srs_app_srt_server.hpp>
@@ -1433,6 +1434,276 @@ VOID TEST(ServerTcpClientTest, HttpCoroutineStartFails_ConnectionLeavesManager)
 VOID TEST(ServerTcpClientTest, RtspCoroutineStartFails_ConnectionLeavesManager)
 {
     ai36_start_fails(&SrsServer::rtsp_listener_);
+}
+#endif
+
+#ifdef SRS_RTSP
+class RtspPlayerForAi36
+{
+public:
+    MockSrsConfig conf_;
+    SrsConfig *saved_config_;
+    SrsRtspSourceManager *saved_sources_;
+
+    SrsRtspSourceManager *sources_;
+    SrsSharedPtr<SrsRtspSource> source_;
+    uint16_t sequence_;
+
+    SrsResourceManager *manager_;
+    SrsServer *server_;
+    MockServerTcpAcceptor *acceptor_;
+    SrsTcpListener *listener_;
+
+    SrsTcpConnection *client_;
+    SrsRtspConnection *conn_;
+    string url_;
+    int cseq_;
+
+public:
+    RtspPlayerForAi36()
+    {
+        saved_config_ = _srs_config;
+        saved_sources_ = _srs_rtsp_sources;
+
+        sources_ = NULL;
+        sequence_ = 0;
+
+        manager_ = NULL;
+        server_ = NULL;
+        acceptor_ = NULL;
+        listener_ = NULL;
+
+        client_ = NULL;
+        conn_ = NULL;
+        url_ = "rtsp://127.0.0.1:8554/live/livestream";
+        cseq_ = 0;
+    }
+    virtual ~RtspPlayerForAi36()
+    {
+        srs_freep(client_);
+        wait_server_closed(3 * SRS_UTIME_SECONDS);
+
+        srs_freep(listener_);
+        srs_freep(acceptor_);
+        server_->conn_manager_ = NULL;
+        srs_freep(server_);
+        srs_freep(manager_);
+
+        source_ = SrsSharedPtr<SrsRtspSource>();
+        srs_freep(sources_);
+
+        _srs_config = saved_config_;
+        _srs_rtsp_sources = saved_sources_;
+    }
+
+public:
+    srs_error_t connect()
+    {
+        srs_error_t err = srs_success;
+
+        if ((err = conf_.mock_parse(string(_MIN_OK_CONF) + "vhost __defaultVhost__ { rtsp { enabled on; } }")) != srs_success) {
+            return srs_error_wrap(err, "config");
+        }
+        _srs_config = &conf_;
+
+        sources_ = new SrsRtspSourceManager();
+        sources_->assemble();
+        _srs_rtsp_sources = sources_;
+
+        SrsRequest r;
+        r.vhost_ = "__defaultVhost__";
+        r.app_ = "live";
+        r.stream_ = "livestream";
+        if ((err = sources_->fetch_or_create(&r, source_)) != srs_success) {
+            return srs_error_wrap(err, "source");
+        }
+        if ((err = source_->on_publish()) != srs_success) {
+            return srs_error_wrap(err, "publish");
+        }
+
+        SrsUniquePtr<SrsRtcTrackDescription> audio(new SrsRtcTrackDescription());
+        audio->type_ = "audio";
+        audio->id_ = "audio";
+        audio->ssrc_ = 1001;
+        audio->media_ = new SrsAudioPayload(111, "MPEG4-GENERIC", 44100, 2);
+        source_->set_audio_desc(audio.get());
+
+        SrsUniquePtr<SrsRtcTrackDescription> video(new SrsRtcTrackDescription());
+        video->type_ = "video";
+        video->id_ = "video";
+        video->ssrc_ = 2001;
+        video->media_ = new SrsVideoPayload(96, "H264", 90000);
+        source_->set_video_desc(video.get());
+
+        manager_ = new SrsResourceManager("utest-ai36-rtsp-player");
+        manager_->assemble();
+        if ((err = manager_->start()) != srs_success) {
+            return srs_error_wrap(err, "manager");
+        }
+
+        server_ = new SrsServer();
+        server_->assemble();
+        server_->conn_manager_ = manager_;
+
+        acceptor_ = new MockServerTcpAcceptor(server_, server_->rtsp_listener_);
+        listener_ = new SrsTcpListener(acceptor_);
+        client_ = ai36_accept_client(acceptor_, listener_);
+        if (!client_ || manager_->size() != 1) {
+            return srs_error_new(ERROR_SOCKET_CONNECT, "client");
+        }
+        client_->set_recv_timeout(1 * SRS_UTIME_SECONDS);
+
+        ISrsResource *executor = manager_->at(0);
+        conn_ = dynamic_cast<SrsRtspConnection *>(executor->resource());
+        return err;
+    }
+
+    srs_error_t send(string method, string url, string headers)
+    {
+        string cseq = srs_strconv_format_int(++cseq_);
+        string req = method + " " + url + " RTSP/1.0\r\nCSeq: " + cseq + "\r\n" + headers + "\r\n";
+        return client_->write((void *)req.data(), req.size(), NULL);
+    }
+
+    srs_error_t request(string method, string url, string headers)
+    {
+        srs_error_t err = srs_success;
+
+        if ((err = send(method, url, headers)) != srs_success) {
+            return srs_error_wrap(err, "send %s", method.c_str());
+        }
+
+        string answer;
+        while (answer.find("\r\n\r\n") == string::npos) {
+            char c = 0;
+            if ((err = client_->read_fully(&c, 1, NULL)) != srs_success) {
+                return srs_error_wrap(err, "answer of %s", method.c_str());
+            }
+            answer.push_back(c);
+        }
+        if (answer.find("RTSP/1.0 200 ") != 0) {
+            return srs_error_new(ERROR_RTSP_TOKEN_NOT_NORMAL, "%s: %s", method.c_str(), answer.c_str());
+        }
+
+        size_t pos = answer.find("Content-Length:");
+        if (pos != string::npos) {
+            vector<char> body(::atoi(answer.c_str() + pos + strlen("Content-Length:")));
+            return client_->read_fully(&body[0], body.size(), NULL);
+        }
+        return err;
+    }
+
+    srs_error_t play_video()
+    {
+        srs_error_t err = srs_success;
+
+        if ((err = request("DESCRIBE", url_, "Accept: application/sdp\r\n")) != srs_success) {
+            return srs_error_wrap(err, "describe");
+        }
+        if ((err = request("SETUP", url_ + "/trackID=1", "Transport: RTP/AVP/TCP;unicast;interleaved=2-3\r\n")) != srs_success) {
+            return srs_error_wrap(err, "setup");
+        }
+        if ((err = request("PLAY", url_, "")) != srs_success) {
+            return srs_error_wrap(err, "play");
+        }
+
+        for (int i = 0; i < 100 && !source_->has_players(); i++) {
+            srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        }
+        return err;
+    }
+
+    srs_error_t publish(uint32_t ssrc, SrsFrameType type)
+    {
+        char payload[1100];
+        memset(payload, 0x41, sizeof(payload));
+
+        SrsRtpPacket pkt;
+        pkt.header_.set_ssrc(ssrc);
+        pkt.header_.set_payload_type(type == SrsFrameTypeAudio ? 111 : 96);
+        pkt.header_.set_sequence(sequence_++);
+        pkt.frame_type_ = type;
+
+        SrsRtpRawPayload *raw = new SrsRtpRawPayload();
+        raw->payload_ = pkt.wrap(payload, sizeof(payload));
+        raw->nn_payload_ = sizeof(payload);
+        pkt.set_payload(raw, SrsRtpPacketPayloadTypeRaw);
+        return source_->on_rtp(&pkt);
+    }
+
+    bool wait_server_closed(srs_utime_t timeout)
+    {
+        srs_utime_t start = srs_time_now_realtime();
+        while (!manager_->empty() && srs_time_now_realtime() - start < timeout) {
+            srs_usleep(5 * SRS_UTIME_MILLISECONDS);
+        }
+        return manager_->empty();
+    }
+};
+
+VOID TEST(ServerRtspPlayerTest, PlayerStopsReading_ConnectionClosed)
+{
+    srs_error_t err;
+
+    RtspPlayerForAi36 player;
+    HELPER_ASSERT_SUCCESS(player.connect());
+    HELPER_ASSERT_SUCCESS(player.play_video());
+    EXPECT_EQ(30 * SRS_UTIME_SECONDS, player.conn_->skt_->get_send_timeout());
+
+    player.conn_->skt_->set_send_timeout(100 * SRS_UTIME_MILLISECONDS);
+    for (int i = 0; i < 20000 && !player.manager_->empty(); i++) {
+        HELPER_ASSERT_SUCCESS(player.publish(2001, SrsFrameTypeVideo));
+        if (i % 100 == 0) {
+            srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        }
+    }
+
+    EXPECT_TRUE(player.wait_server_closed(3 * SRS_UTIME_SECONDS));
+    EXPECT_FALSE(player.source_->has_players());
+}
+
+VOID TEST(ServerRtspPlayerTest, ClientSilentBeforePlay_ConnectionClosed)
+{
+    srs_error_t err;
+
+    RtspPlayerForAi36 player;
+    HELPER_ASSERT_SUCCESS(player.connect());
+    EXPECT_EQ(60 * SRS_UTIME_SECONDS, player.conn_->skt_->get_recv_timeout());
+
+    player.conn_->request_timeout_ = 50 * SRS_UTIME_MILLISECONDS;
+    HELPER_ASSERT_SUCCESS(player.request("OPTIONS", player.url_, ""));
+    EXPECT_TRUE(player.wait_server_closed(2 * SRS_UTIME_SECONDS));
+}
+
+VOID TEST(ServerRtspPlayerTest, ClientSilentAfterTeardown_ConnectionClosed)
+{
+    srs_error_t err;
+
+    RtspPlayerForAi36 player;
+    HELPER_ASSERT_SUCCESS(player.connect());
+    HELPER_ASSERT_SUCCESS(player.play_video());
+
+    player.conn_->request_timeout_ = 50 * SRS_UTIME_MILLISECONDS;
+    HELPER_ASSERT_SUCCESS(player.request("TEARDOWN", player.url_, ""));
+    EXPECT_TRUE(player.wait_server_closed(2 * SRS_UTIME_SECONDS));
+}
+
+VOID TEST(ServerRtspPlayerTest, PlayerSilentWhilePlaying_KeepsPlaying)
+{
+    srs_error_t err;
+
+    RtspPlayerForAi36 player;
+    HELPER_ASSERT_SUCCESS(player.connect());
+    player.conn_->request_timeout_ = 50 * SRS_UTIME_MILLISECONDS;
+    HELPER_ASSERT_SUCCESS(player.play_video());
+
+    srs_usleep(200 * SRS_UTIME_MILLISECONDS);
+    HELPER_ASSERT_SUCCESS(player.publish(2001, SrsFrameTypeVideo));
+
+    char header[4];
+    HELPER_ASSERT_SUCCESS(player.client_->read_fully(header, sizeof(header), NULL));
+    EXPECT_EQ('$', header[0]);
+    EXPECT_EQ(2, header[1]);
 }
 #endif
 

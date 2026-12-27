@@ -113,6 +113,7 @@ public:
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
+    srs_error_t do_cycle();
     srs_error_t send_packet(SrsRtpPacket *&pkt);
 
 public:
@@ -169,6 +170,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
     ISrsRtspPlayStream *player_;
     // Whether an on_play passed for request_, so the play owes the hook server its on_stop.
     bool on_play_passed_;
+    srs_utime_t request_timeout_;
 
 public:
     SrsRtspConnection(ISrsProtocolReadWriter *skt, std::string cip, int port);

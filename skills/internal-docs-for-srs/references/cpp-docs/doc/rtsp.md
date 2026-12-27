@@ -76,6 +76,14 @@ rtsp://localhost:8554/live/livestream: Protocol not supported
 
 There are currently no plans to support UDP transport. In practice, UDP is rarely used; the vast majority of RTSP traffic uses TCP.
 
+## Slow Players
+
+SRS limits what a player that reads too slowly, or not at all, can use:
+
+- A player that reads nothing for 30 seconds while SRS sends to it is disconnected.
+- The queue of a player holds at most `play.queue_length` of media, 30 seconds by default, like RTMP and HTTP-FLV. When it is full, SRS drops the old packets and continues from the newest keyframe in the queue.
+- A client that is not playing is disconnected after 60 seconds without a request. A client that is playing does not need to send keep-alive requests.
+
 ## RTP
 
 When using TCP transport, each RTP/RTCP packet has an additional 4-byte header. The first byte is fixed at `0x24`, followed by a 1-byte channel identifier, followed by a 2-byte RTP packet length. See section 10.12 `Embedded (Interleaved) Binary Data` in `RFC2326`.

@@ -44,6 +44,9 @@ extern SrsPps *_srs_pps_rnack2;
 extern SrsPps *_srs_pps_pub;
 extern SrsPps *_srs_pps_conn;
 
+#define SRS_RTSP_REQUEST_TIMEOUT (60 * SRS_UTIME_SECONDS)
+#define SRS_RTSP_SEND_TIMEOUT (30 * SRS_UTIME_SECONDS)
+
 ISrsRtspPlayStream::ISrsRtspPlayStream()
 {
 }
@@ -217,6 +220,19 @@ void SrsRtspPlayStream::stop()
 
 srs_error_t SrsRtspPlayStream::cycle()
 {
+    srs_error_t err = do_cycle();
+
+    bool stopped = srs_error_code(err) == ERROR_THREAD_INTERRUPED;
+    if (err != srs_success && !stopped) {
+        srs_warn("RTSP: close player, err: %s", srs_error_desc(err).c_str());
+        session_->expire();
+    }
+
+    return err;
+}
+
+srs_error_t SrsRtspPlayStream::do_cycle()
+{
     srs_error_t err = srs_success;
 
     SrsSharedPtr<SrsRtspSource> &source = source_;
@@ -260,15 +276,20 @@ srs_error_t SrsRtspPlayStream::cycle()
             continue;
         }
 
-        if ((err = send_packet(pkt)) != srs_success) {
+        err = send_packet(pkt);
+        srs_freep(pkt);
+
+        if (srs_is_client_gracefully_close(err) || srs_error_code(err) == ERROR_SOCKET_TIMEOUT) {
+            return srs_error_wrap(err, "send packet");
+        }
+
+        if (err != srs_success) {
             uint32_t nn = 0;
             if (epp->can_print(err, &nn)) {
                 srs_warn("play send packets=%u, nn=%u/%u, err: %s", 1, epp->nn_count_, nn, srs_error_desc(err).c_str());
             }
             srs_freep(err);
         }
-
-        srs_freep(pkt);
     }
 }
 
@@ -376,6 +397,7 @@ SrsRtspConnection::SrsRtspConnection(ISrsProtocolReadWriter *skt, std::string ci
     source_ = NULL;
     player_ = NULL;
     on_play_passed_ = false;
+    request_timeout_ = SRS_RTSP_REQUEST_TIMEOUT;
 
     cache_iov_ = new iovec();
     cache_iov_->iov_base = new char[kRtpPacketSize];
@@ -544,10 +566,14 @@ srs_error_t SrsRtspConnection::do_cycle()
     srs_error_t err = srs_success;
     srs_trace("RTSP: client ip=%s, port=%d", ip_.c_str(), port_);
 
+    skt_->set_send_timeout(SRS_RTSP_SEND_TIMEOUT);
+
     while (true) {
         if ((err = owner_coroutine_->pull()) != srs_success) {
             return srs_error_wrap(err, "rtsp cycle");
         }
+
+        skt_->set_recv_timeout(player_ ? SRS_UTIME_NO_TIMEOUT : request_timeout_);
 
         SrsRtspRequest *req_raw = NULL;
         if ((err = rtsp_->recv_message(&req_raw)) != srs_success) {

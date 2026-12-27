@@ -3780,9 +3780,9 @@ VOID TEST(AppRtspConnTest, ClientGoneAtEachAnswer_ConnectionEnds)
 }
 
 // The player is gone while it plays: the write of a frame's 4-byte interleaved header fails, or the header is sent and
-// the write of its packet fails, as a peer that resets between the two sends. The player drops the frame, and the
-// connection ends at its next read, with on_stop, the client out of the statistic and the player off the stream.
-VOID TEST(AppRtspConnTest, PlayerGoneWhilePlaying_FrameDroppedAndConnectionEnds)
+// the write of its packet fails, as a peer that resets between the two sends. The player sends nothing more, and the
+// connection ends, with on_stop, the client out of the statistic and the player off the stream.
+VOID TEST(AppRtspConnTest, PlayerGoneWhilePlaying_ConnectionEnds)
 {
     srs_error_t err;
 
@@ -3800,20 +3800,13 @@ VOID TEST(AppRtspConnTest, PlayerGoneWhilePlaying_FrameDroppedAndConnectionEnds)
         ASSERT_STREQ("200,200,200", c.got().c_str());
 
         // The three answers are the first three writes; the first frame's header is the fourth, its packet the fifth.
-        // The player tries the next frame too, whose header fails.
         c.io_->fail_from_write_ = 4 + i;
         HELPER_EXPECT_SUCCESS(c.publish(false, 100));
         HELPER_EXPECT_SUCCESS(c.publish(false, 101));
-        for (int j = 0; j < 2000 && c.io_->nb_writes_ < 5 + i; j++) {
-            srs_usleep(1 * SRS_UTIME_MILLISECONDS);
-        }
-        EXPECT_EQ(5 + i, c.io_->nb_writes_) << i;
-        EXPECT_STREQ(gots[i], c.got().c_str()) << i;
-        EXPECT_FALSE(c.done_) << i;
-
-        c.io_->client_closes();
         c.wait_done();
         ASSERT_TRUE(c.done_) << i;
+        EXPECT_EQ(4 + i, c.io_->nb_writes_) << i;
+        EXPECT_STREQ(gots[i], c.got().c_str()) << i;
         EXPECT_STREQ("on_play,on_stop", c.hooks_.called().c_str()) << i;
         EXPECT_TRUE(c.stat_client() == NULL) << i;
         EXPECT_TRUE(c.source_->consumers_.empty()) << i;
