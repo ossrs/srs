@@ -74,13 +74,14 @@ public:
     virtual srs_error_t on_conn_done(srs_error_t r0) = 0;
 };
 
-class ISrsHttpConn : public ISrsConnection, public ISrsStartable, public ISrsCoroutineHandler, public ISrsExpire
+class ISrsHttpConn : public ISrsConnection, public ISrsCoroutineHandler, public ISrsExpire
 {
 public:
     ISrsHttpConn();
     virtual ~ISrsHttpConn();
 
 public:
+    virtual void setup_owner(ISrsInterruptable *owner_coroutine) = 0;
     virtual ISrsKbpsDelta *delta() = 0;
     virtual srs_error_t pull() = 0;
     virtual srs_error_t set_crossdomain_enabled(bool v) = 0;
@@ -107,8 +108,10 @@ SRS_DECLARE_PROTECTED: // clang-format on
 
 // clang-format off
 SRS_DECLARE_PROTECTED: // clang-format on
+    ISrsInterruptable *owner_coroutine_;
+    SrsContextId cid_;
+
     ISrsProtocolReadWriter *skt_;
-    ISrsCoroutine *trd_;
     std::string ip_;
     int port_;
 
@@ -123,13 +126,13 @@ public:
     virtual ~SrsHttpConn();
 
 public:
+    virtual void setup_owner(ISrsInterruptable *owner_coroutine);
+
+public:
     virtual std::string desc();
 
 public:
     ISrsKbpsDelta *delta();
-
-public:
-    virtual srs_error_t start();
 
 public:
     virtual srs_error_t cycle();
@@ -156,7 +159,7 @@ public:
     virtual void expire();
 };
 
-class ISrsHttpxConn : public ISrsConnection, public ISrsStartable, public ISrsHttpConnOwner
+class ISrsHttpxConn : public ISrsConnection, public ISrsCoroutineHandler, public ISrsExecutorHandler, public ISrsHttpConnOwner
 {
 public:
     ISrsHttpxConn();
@@ -175,7 +178,6 @@ SRS_DECLARE_PRIVATE: // clang-format on
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    ISrsResourceManager *manager_;
     ISrsProtocolReadWriter *io_;
     ISrsSslConnection *ssl_;
     ISrsHttpConn *conn_;
@@ -189,9 +191,12 @@ SRS_DECLARE_PRIVATE: // clang-format on
     const std::string ssl_cert_file_;
 
 public:
-    SrsHttpxConn(ISrsResourceManager *cm, ISrsProtocolReadWriter *io, ISrsCommonHttpHandler *m, std::string cip, int port, std::string key, std::string cert);
+    SrsHttpxConn(ISrsProtocolReadWriter *io, ISrsCommonHttpHandler *m, std::string cip, int port, std::string key, std::string cert);
     void assemble(); // Creates the members, to avoid calling functions in the constructor.
     virtual ~SrsHttpxConn();
+
+public:
+    void setup_owner(ISrsInterruptable *owner_coroutine);
 
 public:
     void set_enable_stat(bool v);
@@ -215,7 +220,8 @@ public:
     virtual const SrsContextId &get_id();
 
 public:
-    virtual srs_error_t start();
+    virtual srs_error_t cycle();
+    virtual void on_executor_done(ISrsInterruptable *executor);
 
 public:
     ISrsKbpsDelta *delta();

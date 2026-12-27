@@ -8,6 +8,7 @@
 #define SRS_APP_RTSP_CONN_HPP
 
 #include <srs_app_rtc_source.hpp>
+#include <srs_app_st.hpp>
 #include <srs_core.hpp>
 #include <srs_core_autofree.hpp>
 #include <srs_kernel_rtc_rtp.hpp>
@@ -129,35 +130,26 @@ public:
 };
 
 class SrsRtspConnection : public ISrsResource,
-                          public ISrsDisposingHandler,
                           public ISrsCoroutineHandler,
-                          public ISrsStartable,
+                          public ISrsExecutorHandler,
                           public ISrsRtspConnection
 {
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     ISrsRtspSourceManager *rtsp_sources_;
-    ISrsResourceManager *rtsp_manager_;
     ISrsStatistic *stat_;
     ISrsAppConfig *config_;
     ISrsHttpHooks *hooks_;
-    ISrsAppFactory *app_factory_;
     ISrsContext *context_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    bool disposing_;
+    ISrsInterruptable *owner_coroutine_;
+    SrsContextId cid_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    // TODO: FIXME: Rename it.
-    srs_utime_t session_timeout;
-    // TODO: FIXME: Rename it.
-    srs_utime_t last_stun_time;
-    SrsContextId cid_;
     ISrsRequest *request_;
-    ISrsResourceManager *manager_;
-    ISrsCoroutine *trd_;
     std::string ip_;
     int port_;
     ISrsRtspStack *rtsp_;
@@ -179,13 +171,12 @@ SRS_DECLARE_PRIVATE: // clang-format on
     bool on_play_passed_;
 
 public:
-    SrsRtspConnection(ISrsResourceManager *cm, ISrsProtocolReadWriter *skt, std::string cip, int port);
+    SrsRtspConnection(ISrsProtocolReadWriter *skt, std::string cip, int port);
     void assemble(); // Not in the constructor, to avoid calling functions there.
     virtual ~SrsRtspConnection();
 
 public:
-    virtual void on_before_dispose(ISrsResource *c);
-    virtual void on_disposing(ISrsResource *c);
+    void setup_owner(ISrsInterruptable *owner_coroutine);
 
 public:
     virtual srs_error_t do_send_packet(SrsRtpPacket *pkt);
@@ -208,10 +199,8 @@ public:
     virtual std::string remote_ip();
 
 public:
-    virtual srs_error_t start();
-
-public:
     virtual srs_error_t cycle();
+    virtual void on_executor_done(ISrsInterruptable *executor);
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -220,14 +209,6 @@ SRS_DECLARE_PRIVATE: // clang-format on
 
 public:
     virtual void expire();
-
-public:
-    void switch_to_context();
-    const SrsContextId &context_id();
-
-public:
-    bool is_alive();
-    void alive();
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on

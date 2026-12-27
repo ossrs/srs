@@ -240,8 +240,6 @@ SrsSharedPtr<SrsRtspSource> SrsRtspSourceManager::fetch(ISrsRequest *r)
 
 SrsRtspSourceManager *_srs_rtsp_sources = NULL;
 
-SrsResourceManager *_srs_rtsp_manager = NULL;
-
 SrsRtspSource::SrsRtspSource()
 {
     is_created_ = false;

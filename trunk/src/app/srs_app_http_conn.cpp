@@ -107,7 +107,7 @@ SrsHttpConn::SrsHttpConn(ISrsHttpConnOwner *handler, ISrsProtocolReadWriter *fd,
     port_ = cport;
     create_time_ = 0;
     delta_ = new SrsNetworkDelta();
-    trd_ = NULL;
+    owner_coroutine_ = NULL;
 
     config_ = _srs_config;
     app_factory_ = _srs_app_factory;
@@ -118,16 +118,11 @@ void SrsHttpConn::assemble()
 {
     create_time_ = srs_time_now_cached();
     delta_->set_io(skt_, skt_);
-    trd_ = app_factory_->create_coroutine("http", this, context_->get_id());
+    cid_ = context_->get_id();
 }
 
 SrsHttpConn::~SrsHttpConn()
 {
-    if (trd_) {
-        trd_->interrupt();
-    }
-    srs_freep(trd_);
-
     srs_freep(parser_);
     srs_freep(cors_);
     srs_freep(auth_);
@@ -139,6 +134,11 @@ SrsHttpConn::~SrsHttpConn()
     context_ = NULL;
 }
 
+void SrsHttpConn::setup_owner(ISrsInterruptable *owner_coroutine)
+{
+    owner_coroutine_ = owner_coroutine;
+}
+
 std::string SrsHttpConn::desc()
 {
     return "HttpConn";
@@ -147,17 +147,6 @@ std::string SrsHttpConn::desc()
 ISrsKbpsDelta *SrsHttpConn::delta()
 {
     return delta_;
-}
-
-srs_error_t SrsHttpConn::start()
-{
-    srs_error_t err = srs_success;
-
-    if ((err = trd_->start()) != srs_success) {
-        return srs_error_wrap(err, "coroutine");
-    }
-
-    return err;
 }
 
 srs_error_t SrsHttpConn::cycle()
@@ -224,7 +213,7 @@ srs_error_t SrsHttpConn::process_requests(ISrsRequest **preq)
     srs_error_t err = srs_success;
 
     for (int req_id = 0;; req_id++) {
-        if ((err = trd_->pull()) != srs_success) {
+        if ((err = owner_coroutine_->pull()) != srs_success) {
             return srs_error_wrap(err, "pull");
         }
 
@@ -313,7 +302,7 @@ ISrsHttpConnOwner *SrsHttpConn::handler()
 
 srs_error_t SrsHttpConn::pull()
 {
-    return trd_->pull();
+    return owner_coroutine_->pull();
 }
 
 srs_error_t SrsHttpConn::set_crossdomain_enabled(bool v)
@@ -367,12 +356,13 @@ string SrsHttpConn::remote_ip()
 
 const SrsContextId &SrsHttpConn::get_id()
 {
-    return trd_->cid();
+    return cid_;
 }
 
 void SrsHttpConn::expire()
 {
-    trd_->interrupt();
+    if (owner_coroutine_)
+        owner_coroutine_->interrupt();
 }
 
 ISrsHttpxConn::ISrsHttpxConn()
@@ -383,7 +373,7 @@ ISrsHttpxConn::~ISrsHttpxConn()
 {
 }
 
-SrsHttpxConn::SrsHttpxConn(ISrsResourceManager *cm, ISrsProtocolReadWriter *io, ISrsCommonHttpHandler *m, string cip, int port, string key, string cert) : manager_(cm), io_(io), enable_stat_(false), is_api_listener_(false), ssl_key_file_(key), ssl_cert_file_(cert)
+SrsHttpxConn::SrsHttpxConn(ISrsProtocolReadWriter *io, ISrsCommonHttpHandler *m, string cip, int port, string key, string cert) : io_(io), enable_stat_(false), is_api_listener_(false), ssl_key_file_(key), ssl_cert_file_(cert)
 {
     ssl_ = NULL;
     conn_ = NULL;
@@ -423,6 +413,11 @@ SrsHttpxConn::~SrsHttpxConn()
     config_ = NULL;
     stat_ = NULL;
     context_ = NULL;
+}
+
+void SrsHttpxConn::setup_owner(ISrsInterruptable *owner_coroutine)
+{
+    conn_->setup_owner(owner_coroutine);
 }
 
 void SrsHttpxConn::set_enable_stat(bool v)
@@ -478,6 +473,18 @@ srs_error_t SrsHttpxConn::on_start()
         return srs_error_wrap(err, "set jsonp");
     }
 
+    // The HTTP API's listeners answer CORS by the API's crossdomain, every other HTTP listener by the
+    // HTTP server's, which also covers the API when it shares the HTTP server's port.
+    bool v = is_api_listener_ ? config_->get_http_api_crossdomain() : config_->get_http_stream_crossdomain();
+    if ((err = conn_->set_crossdomain_enabled(v)) != srs_success) {
+        return srs_error_wrap(err, "set cors=%d", v);
+    }
+
+    bool auth_enabled = config_->get_http_api_auth_enabled();
+    if ((err = conn_->set_auth_enabled(auth_enabled)) != srs_success) {
+        return srs_error_wrap(err, "set auth");
+    }
+
     if (ssl_) {
         srs_utime_t starttime = srs_time_now_realtime();
         if ((err = ssl_->handshake(ssl_key_file_, ssl_cert_file_)) != srs_success) {
@@ -519,9 +526,6 @@ srs_error_t SrsHttpxConn::on_conn_done(srs_error_t r0)
         stat_->kbps_add_delta(get_id().c_str(), conn_->delta());
     }
 
-    // The manager holds this object, not the HTTP connection, so it is removed here.
-    manager_->remove(this);
-
     // An HTTP API connection may carry no request or response, so a timeout is a normal end.
     if (srs_error_code(r0) == ERROR_SOCKET_TIMEOUT) {
         srs_freep(r0);
@@ -549,23 +553,14 @@ const SrsContextId &SrsHttpxConn::get_id()
     return conn_->get_id();
 }
 
-srs_error_t SrsHttpxConn::start()
+srs_error_t SrsHttpxConn::cycle()
 {
-    srs_error_t err = srs_success;
+    return conn_->cycle();
+}
 
-    // The HTTP API's listeners answer CORS by the API's crossdomain, every other HTTP listener by the
-    // HTTP server's, which also covers the API when it shares the HTTP server's port.
-    bool v = is_api_listener_ ? config_->get_http_api_crossdomain() : config_->get_http_stream_crossdomain();
-    if ((err = conn_->set_crossdomain_enabled(v)) != srs_success) {
-        return srs_error_wrap(err, "set cors=%d", v);
-    }
-
-    bool auth_enabled = config_->get_http_api_auth_enabled();
-    if ((err = conn_->set_auth_enabled(auth_enabled)) != srs_success) {
-        return srs_error_wrap(err, "set auth");
-    }
-
-    return conn_->start();
+void SrsHttpxConn::on_executor_done(ISrsInterruptable *executor)
+{
+    conn_->setup_owner(NULL);
 }
 
 ISrsKbpsDelta *SrsHttpxConn::delta()

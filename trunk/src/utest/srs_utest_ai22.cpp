@@ -640,90 +640,6 @@ srs_error_t MockRtspSenderForRtspConn::cycle()
     return srs_success;
 }
 
-// MockResourceManagerForRtspConn implementation
-MockResourceManagerForRtspConn::MockResourceManagerForRtspConn()
-{
-    subscribe_count_ = 0;
-    unsubscribe_count_ = 0;
-    last_subscribed_handler_ = NULL;
-    last_unsubscribed_handler_ = NULL;
-    remove_count_ = 0;
-    last_removed_ = NULL;
-}
-
-MockResourceManagerForRtspConn::~MockResourceManagerForRtspConn()
-{
-}
-
-srs_error_t MockResourceManagerForRtspConn::start()
-{
-    return srs_success;
-}
-
-bool MockResourceManagerForRtspConn::empty()
-{
-    return true;
-}
-
-size_t MockResourceManagerForRtspConn::size()
-{
-    return 0;
-}
-
-void MockResourceManagerForRtspConn::add(ISrsResource *conn, bool *exists)
-{
-}
-
-void MockResourceManagerForRtspConn::add_with_id(const std::string &id, ISrsResource *conn)
-{
-}
-
-void MockResourceManagerForRtspConn::add_with_fast_id(uint64_t id, ISrsResource *conn)
-{
-}
-
-void MockResourceManagerForRtspConn::add_with_name(const std::string &name, ISrsResource *conn)
-{
-}
-
-ISrsResource *MockResourceManagerForRtspConn::at(int index)
-{
-    return NULL;
-}
-
-ISrsResource *MockResourceManagerForRtspConn::find_by_id(std::string id)
-{
-    return NULL;
-}
-
-ISrsResource *MockResourceManagerForRtspConn::find_by_fast_id(uint64_t id)
-{
-    return NULL;
-}
-
-ISrsResource *MockResourceManagerForRtspConn::find_by_name(std::string name)
-{
-    return NULL;
-}
-
-void MockResourceManagerForRtspConn::remove(ISrsResource *c)
-{
-    remove_count_++;
-    last_removed_ = c;
-}
-
-void MockResourceManagerForRtspConn::subscribe(ISrsDisposingHandler *h)
-{
-    subscribe_count_++;
-    last_subscribed_handler_ = h;
-}
-
-void MockResourceManagerForRtspConn::unsubscribe(ISrsDisposingHandler *h)
-{
-    unsubscribe_count_++;
-    last_unsubscribed_handler_ = h;
-}
-
 // MockAppFactoryForRtspPlayStream implementation
 MockCoroutineForRtsp::MockCoroutineForRtsp()
 {
@@ -1574,53 +1490,28 @@ VOID TEST(RtspPlayStreamTest, SetAllTracksStatus)
 }
 
 // The RTSP connection is the entry point of every RTSP session, so a test has to be able to replace
-// its context, its coroutine factory and its resource manager before any of them is used.
-// Construction must therefore stay quiescent, and every collaborator call must happen in assemble().
-// The context, coroutine and factory mocks are the generic recorders already defined for SrsRtmpConn.
+// its context before it is used. Construction must therefore stay quiescent, and every collaborator
+// call must happen in assemble().
 VOID TEST(RtspConnectionTest, AssembleWiresCollaboratorsFromInjectedDependencies)
 {
-    MockResourceManagerForRtspConn manager;
-    SrsRtspConnection *conn = new SrsRtspConnection(&manager, NULL, "127.0.0.1", 8554);
+    SrsRtspConnection *conn = new SrsRtspConnection(NULL, "127.0.0.1", 8554);
 
     // GOAL: construction reaches no collaborator, so a test can replace them before any work runs.
-    EXPECT_TRUE(NULL == conn->trd_);
-
-    MockCoroutineForRtmpConn trd;
-
-    MockAppFactoryForRtmpConn factory;
-    factory.coroutine_ = &trd;
+    EXPECT_TRUE(conn->get_id().empty());
 
     MockContextForRtmpConn context;
     context.id_ = SrsContextId().set_value("rtsp-cid");
 
-    conn->app_factory_ = &factory;
     conn->context_ = &context;
-    conn->rtsp_manager_ = &manager;
     conn->assemble();
 
-    // GOAL: the session identity, the coroutine and the dispose subscription are all established by
-    // assemble(), through the injected dependencies.
+    // GOAL: the session identity is established by assemble(), through the injected context.
     EXPECT_EQ(1, context.generate_id_count_);
     EXPECT_EQ(1, context.set_id_count_);
-    EXPECT_STREQ("rtsp-cid", conn->cid_.c_str());
-    EXPECT_EQ(1, factory.create_coroutine_count_);
-    EXPECT_STREQ("rtsp", factory.coroutine_name_.c_str());
-    EXPECT_TRUE(conn == factory.coroutine_handler_);
-    EXPECT_STREQ("rtsp-cid", factory.coroutine_cid_.c_str());
-    EXPECT_TRUE(&trd == conn->trd_);
-    EXPECT_EQ(1, manager.subscribe_count_);
-    EXPECT_TRUE(conn == manager.last_subscribed_handler_);
+    EXPECT_STREQ("rtsp-cid", conn->get_id().c_str());
 
-    // The coroutine is borrowed from the mock factory, so the destructor must not free it.
-    ISrsDisposingHandler *subscribed = conn;
-    conn->trd_ = NULL;
-    conn->app_factory_ = NULL;
     conn->context_ = NULL;
     srs_freep(conn);
-
-    // GOAL: the dispose subscription is symmetric on the same injected manager instance.
-    EXPECT_EQ(1, manager.unsubscribe_count_);
-    EXPECT_TRUE(subscribed == manager.last_unsubscribed_handler_);
 }
 
 // Test SrsRtspConnection::on_rtsp_request() - major use scenario
@@ -1640,7 +1531,7 @@ VOID TEST(RtspConnectionTest, OnRtspRequestCompletePlayFlow)
     MockRtspStack *mock_rtsp = new MockRtspStack();
 
     // Create RTSP connection (use minimal constructor parameters)
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
 
     // Inject mock RTSP stack
     conn->rtsp_ = mock_rtsp;
@@ -1755,7 +1646,7 @@ VOID TEST(RtspConnectionTest, OnRtspRequestCompletePlayFlow)
 // before the first DESCRIBE.
 VOID TEST(RtspConnectionTest, ConstructorCreatesRand)
 {
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     EXPECT_TRUE(conn->rand_ != NULL);
     EXPECT_TRUE(conn->session_id_.empty());
 }
@@ -1771,7 +1662,7 @@ VOID TEST(RtspConnectionTest, DescribeDrawsSessionIdThroughInjectedRand)
     rand.gen_str_values_.push_back("session2");
 
     MockRtspStack *mock_rtsp = new MockRtspStack();
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     srs_freep(conn->rtsp_);
     conn->rtsp_ = mock_rtsp;
     srs_freep(conn->rand_);
@@ -1815,102 +1706,6 @@ VOID TEST(RtspConnectionTest, DescribeDrawsSessionIdThroughInjectedRand)
     EXPECT_STREQ("session1", sessions[1].c_str());
 }
 
-// Test SrsRtspConnection lifecycle and session management - major use scenario
-// This test covers the complete lifecycle of an RTSP connection including:
-// 1. Session timeout management (is_alive/alive methods)
-// 2. Resource disposal lifecycle (on_before_dispose/on_disposing methods)
-// 3. Context management (switch_to_context/context_id methods)
-//
-// This represents the typical lifecycle of an RTSP connection from creation
-// through active session management to disposal.
-VOID TEST(RtspConnectionTest, SessionLifecycleAndDisposal)
-{
-    // Create RTSP connection. This test drives the session identity, so it assembles the connection
-    // with the production dependencies captured by the constructor.
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
-    conn->assemble();
-
-    // Test 1: Context management
-    {
-        // Get the context ID
-        const SrsContextId &cid = conn->context_id();
-        EXPECT_FALSE(cid.empty());
-
-        // Switch to context should set the global context
-        conn->switch_to_context();
-        EXPECT_TRUE(_srs_context->get_id().compare(cid) == 0);
-    }
-
-    // Test 2: Session timeout management
-    {
-        // Set session timeout to 5 seconds
-        conn->session_timeout = 5 * SRS_UTIME_SECONDS;
-
-        // Initially, connection should not be alive (last_stun_time is 0)
-        EXPECT_FALSE(conn->is_alive());
-
-        // Mark connection as alive
-        conn->alive();
-
-        // Now connection should be alive
-        EXPECT_TRUE(conn->is_alive());
-
-        // Simulate time passing (but within timeout)
-        srs_utime_t original_time = conn->last_stun_time;
-        conn->last_stun_time = original_time - 3 * SRS_UTIME_SECONDS;
-        EXPECT_TRUE(conn->is_alive());
-
-        // Simulate timeout expiration
-        conn->last_stun_time = original_time - 6 * SRS_UTIME_SECONDS;
-        EXPECT_FALSE(conn->is_alive());
-
-        // Refresh the session
-        conn->alive();
-        EXPECT_TRUE(conn->is_alive());
-    }
-
-    // Test 3: Resource disposal lifecycle
-    {
-        // Initially, disposing flag should be false
-        EXPECT_FALSE(conn->disposing_);
-
-        // Simulate on_before_dispose being called with this connection
-        conn->on_before_dispose(conn.get());
-
-        // After on_before_dispose, disposing flag should be true
-        EXPECT_TRUE(conn->disposing_);
-
-        // Calling on_before_dispose again should be safe (early return)
-        conn->on_before_dispose(conn.get());
-        EXPECT_TRUE(conn->disposing_);
-
-        // Calling on_disposing should be safe (early return due to disposing_ flag)
-        conn->on_disposing(conn.get());
-        EXPECT_TRUE(conn->disposing_);
-    }
-
-    // Test 4: on_before_dispose with different resource (not self)
-    {
-        // Create another connection to test disposal of different resource
-        SrsUniquePtr<SrsRtspConnection> other_conn(new SrsRtspConnection(NULL, NULL, "127.0.0.2", 8555));
-
-        // Reset disposing flag for testing
-        conn->disposing_ = false;
-
-        // Call on_before_dispose with a different resource
-        conn->on_before_dispose(other_conn.get());
-
-        // disposing_ should remain false (not disposing self)
-        EXPECT_FALSE(conn->disposing_);
-
-        // Call on_disposing with a different resource
-        conn->on_disposing(other_conn.get());
-
-        // disposing_ should still be false
-        EXPECT_FALSE(conn->disposing_);
-    }
-}
-
 VOID TEST(RtspConnectionTest, DoDescribeWithAudioAndVideo)
 {
     srs_error_t err = srs_success;
@@ -1945,7 +1740,7 @@ VOID TEST(RtspConnectionTest, DoDescribeWithAudioAndVideo)
     mock_rtsp_sources.fetch_or_create_error_ = srs_success;
 
     // Create RTSP connection
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
 
     // Inject mock dependencies
     conn->config_ = &mock_config;
@@ -2024,7 +1819,7 @@ VOID TEST(RtspConnectionTest, DoPlayAndTeardown)
     srs_error_t err = srs_success;
 
     // Create RTSP connection
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
 
     // Create mock dependencies
     SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
@@ -2090,7 +1885,7 @@ VOID TEST(RtspConnectionTest, DoSetupWithTcpTransport)
     srs_error_t err = srs_success;
 
     // Create RTSP connection
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
 
     // Create a track description with known stream_id and ssrc
     SrsRtcTrackDescription *video_desc = new SrsRtcTrackDescription();
@@ -2142,7 +1937,7 @@ VOID TEST(RtspConnectionTest, SetupWithoutTransportIsRejected)
 
     MockRtspStack *mock_rtsp = new MockRtspStack();
 
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     conn->rtsp_ = mock_rtsp;
     conn->session_id_ = "test_session_123";
 
@@ -2173,7 +1968,7 @@ VOID TEST(RtspConnectionTest, PlayWithoutSetupIsRefused)
     srs_error_t err = srs_success;
 
     MockRtspStack *mock_rtsp = new MockRtspStack();
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     conn->rtsp_ = mock_rtsp;
     conn->session_id_ = "test_session_123";
 
@@ -2237,7 +2032,7 @@ VOID TEST(RtspConnectionTest, PlayAfterSetupStartsPlayer)
     srs_error_t err = srs_success;
 
     MockRtspStack *mock_rtsp = new MockRtspStack();
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     conn->rtsp_ = mock_rtsp;
     conn->session_id_ = "test_session_123";
 
@@ -2312,7 +2107,7 @@ VOID TEST(RtspConnectionTest, UnsupportedMethodIsAnswered)
     srs_error_t err = srs_success;
 
     MockRtspStack *mock_rtsp = new MockRtspStack();
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     conn->rtsp_ = mock_rtsp;
 
     // Before any DESCRIBE, there is no session to name.
@@ -2387,7 +2182,7 @@ VOID TEST(RtspConnectionTest, DestructorFreesSocket)
     // A connection that served no request.
     if (true) {
         bool destroyed = false;
-        SrsRtspConnection *conn = new SrsRtspConnection(NULL, new MockSocketForRtspConn(&destroyed), "127.0.0.1", 8554);
+        SrsRtspConnection *conn = new SrsRtspConnection(new MockSocketForRtspConn(&destroyed), "127.0.0.1", 8554);
         EXPECT_FALSE(destroyed);
         srs_freep(conn);
         EXPECT_TRUE(destroyed);
@@ -2396,7 +2191,7 @@ VOID TEST(RtspConnectionTest, DestructorFreesSocket)
     // A connection with a TCP network on the socket: the socket is freed once, after the network.
     if (true) {
         bool destroyed = false;
-        SrsRtspConnection *conn = new SrsRtspConnection(NULL, new MockSocketForRtspConn(&destroyed), "127.0.0.1", 8554);
+        SrsRtspConnection *conn = new SrsRtspConnection(new MockSocketForRtspConn(&destroyed), "127.0.0.1", 8554);
         conn->networks_[1001] = new SrsRtspTcpNetwork(conn->skt_, 0);
         srs_freep(conn);
         EXPECT_TRUE(destroyed);
@@ -2425,7 +2220,7 @@ VOID TEST(RtspConnectionTest, RepeatedDescribeReplacesTrackDescriptions)
 
     mock_rtsp_sources.mock_source_ = mock_source;
 
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     conn->config_ = &mock_config;
     conn->security_ = &mock_security;
     conn->hooks_ = &mock_hooks;
@@ -2480,7 +2275,7 @@ VOID TEST(RtspConnectionTest, RepeatedDescribeAfterSsrcChangeDropsStaleTracks)
 
     mock_rtsp_sources.mock_source_ = mock_source;
 
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     conn->config_ = &mock_config;
     conn->security_ = &mock_security;
     conn->hooks_ = &mock_hooks;
@@ -2521,7 +2316,7 @@ VOID TEST(RtspConnectionTest, RepeatedSetupFreesPreviousNetwork)
 {
     srs_error_t err = srs_success;
 
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
 
     SrsRtcTrackDescription *video_desc = new SrsRtcTrackDescription();
     video_desc->type_ = "video";
@@ -2564,7 +2359,7 @@ VOID TEST(RtspConnectionTest, SetupWhilePlayingIsRefused)
     srs_error_t err = srs_success;
 
     MockBlockingSocketForRtspConn *skt = new MockBlockingSocketForRtspConn();
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, skt, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(skt, "127.0.0.1", 8554));
 
     MockRtspStack *mock_rtsp = new MockRtspStack();
     srs_freep(conn->rtsp_);
@@ -2642,7 +2437,7 @@ VOID TEST(RtspConnectionTest, SetupWhilePlayingIsRefused)
 // operator[] default-inserts a NULL entry, which allocates a node on the send path.
 VOID TEST(RtspConnectionTest, SendPacketDoesNotInsertOnLookupMiss)
 {
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
 
     SrsUniquePtr<SrsRtpPacket> pkt(new SrsRtpPacket());
     pkt->header_.set_ssrc(4242);
@@ -2667,7 +2462,7 @@ VOID TEST(SrsRtspConnectionTest, HttpHooksOnPlaySuccess)
     SrsUniquePtr<MockStreamRequest> mock_request(new MockStreamRequest("test.vhost", "live", "stream1"));
 
     // Create RTSP connection (we don't need real transport for this test)
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 554));
 
     // Create mock config with HTTP hooks enabled
     MockAppConfigForHttpHooksOnPlay *mock_config = new MockAppConfigForHttpHooksOnPlay();
@@ -2723,7 +2518,7 @@ VOID TEST(RtspConnectionTest, GetSsrcByStreamIdSuccess)
     srs_error_t err = srs_success;
 
     // Create RTSP connection
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
 
     // Create multiple track descriptions with different stream IDs
     SrsRtcTrackDescription *audio_desc = new SrsRtcTrackDescription();
@@ -2865,7 +2660,7 @@ public:
     SrsUniquePtr<SrsRtspConnection> conn_;
 
 public:
-    RtspOnStopFixture() : conn_(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554))
+    RtspOnStopFixture() : conn_(new SrsRtspConnection(NULL, "127.0.0.1", 8554))
     {
         SrsSharedPtr<SrsRtspSource> source(new SrsRtspSource());
         SrsRtcTrackDescription *video_desc = new SrsRtcTrackDescription();
@@ -5316,7 +5111,7 @@ VOID TEST(HookRejectionTest, RtspRejectedViewerReceivesHookStatus)
     MockHttpHooksForOnPlay mock_hooks;
     mock_hooks.on_play_error_ = srs_error_new(ERROR_RESPONSE_CODE, "http: response object code 401");
 
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     conn->rtsp_ = mock_rtsp;
     conn->config_ = &mock_config;
     conn->security_ = &mock_security;
@@ -5370,7 +5165,7 @@ VOID TEST(StreamUrlRuleTest, RtspPlayerMultiLevelUrl)
     mock_rtsp_sources.mock_source_ = mock_source;
     mock_rtsp_sources.fetch_or_create_error_ = srs_success;
 
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     conn->config_ = &mock_config;
     conn->security_ = &mock_security;
     conn->hooks_ = &mock_hooks;
@@ -5397,20 +5192,20 @@ VOID TEST(StreamUrlRuleTest, RtspPlayerMultiLevelUrl)
 class RtspCycleFixture
 {
 public:
-    MockResourceManagerForRtspConn manager_;
     MockStatisticForRtspPlayStream stat_;
+    MockCoroutineForForwarder trd_;
     MockRtspStack *rtsp_;
     SrsRtspConnection *conn_;
 
 public:
-    RtspCycleFixture(int nb_pulls)
+    RtspCycleFixture(int nb_pulls) : trd_(nb_pulls)
     {
-        conn_ = new SrsRtspConnection(&manager_, NULL, "127.0.0.1", 8554);
+        conn_ = new SrsRtspConnection(NULL, "127.0.0.1", 8554);
         rtsp_ = new MockRtspStack();
         srs_freep(conn_->rtsp_);
         conn_->rtsp_ = rtsp_;
         conn_->stat_ = &stat_;
-        conn_->trd_ = new MockCoroutineForForwarder(nb_pulls);
+        conn_->setup_owner(&trd_);
     }
     virtual ~RtspCycleFixture()
     {
@@ -5427,9 +5222,8 @@ public:
     }
 };
 
-// The connection answers each request of the client until the client closes, then removes itself:
-// a closed client, a client that ends with no error, and a stopped coroutine all end the serve with
-// no error.
+// The connection answers each request of the client until the client closes: a closed client, a client that ends
+// with no error, and a stopped coroutine all end the serve with no error.
 VOID TEST(RtspConnectionCycleTest, CycleServesUntilClientCloses)
 {
     srs_error_t err;
@@ -5444,8 +5238,6 @@ VOID TEST(RtspConnectionCycleTest, CycleServesUntilClientCloses)
         EXPECT_EQ("OPTIONS", f.rtsp_->last_response_type_) << i;
         EXPECT_EQ(1, f.rtsp_->last_response_seq_) << i;
         EXPECT_TRUE(f.rtsp_->requests_.empty()) << i;
-        EXPECT_EQ(1, f.manager_.remove_count_) << i;
-        EXPECT_TRUE(f.conn_ == f.manager_.last_removed_) << i;
     }
 
     // The coroutine stops before any request.
@@ -5454,7 +5246,6 @@ VOID TEST(RtspConnectionCycleTest, CycleServesUntilClientCloses)
         f.push_request("OPTIONS");
         HELPER_EXPECT_SUCCESS(f.conn_->cycle());
         EXPECT_FALSE(f.rtsp_->send_message_called_);
-        EXPECT_EQ(1, f.manager_.remove_count_);
     }
 
     // A request that fails ends the serve.
@@ -5465,23 +5256,7 @@ VOID TEST(RtspConnectionCycleTest, CycleServesUntilClientCloses)
         f.rtsp_->send_message_error_ = srs_error_new(ERROR_SOCKET_WRITE, "mock send");
         HELPER_EXPECT_SUCCESS(f.conn_->cycle());
         EXPECT_EQ(1, (int)f.rtsp_->requests_.size());
-        EXPECT_EQ(1, f.manager_.remove_count_);
     }
-}
-
-VOID TEST(RtspConnectionCycleTest, StartStartsCoroutine)
-{
-    srs_error_t err;
-
-    RtspCycleFixture f(0);
-    MockCoroutineForForwarder *trd = dynamic_cast<MockCoroutineForForwarder *>(f.conn_->trd_);
-    HELPER_EXPECT_SUCCESS(f.conn_->start());
-    EXPECT_EQ(1, trd->start_count_);
-
-    trd->start_error_ = srs_error_new(ERROR_ST_CREATE_CYCLE_THREAD, "mock start");
-    err = f.conn_->start();
-    EXPECT_EQ(ERROR_ST_CREATE_CYCLE_THREAD, srs_error_code(err));
-    srs_freep(err);
 }
 
 // A packet that does not fit the send buffer, or a network that fails, is not sent.
@@ -5489,7 +5264,7 @@ VOID TEST(RtspConnectionCycleTest, SendPacketFailures)
 {
     srs_error_t err;
 
-    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, NULL, "127.0.0.1", 8554));
+    SrsUniquePtr<SrsRtspConnection> conn(new SrsRtspConnection(NULL, "127.0.0.1", 8554));
     MockStreamWriterForRtspConn *network = new MockStreamWriterForRtspConn(NULL);
     conn->networks_[4242] = network;
 

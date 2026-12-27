@@ -62,6 +62,30 @@ using namespace std;
 #endif
 #include <srs_app_factory.hpp>
 
+template <typename T>
+static ISrsResource *srs_create_executor(ISrsResourceManager *manager, T *conn)
+{
+    conn->assemble();
+
+    SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(manager, conn, conn, conn);
+    executor->assemble();
+    conn->setup_owner(executor);
+
+    return executor;
+}
+
+static ISrsResource *srs_create_executor(ISrsResourceManager *manager, SrsRtcTcpConn *conn)
+{
+    conn->assemble();
+
+    SrsSharedResource<ISrsRtcTcpConn> *wrapper = new SrsSharedResource<ISrsRtcTcpConn>(conn);
+    SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(manager, wrapper, conn, conn);
+    executor->assemble();
+    conn->setup_owner(wrapper, executor, executor);
+
+    return executor;
+}
+
 SrsServer *_srs_server = NULL;
 
 SrsAsyncCallWorker *_srs_dvr_async = NULL;
@@ -126,7 +150,7 @@ srs_error_t srs_global_initialize()
     _srs_rtc_sources->assemble();
     _srs_blackhole = new SrsRtcBlackhole();
 
-    _srs_conn_manager = new SrsResourceManager("RTC", true);
+    _srs_conn_manager = new SrsResourceManager("CONN", true);
     _srs_conn_manager->assemble();
     _srs_rtc_dtls_certificate = new SrsDtlsCertificate();
 
@@ -148,8 +172,6 @@ srs_error_t srs_global_initialize()
 #ifdef SRS_RTSP
     _srs_rtsp_sources = new SrsRtspSourceManager();
     _srs_rtsp_sources->assemble();
-    _srs_rtsp_manager = new SrsResourceManager("RTSP", true);
-    _srs_rtsp_manager->assemble();
 #endif
 #ifdef SRS_GB28181
     _srs_gb_manager = new SrsResourceManager("GB", true);
@@ -1486,45 +1508,30 @@ srs_error_t SrsServer::do_on_tcp_client(ISrsListener *listener, srs_netfd_t &stf
     if (listener == rtmp_listener_ || listener == rtmps_listener_) {
         ISrsRtmpTransport *transport = listener == rtmps_listener_ ? new SrsRtmpsTransport(stfd2) : new SrsRtmpTransport(stfd2);
         SrsRtmpConn *conn = new SrsRtmpConn(transport, ip, port);
-        conn->assemble();
-
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, conn, conn, conn);
-        executor->assemble();
-        conn->setup_owner(executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
     } else if (listener == api_listener_ || listener == apis_listener_) {
         string key = listener == apis_listener_ ? config_->get_https_api_ssl_key() : "";
         string cert = listener == apis_listener_ ? config_->get_https_api_ssl_cert() : "";
-        SrsHttpxConn *conn = new SrsHttpxConn(conn_manager_, new SrsTcpConnection(stfd2), http_api_mux_, ip, port, key, cert);
+        SrsHttpxConn *conn = new SrsHttpxConn(new SrsTcpConnection(stfd2), http_api_mux_, ip, port, key, cert);
         conn->set_api_listener(true);
-        conn->assemble();
-        resource = conn;
+        resource = srs_create_executor(conn_manager_, conn);
     } else if (listener == http_listener_ || listener == https_listener_) {
         string key = listener == https_listener_ ? config_->get_https_stream_ssl_key() : "";
         string cert = listener == https_listener_ ? config_->get_https_stream_ssl_cert() : "";
-        SrsHttpxConn *conn = new SrsHttpxConn(conn_manager_, new SrsTcpConnection(stfd2), http_server_, ip, port, key, cert);
-        conn->assemble();
-        resource = conn;
+        SrsHttpxConn *conn = new SrsHttpxConn(new SrsTcpConnection(stfd2), http_server_, ip, port, key, cert);
+        resource = srs_create_executor(conn_manager_, conn);
     } else if (listener == webrtc_listener_) {
         SrsRtcTcpConn *conn = new SrsRtcTcpConn(new SrsTcpConnection(stfd2), ip, port);
-        conn->assemble();
-
-        SrsSharedResource<ISrsRtcTcpConn> *wrapper = new SrsSharedResource<ISrsRtcTcpConn>(conn);
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, wrapper, conn, conn);
-        executor->assemble();
-        conn->setup_owner(wrapper, executor, executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
 #ifdef SRS_RTSP
     } else if (listener == rtsp_listener_) {
-        SrsRtspConnection *conn = new SrsRtspConnection(conn_manager_, new SrsTcpConnection(stfd2), ip, port);
-        conn->assemble();
-        resource = conn;
+        SrsRtspConnection *conn = new SrsRtspConnection(new SrsTcpConnection(stfd2), ip, port);
+        resource = srs_create_executor(conn_manager_, conn);
 #endif
     } else if (listener == exporter_listener_) {
         // TODO: FIXME: Maybe should support https metrics.
-        SrsHttpxConn *conn = new SrsHttpxConn(conn_manager_, new SrsTcpConnection(stfd2), http_api_mux_, ip, port, "", "");
-        conn->assemble();
-        resource = conn;
+        SrsHttpxConn *conn = new SrsHttpxConn(new SrsTcpConnection(stfd2), http_api_mux_, ip, port, "", "");
+        resource = srs_create_executor(conn_manager_, conn);
     } else {
         srs_close_stfd(stfd2);
         srs_warn("Close for invalid fd=%d, ip=%s:%d", fd, ip.c_str(), port);
@@ -1565,19 +1572,12 @@ srs_error_t SrsServer::on_peeked_client(ISrsListener *listener, srs_netfd_t stfd
     ISrsResource *resource = NULL;
     if (nn == 10 && b[0] == 0 && b[2] == 0 && b[3] == 1 && b[1] - b[5] == 20 && b[6] == 0x21 && b[7] == 0x12 && b[8] == 0xa4 && b[9] == 0x42) {
         SrsRtcTcpConn *conn = new SrsRtcTcpConn(io, ip, port);
-        conn->assemble();
-
-        SrsSharedResource<ISrsRtcTcpConn> *wrapper = new SrsSharedResource<ISrsRtcTcpConn>(conn);
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, wrapper, conn, conn);
-        executor->assemble();
-        conn->setup_owner(wrapper, executor, executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
     } else {
         string key = listener == https_listener_ ? config_->get_https_stream_ssl_key() : "";
         string cert = listener == https_listener_ ? config_->get_https_stream_ssl_cert() : "";
-        SrsHttpxConn *conn = new SrsHttpxConn(conn_manager_, io, http_server_, ip, port, key, cert);
-        conn->assemble();
-        resource = conn;
+        SrsHttpxConn *conn = new SrsHttpxConn(io, http_server_, ip, port, key, cert);
+        resource = srs_create_executor(conn_manager_, conn);
     }
 
     return start_resource(resource);

@@ -1077,8 +1077,9 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
     SrsRtmpConn *rtmp = new SrsRtmpConn(new SrsRtmpTransport(NULL), "127.0.0.1", 1935);
     rtmp->assemble();
     SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(&conn_manager, rtmp, rtmp, rtmp);
-    SrsHttpxConn *httpx = new SrsHttpxConn(&conn_manager, new SrsTcpConnection(NULL), NULL, "127.0.0.1", 8080, "", "");
+    SrsHttpxConn *httpx = new SrsHttpxConn(new SrsTcpConnection(NULL), NULL, "127.0.0.1", 8080, "", "");
     httpx->assemble();
+    SrsExecutorCoroutine *httpx_executor = new SrsExecutorCoroutine(&conn_manager, httpx, httpx, httpx);
     SrsRtcTcpConn *tcp = new SrsRtcTcpConn(new SrsTcpConnection(NULL), "127.0.0.1", 8000);
     tcp->assemble();
     SrsSharedResource<ISrsRtcTcpConn> *tcp_wrapper = new SrsSharedResource<ISrsRtcTcpConn>(tcp);
@@ -1091,21 +1092,26 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
 
     vector<ISrsResource *> conns;
     conns.push_back(executor);
-    conns.push_back(httpx);
+    conns.push_back(httpx_executor);
     conns.push_back(tcp_executor);
     conns.push_back(srt);
     conns.push_back(dynamic_cast<SrsRtcConnection *>(rtc));
 #ifdef SRS_RTSP
-    SrsRtspConnection *rtsp = new SrsRtspConnection(&conn_manager, new SrsTcpConnection(NULL), "127.0.0.1", 554);
+    SrsRtspConnection *rtsp = new SrsRtspConnection(new SrsTcpConnection(NULL), "127.0.0.1", 554);
     rtsp->assemble();
-    conns.push_back(rtsp);
+    SrsExecutorCoroutine *rtsp_executor = new SrsExecutorCoroutine(&conn_manager, rtsp, rtsp, rtsp);
+    conns.push_back(rtsp_executor);
 #endif
     conn_manager.connections_ = conns;
 
     EXPECT_TRUE(httpx->resource() == httpx);
+    EXPECT_TRUE(httpx_executor->resource() == httpx);
     EXPECT_TRUE(executor->resource() == rtmp);
     EXPECT_TRUE(tcp_wrapper->resource() == tcp);
     EXPECT_TRUE(tcp_executor->resource() == tcp);
+#ifdef SRS_RTSP
+    EXPECT_TRUE(rtsp_executor->resource() == rtsp);
+#endif
 
     server->resample_kbps();
     EXPECT_EQ((int)conns.size(), stat.kbps_add_delta_count_);
@@ -1117,7 +1123,11 @@ VOID TEST(ServerResampleKbpsTest, AddsDeltaOfEachConnectionKind)
         srs_freep(c);
     }
     srs_freep(rtmp);
+    srs_freep(httpx);
     srs_freep(tcp_wrapper);
+#ifdef SRS_RTSP
+    srs_freep(rtsp);
+#endif
 
     server->conn_manager_ = NULL;
     server->stat_ = NULL;
@@ -1280,6 +1290,86 @@ VOID TEST(ServerTcpClientTest, KickedRtmpClient_ConnectionClosedAndLeavesManager
     server->conn_manager_ = NULL;
 }
 
+#ifdef SRS_RTSP
+VOID TEST(ServerTcpClientTest, KickedRtspClient_ConnectionClosedAndLeavesManager)
+{
+    srs_error_t err;
+
+    SrsResourceManager manager("utest-ai36-rtsp-kick");
+    manager.assemble();
+    HELPER_ASSERT_SUCCESS(manager.start());
+
+    SrsUniquePtr<SrsServer> server(new SrsServer());
+    server->assemble();
+    server->conn_manager_ = &manager;
+
+    MockServerTcpAcceptor acceptor(server.get(), server->rtsp_listener_);
+    SrsUniquePtr<SrsTcpListener> listener(new SrsTcpListener(&acceptor));
+    SrsUniquePtr<SrsTcpConnection> client(ai36_accept_client(&acceptor, listener.get()));
+    ASSERT_TRUE(client.get() != NULL);
+
+    ASSERT_EQ(1, (int)manager.size());
+    SrsExecutorCoroutine *executor = dynamic_cast<SrsExecutorCoroutine *>(manager.at(0));
+    ASSERT_TRUE(executor != NULL);
+    SrsRtspConnection *conn = dynamic_cast<SrsRtspConnection *>(executor->resource());
+    ASSERT_TRUE(conn != NULL);
+    conn->expire();
+
+    char buf[16];
+    ssize_t nread = 0;
+    client->set_recv_timeout(1 * SRS_UTIME_SECONDS);
+    err = client->read(buf, sizeof(buf), &nread);
+    EXPECT_EQ(ERROR_SOCKET_READ, srs_error_code(err));
+    srs_freep(err);
+    EXPECT_TRUE(manager.empty());
+
+    server->conn_manager_ = NULL;
+}
+#endif
+
+static void ai36_kick_http_client(ISrsMultipleTcpListeners *SrsServer::*as)
+{
+    srs_error_t err;
+
+    SrsResourceManager manager("utest-ai36-http-kick");
+    manager.assemble();
+    HELPER_ASSERT_SUCCESS(manager.start());
+
+    SrsUniquePtr<SrsServer> server(new SrsServer());
+    server->assemble();
+    server->conn_manager_ = &manager;
+
+    MockServerTcpAcceptor acceptor(server.get(), server.get()->*as);
+    SrsUniquePtr<SrsTcpListener> listener(new SrsTcpListener(&acceptor));
+    SrsUniquePtr<SrsTcpConnection> client(ai36_accept_client(&acceptor, listener.get()));
+    ASSERT_TRUE(client.get() != NULL);
+
+    ASSERT_EQ(1, (int)manager.size());
+    SrsExecutorCoroutine *executor = dynamic_cast<SrsExecutorCoroutine *>(manager.at(0));
+    ASSERT_TRUE(executor != NULL);
+    SrsHttpxConn *conn = dynamic_cast<SrsHttpxConn *>(executor->resource());
+    ASSERT_TRUE(conn != NULL);
+    conn->conn_->expire();
+
+    char buf[16];
+    ssize_t nread = 0;
+    client->set_recv_timeout(1 * SRS_UTIME_SECONDS);
+    err = client->read(buf, sizeof(buf), &nread);
+    EXPECT_EQ(ERROR_SOCKET_READ, srs_error_code(err));
+    srs_freep(err);
+    EXPECT_TRUE(manager.empty());
+
+    server->conn_manager_ = NULL;
+}
+
+VOID TEST(ServerTcpClientTest, KickedHttpClient_ConnectionClosedAndLeavesManager)
+{
+    ai36_kick_http_client(&SrsServer::http_listener_);
+    ai36_kick_http_client(&SrsServer::https_listener_);
+    ai36_kick_http_client(&SrsServer::api_listener_);
+    ai36_kick_http_client(&SrsServer::apis_listener_);
+}
+
 class MockCoroutineStartFails : public MockCoroutineForRtmpConn
 {
 public:
@@ -1289,7 +1379,7 @@ public:
     }
 };
 
-static void ai36_start_fails(bool webrtc)
+static void ai36_start_fails(ISrsMultipleTcpListeners *SrsServer::*as)
 {
     srs_error_t err;
 
@@ -1301,11 +1391,7 @@ static void ai36_start_fails(bool webrtc)
     server->assemble();
     server->conn_manager_ = &manager;
 
-    ISrsListener *as = server->rtmp_listener_;
-    if (webrtc) {
-        as = server->webrtc_listener_;
-    }
-    MockServerTcpAcceptor acceptor(server.get(), as);
+    MockServerTcpAcceptor acceptor(server.get(), server.get()->*as);
     SrsUniquePtr<SrsTcpListener> listener(new SrsTcpListener(&acceptor));
 
     MockAppFactoryForRtmpConn factory;
@@ -1327,13 +1413,28 @@ static void ai36_start_fails(bool webrtc)
 
 VOID TEST(ServerTcpClientTest, RtmpCoroutineStartFails_ConnectionLeavesManager)
 {
-    ai36_start_fails(false);
+    ai36_start_fails(&SrsServer::rtmp_listener_);
 }
 
 VOID TEST(ServerTcpClientTest, WebrtcCoroutineStartFails_ConnectionLeavesManager)
 {
-    ai36_start_fails(true);
+    ai36_start_fails(&SrsServer::webrtc_listener_);
 }
+
+VOID TEST(ServerTcpClientTest, HttpCoroutineStartFails_ConnectionLeavesManager)
+{
+    ai36_start_fails(&SrsServer::http_listener_);
+    ai36_start_fails(&SrsServer::https_listener_);
+    ai36_start_fails(&SrsServer::api_listener_);
+    ai36_start_fails(&SrsServer::apis_listener_);
+}
+
+#ifdef SRS_RTSP
+VOID TEST(ServerTcpClientTest, RtspCoroutineStartFails_ConnectionLeavesManager)
+{
+    ai36_start_fails(&SrsServer::rtsp_listener_);
+}
+#endif
 
 // The TCP connection of a WebRTC client that the manager holds, or NULL.
 static SrsRtcTcpConn *ai36_managed_rtc_tcp(SrsResourceManager *manager)
@@ -2191,10 +2292,8 @@ VOID TEST(RtmpConnServiceCycleTest, ReadsEdgeIdentityFromConnectArgs)
 
 VOID TEST(HttpxConnTest, DescribesPlainAndSecureConnections)
 {
-    MockConnectionManagerForResampleKbps manager;
-
     if (true) {
-        SrsHttpxConn conn(&manager, new SrsTcpConnection(NULL), NULL, "10.0.0.8", 8080, "", "");
+        SrsHttpxConn conn(new SrsTcpConnection(NULL), NULL, "10.0.0.8", 8080, "", "");
         conn.assemble();
         EXPECT_STREQ("HttpConn", conn.desc().c_str());
         EXPECT_STREQ("10.0.0.8", conn.remote_ip().c_str());
@@ -2204,12 +2303,12 @@ VOID TEST(HttpxConnTest, DescribesPlainAndSecureConnections)
         EXPECT_STREQ("HttpConn", hc->desc().c_str());
         EXPECT_TRUE(hc->delta() == hc->delta_);
         EXPECT_TRUE(hc->delta() != NULL);
-        EXPECT_STREQ(hc->trd_->cid().c_str(), hc->get_id().c_str());
+        EXPECT_STREQ(hc->cid_.c_str(), conn.get_id().c_str());
         EXPECT_TRUE(hc->handler() == &conn);
     }
 
     if (true) {
-        SrsHttpxConn conn(&manager, new SrsTcpConnection(NULL), NULL, "10.0.0.8", 8088, "server.key", "server.crt");
+        SrsHttpxConn conn(new SrsTcpConnection(NULL), NULL, "10.0.0.8", 8088, "server.key", "server.crt");
         conn.assemble();
         EXPECT_STREQ("HttpsConn", conn.desc().c_str());
     }
@@ -2217,18 +2316,20 @@ VOID TEST(HttpxConnTest, DescribesPlainAndSecureConnections)
 
 VOID TEST(HttpxConnTest, ExpireInterruptsTheCoroutine)
 {
-    MockConnectionManagerForResampleKbps manager;
-    SrsHttpxConn conn(&manager, new SrsTcpConnection(NULL), NULL, "10.0.0.8", 8080, "", "");
+    SrsHttpxConn conn(new SrsTcpConnection(NULL), NULL, "10.0.0.8", 8080, "", "");
     conn.assemble();
 
     SrsHttpConn *hc = dynamic_cast<SrsHttpConn *>(conn.conn_);
     ASSERT_TRUE(hc != NULL);
-    MockCoroutineForRtmpConn *trd = new MockCoroutineForRtmpConn();
-    srs_freep(hc->trd_);
-    hc->trd_ = trd;
+    MockCoroutineForRtmpConn owner;
+    conn.setup_owner(&owner);
 
     hc->expire();
-    EXPECT_EQ(1, trd->interrupt_count_);
+    EXPECT_EQ(1, owner.interrupt_count_);
+
+    conn.on_executor_done(&owner);
+    hc->expire();
+    EXPECT_EQ(1, owner.interrupt_count_);
 }
 
 // The HLS session with no on_play or on_stop hook configured calls no hook, even when hooks are enabled.
@@ -2283,8 +2384,7 @@ VOID TEST(VodStreamTsCtxTest, ServesTsAndStatsItForTheSession)
 {
     srs_error_t err;
 
-    MockConnectionManagerForResampleKbps manager;
-    SrsHttpxConn httpx(&manager, new SrsTcpConnection(NULL), NULL, "10.0.0.8", 8080, "", "");
+    SrsHttpxConn httpx(new SrsTcpConnection(NULL), NULL, "10.0.0.8", 8080, "", "");
     httpx.assemble();
     httpx.set_enable_stat(true);
     SrsHttpConn *hc = dynamic_cast<SrsHttpConn *>(httpx.conn_);

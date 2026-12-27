@@ -1368,7 +1368,7 @@ VOID TEST(HttpConnTest, CycleSuccessWithSingleRequest)
 
     // Create mock parser and coroutine
     MockHttpParser *mock_parser = new MockHttpParser();
-    MockCoroutineForCycle *mock_trd = new MockCoroutineForCycle();
+    MockCoroutineForCycle owner;
 
     // Create mock message - will be freed by SrsHttpConn::process_requests()
     MockHttpMessageForCycle *mock_message = new MockHttpMessageForCycle();
@@ -1382,7 +1382,7 @@ VOID TEST(HttpConnTest, CycleSuccessWithSingleRequest)
 
     // Inject mock dependencies into SrsHttpConn
     conn->parser_ = mock_parser;
-    conn->trd_ = mock_trd;
+    conn->setup_owner(&owner);
     conn->handler_ = mock_handler;
     conn->skt_ = mock_skt;
 
@@ -1396,7 +1396,7 @@ VOID TEST(HttpConnTest, CycleSuccessWithSingleRequest)
     EXPECT_TRUE(mock_handler->on_start_called_);
 
     // Verify coroutine pull() was called
-    EXPECT_TRUE(mock_trd->pull_called_);
+    EXPECT_TRUE(owner.pull_called_);
 
     // Verify parser->parse_message() was called
     EXPECT_TRUE(mock_parser->parse_message_called_);
@@ -1414,13 +1414,13 @@ VOID TEST(HttpConnTest, CycleSuccessWithSingleRequest)
     EXPECT_EQ(SRS_HTTP_RECV_TIMEOUT, mock_skt->get_recv_timeout());
 
     // Clean up - Note: mock_message is already freed by SrsHttpConn::process_requests()
-    // The SrsHttpConn destructor will free parser_ and trd_, so we need to prevent double-free
+    // The SrsHttpConn destructor will free parser_, so we need to prevent double-free
     // We'll let conn go out of scope naturally, which will call its destructor
     // Then we manually free the other mocks that weren't owned by conn
     srs_freep(mock_handler);
     srs_freep(mock_skt);
     srs_freep(mock_mux);
-    // Note: mock_parser and mock_trd will be freed by SrsHttpConn destructor
+    // Note: mock_parser will be freed by SrsHttpConn destructor
 }
 
 VOID TEST(HttpConnTest, ConstructionReachesNoCollaborator)
@@ -1431,7 +1431,7 @@ VOID TEST(HttpConnTest, ConstructionReachesNoCollaborator)
     SrsUniquePtr<SrsHttpConn> conn(new SrsHttpConn(&handler, &skt, NULL, "127.0.0.1", 8080));
 
     // GOAL: construction only captures dependencies, so a test can replace them before any work runs.
-    EXPECT_TRUE(NULL == conn->trd_);
+    EXPECT_TRUE(NULL == conn->owner_coroutine_);
     EXPECT_EQ(0, conn->create_time_);
 
     SrsNetworkDelta *delta = dynamic_cast<SrsNetworkDelta *>(conn->delta_);
@@ -1449,28 +1449,14 @@ VOID TEST(HttpConnTest, AssembleWiresInjectedContextAndSocket)
 
     SrsUniquePtr<SrsHttpConn> conn(new SrsHttpConn(&handler, &skt, NULL, "127.0.0.1", 8080));
 
-    // The connection owns the coroutine the factory creates, and frees it in its destructor.
-    MockCoroutineForRtmpConn *trd = new MockCoroutineForRtmpConn();
-
-    MockAppFactoryForRtmpConn factory;
-    factory.coroutine_ = trd;
-
     MockContextForRtmpConn context;
     context.id_ = SrsContextId().set_value("http-cid");
 
-    conn->app_factory_ = &factory;
     conn->context_ = &context;
     conn->assemble();
 
-    // GOAL: the coroutine is created by assemble(), through the injected factory, and runs under the
-    // id of the injected context.
-    EXPECT_EQ(1, factory.create_coroutine_count_);
-    EXPECT_STREQ("http", factory.coroutine_name_.c_str());
-    EXPECT_TRUE(conn.get() == factory.coroutine_handler_);
-    EXPECT_STREQ("http-cid", factory.coroutine_cid_.c_str());
-    EXPECT_TRUE(trd == conn->trd_);
-
     // GOAL: the connection runs under the id its owner chose, so it never creates or switches one.
+    EXPECT_STREQ("http-cid", conn->get_id().c_str());
     EXPECT_EQ(0, context.generate_id_count_);
     EXPECT_EQ(0, context.set_id_count_);
 
@@ -1480,7 +1466,6 @@ VOID TEST(HttpConnTest, AssembleWiresInjectedContextAndSocket)
     EXPECT_TRUE(&skt == delta->out_);
     EXPECT_TRUE(conn->create_time_ > 0);
 
-    conn->app_factory_ = NULL;
     conn->context_ = NULL;
 }
 
@@ -1493,7 +1478,8 @@ VOID TEST(HttpConnTest, InvalidJsonpCallbackAnsweredBadRequest)
     skt.append("GET /api/v1/versions?callback=alert(1) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
 
     SrsUniquePtr<SrsHttpConn> conn(new SrsHttpConn(&handler, &skt, NULL, "127.0.0.1", 8080));
-    conn->trd_ = new MockCoroutineForCycle();
+    MockCoroutineForCycle owner;
+    conn->setup_owner(&owner);
     HELPER_EXPECT_SUCCESS(conn->parser_->initialize(HTTP_REQUEST));
     HELPER_EXPECT_SUCCESS(conn->set_jsonp(true));
 
@@ -1527,7 +1513,8 @@ VOID TEST(HttpConnTest, ValidJsonpCallbackNotRefused)
 
     MockHttpServeMux mux;
     SrsUniquePtr<SrsHttpConn> conn(new SrsHttpConn(&handler, &skt, &mux, "127.0.0.1", 8080));
-    conn->trd_ = new MockCoroutineForCycle();
+    MockCoroutineForCycle owner;
+    conn->setup_owner(&owner);
     HELPER_EXPECT_SUCCESS(conn->parser_->initialize(HTTP_REQUEST));
     HELPER_EXPECT_SUCCESS(conn->set_jsonp(true));
     HELPER_EXPECT_SUCCESS(conn->set_auth_enabled(false));
@@ -1556,7 +1543,8 @@ VOID TEST(HttpConnTest, UrlNotCleanAnsweredBadRequest)
     SrsHttpServeMux mux;
     HELPER_EXPECT_SUCCESS(mux.initialize());
     SrsUniquePtr<SrsHttpConn> conn(new SrsHttpConn(&handler, &skt, &mux, "127.0.0.1", 8080));
-    conn->trd_ = new MockCoroutineForCycle();
+    MockCoroutineForCycle owner;
+    conn->setup_owner(&owner);
     HELPER_EXPECT_SUCCESS(conn->parser_->initialize(HTTP_REQUEST));
     HELPER_EXPECT_SUCCESS(conn->set_auth_enabled(false));
 
@@ -1586,7 +1574,8 @@ VOID TEST(HttpConnTest, CleanUrlNotRefused)
     SrsHttpServeMux mux;
     HELPER_EXPECT_SUCCESS(mux.initialize());
     SrsUniquePtr<SrsHttpConn> conn(new SrsHttpConn(&handler, &skt, &mux, "127.0.0.1", 8080));
-    conn->trd_ = new MockCoroutineForCycle();
+    MockCoroutineForCycle owner;
+    conn->setup_owner(&owner);
     HELPER_EXPECT_SUCCESS(conn->parser_->initialize(HTTP_REQUEST));
     HELPER_EXPECT_SUCCESS(conn->set_auth_enabled(false));
 
@@ -1649,10 +1638,10 @@ VOID TEST(HttpxConnTest, ConstructionReachesNoCollaborator)
     std::string before = _srs_context->get_id().c_str();
 
     MockProtocolReadWriter *io = new MockProtocolReadWriter();
-    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, io, NULL, "127.0.0.1", 8080, "", ""));
+    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(io, NULL, "127.0.0.1", 8080, "", ""));
 
     MockProtocolReadWriter *sio = new MockProtocolReadWriter();
-    SrsUniquePtr<SrsHttpxConn> connxs(new SrsHttpxConn(NULL, sio, NULL, "127.0.0.1", 8443, "/key.pem", "/cert.pem"));
+    SrsUniquePtr<SrsHttpxConn> connxs(new SrsHttpxConn(sio, NULL, "127.0.0.1", 8443, "/key.pem", "/cert.pem"));
 
     // GOAL: construction only captures dependencies, so a test can replace them before any work runs:
     // no client id is switched, and neither the TLS socket nor the HTTP connection exists yet.
@@ -1672,7 +1661,7 @@ VOID TEST(HttpxConnTest, AssembleSwitchesInjectedContextThenBuildsHttpConn)
     std::string before = _srs_context->get_id().c_str();
 
     MockProtocolReadWriter *io = new MockProtocolReadWriter();
-    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, io, NULL, "127.0.0.1", 8080, "", ""));
+    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(io, NULL, "127.0.0.1", 8080, "", ""));
 
     MockContextForRtmpConn context;
     context.id_ = SrsContextId().set_value("httpx-cid");
@@ -1700,7 +1689,7 @@ VOID TEST(HttpxConnTest, AssembleSwitchesInjectedContextThenBuildsHttpConn)
 VOID TEST(HttpxConnTest, AssembleBuildsHttpsConnOverTlsSocket)
 {
     MockProtocolReadWriter *io = new MockProtocolReadWriter();
-    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, io, NULL, "127.0.0.1", 8443, "/key.pem", "/cert.pem"));
+    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(io, NULL, "127.0.0.1", 8443, "/key.pem", "/cert.pem"));
 
     MockContextForRtmpConn context;
     context.id_ = SrsContextId().set_value("https-cid");
@@ -1732,17 +1721,16 @@ VOID TEST(HttpxConnTest, AssembleBuildsHttpConnUnderNewContext)
     std::string before = _srs_context->get_id().c_str();
 
     MockProtocolReadWriter *io = new MockProtocolReadWriter();
-    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, io, NULL, "127.0.0.1", 8080, "", ""));
+    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(io, NULL, "127.0.0.1", 8080, "", ""));
     connx->assemble();
 
     // GOAL: the owner switches to a new client id, then assembles its HTTP connection, so the
-    // connection's coroutine runs under that new id and its delta measures the owner's socket.
+    // connection has that new id and its delta measures the owner's socket.
     EXPECT_STRNE(before.c_str(), _srs_context->get_id().c_str());
 
     SrsHttpConn *conn = dynamic_cast<SrsHttpConn *>(connx->conn_);
     ASSERT_TRUE(conn != NULL);
-    ASSERT_TRUE(conn->trd_ != NULL);
-    EXPECT_EQ(0, conn->trd_->cid().compare(_srs_context->get_id()));
+    EXPECT_EQ(0, conn->get_id().compare(_srs_context->get_id()));
 
     SrsNetworkDelta *delta = dynamic_cast<SrsNetworkDelta *>(conn->delta_);
     EXPECT_TRUE(io == delta->in_);
@@ -1896,87 +1884,6 @@ void MockPithyPrintForIngester::reset()
 }
 
 // Mock ISrsResourceManager implementation for testing SrsHttpxConn
-MockResourceManagerForHttpxConn::MockResourceManagerForHttpxConn()
-{
-    remove_called_ = false;
-    removed_resource_ = NULL;
-}
-
-MockResourceManagerForHttpxConn::~MockResourceManagerForHttpxConn()
-{
-}
-
-srs_error_t MockResourceManagerForHttpxConn::start()
-{
-    return srs_success;
-}
-
-bool MockResourceManagerForHttpxConn::empty()
-{
-    return true;
-}
-
-size_t MockResourceManagerForHttpxConn::size()
-{
-    return 0;
-}
-
-void MockResourceManagerForHttpxConn::add(ISrsResource *conn, bool *exists)
-{
-}
-
-void MockResourceManagerForHttpxConn::add_with_id(const std::string &id, ISrsResource *conn)
-{
-}
-
-void MockResourceManagerForHttpxConn::add_with_fast_id(uint64_t id, ISrsResource *conn)
-{
-}
-
-void MockResourceManagerForHttpxConn::add_with_name(const std::string &name, ISrsResource *conn)
-{
-}
-
-ISrsResource *MockResourceManagerForHttpxConn::at(int index)
-{
-    return NULL;
-}
-
-ISrsResource *MockResourceManagerForHttpxConn::find_by_id(std::string id)
-{
-    return NULL;
-}
-
-ISrsResource *MockResourceManagerForHttpxConn::find_by_fast_id(uint64_t id)
-{
-    return NULL;
-}
-
-ISrsResource *MockResourceManagerForHttpxConn::find_by_name(std::string name)
-{
-    return NULL;
-}
-
-void MockResourceManagerForHttpxConn::remove(ISrsResource *c)
-{
-    remove_called_ = true;
-    removed_resource_ = c;
-}
-
-void MockResourceManagerForHttpxConn::subscribe(ISrsDisposingHandler *h)
-{
-}
-
-void MockResourceManagerForHttpxConn::unsubscribe(ISrsDisposingHandler *h)
-{
-}
-
-void MockResourceManagerForHttpxConn::reset()
-{
-    remove_called_ = false;
-    removed_resource_ = NULL;
-}
-
 // Mock ISrsStatistic implementation for testing SrsHttpxConn
 MockStatisticForHttpxConn::MockStatisticForHttpxConn()
 {
@@ -2155,9 +2062,8 @@ ISrsKbpsDelta *MockHttpConnForHttpxConn::delta()
     return delta_;
 }
 
-srs_error_t MockHttpConnForHttpxConn::start()
+void MockHttpConnForHttpxConn::setup_owner(ISrsInterruptable *owner_coroutine)
 {
-    return srs_success;
 }
 
 srs_error_t MockHttpConnForHttpxConn::cycle()
@@ -2212,7 +2118,7 @@ VOID TEST(HttpxConnTest, OnHttpMessageClosesConnectionAndMarksHttps)
 
     // Plain HTTP: the connection is short-term, and the schema stays http.
     if (true) {
-        SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, NULL, NULL, "127.0.0.1", 8080, "", ""));
+        SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, NULL, "127.0.0.1", 8080, "", ""));
 
         SrsHttpMessage msg;
         MockResponseWriter w;
@@ -2225,7 +2131,7 @@ VOID TEST(HttpxConnTest, OnHttpMessageClosesConnectionAndMarksHttps)
 
     // HTTPS: the parsed message is marked as https, so handlers build https URLs for it.
     if (true) {
-        SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, NULL, NULL, "127.0.0.1", 8443, "/key.pem", "/cert.pem"));
+        SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, NULL, "127.0.0.1", 8443, "/key.pem", "/cert.pem"));
 
         // The connection owns and frees its TLS socket.
         connx->ssl_ = new MockSslConnection();
@@ -2239,14 +2145,13 @@ VOID TEST(HttpxConnTest, OnHttpMessageClosesConnectionAndMarksHttps)
     }
 }
 
-VOID TEST(HttpxConnTest, OnConnDoneRemovesItselfAndSwallowsTimeout)
+VOID TEST(HttpxConnTest, OnConnDoneSwallowsTimeout)
 {
     srs_error_t err;
 
-    MockResourceManagerForHttpxConn manager;
     MockStatisticForHttpxConn stat;
 
-    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(&manager, NULL, NULL, "127.0.0.1", 8080, "", ""));
+    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, NULL, "127.0.0.1", 8080, "", ""));
     connx->stat_ = &stat;
 
     // The connection owns and frees its HTTP connection.
@@ -2256,10 +2161,6 @@ VOID TEST(HttpxConnTest, OnConnDoneRemovesItselfAndSwallowsTimeout)
     // An HTTP API client may send nothing before the timeout, which is a normal end, not an error.
     err = connx->on_conn_done(srs_error_new(ERROR_SOCKET_TIMEOUT, "timeout"));
     HELPER_EXPECT_SUCCESS(err);
-
-    // The owner, not the HTTP connection, is the resource the manager holds, so it removes itself.
-    EXPECT_TRUE(manager.remove_called_);
-    EXPECT_TRUE(connx.get() == manager.removed_resource_);
 
     // Without stat enabled, as for an HTTP API client, no statistic is touched.
     EXPECT_FALSE(stat.on_disconnect_called_);
@@ -2272,10 +2173,9 @@ VOID TEST(HttpxConnTest, OnConnDoneStatsStreamingClientAndKeepsError)
 {
     srs_error_t err;
 
-    MockResourceManagerForHttpxConn manager;
     MockStatisticForHttpxConn stat;
 
-    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(&manager, NULL, NULL, "127.0.0.1", 8080, "", ""));
+    SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, NULL, "127.0.0.1", 8080, "", ""));
     connx->stat_ = &stat;
 
     MockHttpConnForHttpxConn *conn = new MockHttpConnForHttpxConn();
@@ -2299,9 +2199,6 @@ VOID TEST(HttpxConnTest, OnConnDoneStatsStreamingClientAndKeepsError)
     EXPECT_TRUE(stat.kbps_add_delta_called_);
     EXPECT_STREQ(conn->context_id_.c_str(), stat.kbps_id_.c_str());
     EXPECT_TRUE(&delta == stat.kbps_delta_);
-
-    EXPECT_TRUE(manager.remove_called_);
-    EXPECT_TRUE(connx.get() == manager.removed_resource_);
 
     connx->stat_ = NULL;
 }
@@ -2328,7 +2225,7 @@ bool MockAppConfigForHttpxConnCors::get_http_stream_crossdomain()
 
 // A connection of an HTTP API listener answers CORS by the API's crossdomain, and a connection of
 // the HTTP server's listener by the server's, whichever of the two is on.
-VOID TEST(HttpxConnTest, StartTakesCrossdomainOfItsListener)
+VOID TEST(HttpxConnTest, OnStartTakesCrossdomainOfItsListener)
 {
     srs_error_t err;
 
@@ -2340,7 +2237,7 @@ VOID TEST(HttpxConnTest, StartTakesCrossdomainOfItsListener)
         config.http_api_crossdomain_ = api_on;
         config.http_stream_crossdomain_ = !api_on;
 
-        SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, NULL, NULL, "127.0.0.1", 8080, "", ""));
+        SrsUniquePtr<SrsHttpxConn> connx(new SrsHttpxConn(NULL, NULL, "127.0.0.1", 8080, "", ""));
         connx->config_ = &config;
         if (api_listener) {
             connx->set_api_listener(true);
@@ -2349,7 +2246,7 @@ VOID TEST(HttpxConnTest, StartTakesCrossdomainOfItsListener)
         MockHttpConnForHttpxConn *conn = new MockHttpConnForHttpxConn();
         connx->conn_ = conn;
 
-        HELPER_EXPECT_SUCCESS(connx->start());
+        HELPER_EXPECT_SUCCESS(connx->on_start());
 
         bool want = api_listener ? api_on : !api_on;
         EXPECT_TRUE(conn->crossdomain_set_);
