@@ -1668,6 +1668,28 @@ public:
         return consumer->queue_.size() >= 1000;
     }
 
+    bool block_sender_until_timeout()
+    {
+        SrsRtspConsumer *consumer = source_->consumers_.at(0);
+        for (int i = 0; i < 100; i++) {
+            if (!block_sender()) {
+                return false;
+            }
+
+            size_t queued = consumer->queue_.size();
+            srs_usleep(300 * SRS_UTIME_MILLISECONDS);
+            if (consumer->queue_.size() == queued) {
+                return true;
+            }
+
+            for (int j = 0; j < 1000; j++) {
+                srs_error_t err = publish(2001, SrsFrameTypeVideo);
+                srs_freep(err);
+            }
+        }
+        return false;
+    }
+
     void reset_client()
     {
         struct linger opt;
@@ -1722,6 +1744,39 @@ VOID TEST(ServerRtspPlayerTest, PlayerStopsReadingAndSendsRequest_ConnectionClos
     HELPER_ASSERT_SUCCESS(player.send("GET_PARAMETER", player.url_, ""));
     EXPECT_TRUE(player.wait_server_closed(3 * SRS_UTIME_SECONDS));
     EXPECT_FALSE(player.source_->has_players());
+}
+
+VOID TEST(ServerRtspPlayerTest, KickSlowPlayerWaitingForAnswer_ConnectionClosed)
+{
+    srs_error_t err;
+
+    RtspPlayerForAi36 player;
+    HELPER_ASSERT_SUCCESS(player.connect());
+    HELPER_ASSERT_SUCCESS(player.play_video());
+    ASSERT_TRUE(player.block_sender_until_timeout());
+
+    SrsTcpConnection *conn = dynamic_cast<SrsTcpConnection *>(player.conn_->skt_);
+    ASSERT_TRUE(conn != NULL);
+    ISrsProtocolReadWriter *skt = conn->skt_;
+
+    bool waiting = false;
+    for (int i = 0; i < 100 && !waiting; i++) {
+        int64_t received = skt->get_recv_bytes();
+        int64_t sent = skt->get_send_bytes();
+        HELPER_ASSERT_SUCCESS(player.send("GET_PARAMETER", player.url_, ""));
+        srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+        waiting = skt->get_recv_bytes() > received && skt->get_send_bytes() == sent;
+    }
+    ASSERT_TRUE(waiting);
+
+    string id = player.conn_->get_id().c_str();
+    SrsStatisticClient *client = _srs_stat->find_client(id);
+    ASSERT_TRUE(client != NULL);
+    client->conn_->expire();
+
+    EXPECT_TRUE(player.wait_server_closed(3 * SRS_UTIME_SECONDS));
+    EXPECT_FALSE(player.source_->has_players());
+    EXPECT_TRUE(_srs_stat->find_client(id) == NULL);
 }
 
 VOID TEST(ServerRtspPlayerTest, SlowPlayerGoneAfterRequest_OnStopDelivered)

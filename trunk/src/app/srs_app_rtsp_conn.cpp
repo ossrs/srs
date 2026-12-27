@@ -756,9 +756,16 @@ srs_error_t SrsRtspConnection::on_rtsp_request(SrsRtspRequest *req_raw)
 
 srs_error_t SrsRtspConnection::send_response(SrsRtspResponse *res)
 {
-    SrsLocker(&write_lock_);
+    srs_error_t err = srs_success;
 
-    return rtsp_->send_message(res);
+    if (srs_mutex_lock(write_lock_) != 0) {
+        return srs_error_new(ERROR_THREAD_INTERRUPED, "wait for write lock");
+    }
+
+    err = rtsp_->send_message(res);
+    srs_mutex_unlock(write_lock_);
+
+    return err;
 }
 
 srs_error_t SrsRtspConnection::do_describe(SrsRtspRequest *req, std::string &sdp)
