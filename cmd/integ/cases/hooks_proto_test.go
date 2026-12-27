@@ -344,6 +344,33 @@ func hooksSrt(t *testing.T) {
 	})
 }
 
+func TestTimer_Hooks_SlowSrtPublish(t *testing.T) {
+	t.Parallel()
+	srs := server.Group(t, server.WithSRT(server.Config{
+		Listeners: []server.Listener{server.HTTPAPI},
+		Hooks:     true,
+		HookURLs:  map[string][]string{"on_publish": {"/hooks", "/more"}},
+	}, server.SRTOptions{NoToRTMP: true}))
+
+	check.Case(t, "PlayAfterPublish", check.Timer, func(c *check.C) {
+		stream := streamName(c)
+		srs.Hooks.Script(hookOfStream("on_publish", stream), mock.OK().After(slowHook))
+
+		pub := dialSRT(c, srs, srt.Options{StreamID: srtID("live/"+stream, "publish")})
+		start := time.Now()
+		streamID := waitHook(c, srs, "on_publish", stream).Field("stream_id")
+		c.Check(until(2*slowHook+check.Scaled(time.Second), func() bool {
+			return object(c, apiStreamOf(c, srs, streamID), "publish")["active"] == true
+		}), "the stream is not published after the slow on_publish")
+		waited := time.Since(start)
+		c.Check(waited >= 2*slowHook, "published after %v, want it after both hooks, %v", waited, 2*slowHook)
+
+		play := srtPlayer(c, srs, srt.Options{StreamID: srtID("live/"+stream, "request")}, stream)
+		sendSRTThrough(c, srs, pub, media.H264HighAACTS, time.Second)
+		checkSRTPlayed(c, srtAnalyze(c, play))
+	})
+}
+
 // srtReadSome reads one message of a player, for at most 300ms, and returns
 // its size. SRS keeps no GOP for SRT, so it is media from where it joins.
 func srtReadSome(c *check.C, conn *srt.Conn) int {

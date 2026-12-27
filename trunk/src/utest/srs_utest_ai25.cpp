@@ -1574,7 +1574,7 @@ VOID TEST(HookRejectionTest, SrtRejectedViewerIsRefusedWithoutStatusChannel)
     srs_error_t err = srs_success;
 
     srs_srt_t dummy_fd = 1;
-    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(NULL, dummy_fd, "192.168.1.100", 9000));
+    SrsUniquePtr<SrsMpegtsSrtConn> conn(new SrsMpegtsSrtConn(dummy_fd, "192.168.1.100", 9000));
     conn->assemble();
 
     // Enable the on_play hook for this vhost.

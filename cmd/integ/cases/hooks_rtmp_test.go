@@ -346,7 +346,7 @@ func hooksRtmp(t *testing.T) {
 
 // SRS drops a source nobody uses 3s to 6s after it was created, and gives up
 // on a hook URL after 5s, so only two slow URLs outlast the drop for sure.
-const slowPlayHook = 3500 * time.Millisecond
+const slowHook = 3500 * time.Millisecond
 
 func TestTimer_Hooks_SlowPlay(t *testing.T) {
 	t.Parallel()
@@ -359,9 +359,9 @@ func TestTimer_Hooks_SlowPlay(t *testing.T) {
 	check.Case(t, "PlayBeforePublish", check.Timer, func(c *check.C) {
 		stream := streamName(c)
 		url := rtmpURL(srs, "live/"+stream)
-		srs.Hooks.Script(hookOfStream("on_play", stream), mock.OK().After(slowPlayHook))
+		srs.Hooks.Script(hookOfStream("on_play", stream), mock.OK().After(slowHook))
 
-		timeout := 2*slowPlayHook + check.Scaled(time.Second)
+		timeout := 2*slowHook + check.Scaled(time.Second)
 		player := dialRTMP(c, url, &rtmp.Options{Timeout: timeout})
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
@@ -369,7 +369,7 @@ func TestTimer_Hooks_SlowPlay(t *testing.T) {
 		_, err := player.Play(ctx)
 		c.Must(err, "play")
 		waited := time.Since(start)
-		c.Check(waited >= 2*slowPlayHook, "play started after %v, want it after both hooks, %v", waited, 2*slowPlayHook)
+		c.Check(waited >= 2*slowHook, "play started after %v, want it after both hooks, %v", waited, 2*slowHook)
 
 		startPublisher(c, url, media.Path(c, media.H264HighAAC), 0)
 
