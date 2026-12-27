@@ -40,10 +40,13 @@ class SrsRtspConsumer
 SRS_DECLARE_PRIVATE: // clang-format on
     // The source holds this consumer, so this is a raw pointer to the source.
     SrsRtspSource *source_;
+    ISrsClock *clk_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     std::vector<SrsRtpPacket *> queue_;
+    std::vector<srs_utime_t> queued_at_;
+    srs_utime_t max_queue_size_;
     bool should_update_source_id_;
     srs_cond_t mw_wait_;
     bool mw_waiting_;
@@ -59,11 +62,15 @@ public:
 
 public:
     virtual void update_source_id();
-    // The sender drops packets, not this queue.
+    void set_queue_size(srs_utime_t queue_size);
     srs_error_t enqueue(SrsRtpPacket *pkt);
     // One packet at a time, since the queue holds few packets.
     virtual srs_error_t dump_packet(SrsRtpPacket **ppkt);
     virtual void wait(int nb_msgs);
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    void shrink();
 
 public:
     void set_handler(ISrsRtcSourceChangeCallback *h) { handler_ = h; }
@@ -121,6 +128,7 @@ class SrsRtspSource : public ISrsRtpTarget
 {
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
+    ISrsAppConfig *config_;
     ISrsStatistic *stat_;
     ISrsCircuitBreaker *circuit_breaker_;
     ISrsClock *clk_;

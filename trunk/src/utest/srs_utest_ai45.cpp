@@ -3391,6 +3391,8 @@ public:
     bool closed_;
     int nb_writes_;
     int fail_from_write_;
+    int full_at_write_;
+    srs_cond_t writable_;
 
 public:
     RtspConnUtestIO()
@@ -3399,10 +3401,13 @@ public:
         closed_ = false;
         nb_writes_ = 0;
         fail_from_write_ = 0;
+        full_at_write_ = 0;
+        writable_ = srs_cond_new();
     }
     virtual ~RtspConnUtestIO()
     {
         srs_cond_destroy(readable_);
+        srs_cond_destroy(writable_);
     }
 
 public:
@@ -3438,7 +3443,22 @@ public:
         if (fail_from_write_ && nb_writes_ >= fail_from_write_) {
             return srs_error_new(ERROR_SOCKET_WRITE, "connection reset by peer");
         }
-        return MockBufferIO::write(buf, size, nwrite);
+        if (nb_writes_ != full_at_write_) {
+            return MockBufferIO::write(buf, size, nwrite);
+        }
+
+        srs_error_t err = srs_success;
+        size_t sent = size / 2;
+        if ((err = MockBufferIO::write(buf, sent, NULL)) != srs_success) {
+            return srs_error_wrap(err, "write");
+        }
+        if (srs_cond_wait(writable_) != 0) {
+            return srs_error_new(ERROR_SOCKET_WRITE, "write interrupted");
+        }
+        if (nwrite) {
+            *nwrite = size;
+        }
+        return MockBufferIO::write((char *)buf + sent, size - sent, NULL);
     }
 };
 
@@ -3780,9 +3800,9 @@ VOID TEST(AppRtspConnTest, ClientGoneAtEachAnswer_ConnectionEnds)
 }
 
 // The player is gone while it plays: the write of a frame's 4-byte interleaved header fails, or the header is sent and
-// the write of its packet fails, as a peer that resets between the two sends. The player drops the frame, and the
-// connection ends at its next read, with on_stop, the client out of the statistic and the player off the stream.
-VOID TEST(AppRtspConnTest, PlayerGoneWhilePlaying_FrameDroppedAndConnectionEnds)
+// the write of its packet fails, as a peer that resets between the two sends. The player sends nothing more, and the
+// connection ends, with on_stop, the client out of the statistic and the player off the stream.
+VOID TEST(AppRtspConnTest, PlayerGoneWhilePlaying_ConnectionEnds)
 {
     srs_error_t err;
 
@@ -3800,23 +3820,49 @@ VOID TEST(AppRtspConnTest, PlayerGoneWhilePlaying_FrameDroppedAndConnectionEnds)
         ASSERT_STREQ("200,200,200", c.got().c_str());
 
         // The three answers are the first three writes; the first frame's header is the fourth, its packet the fifth.
-        // The player tries the next frame too, whose header fails.
         c.io_->fail_from_write_ = 4 + i;
         HELPER_EXPECT_SUCCESS(c.publish(false, 100));
         HELPER_EXPECT_SUCCESS(c.publish(false, 101));
-        for (int j = 0; j < 2000 && c.io_->nb_writes_ < 5 + i; j++) {
-            srs_usleep(1 * SRS_UTIME_MILLISECONDS);
-        }
-        EXPECT_EQ(5 + i, c.io_->nb_writes_) << i;
-        EXPECT_STREQ(gots[i], c.got().c_str()) << i;
-        EXPECT_FALSE(c.done_) << i;
-
-        c.io_->client_closes();
         c.wait_done();
         ASSERT_TRUE(c.done_) << i;
+        EXPECT_EQ(4 + i, c.io_->nb_writes_) << i;
+        EXPECT_STREQ(gots[i], c.got().c_str()) << i;
         EXPECT_STREQ("on_play,on_stop", c.hooks_.called().c_str()) << i;
         EXPECT_TRUE(c.stat_client() == NULL) << i;
         EXPECT_TRUE(c.source_->consumers_.empty()) << i;
+    }
+}
+
+VOID TEST(AppRtspConnTest, RequestWhileFrameIsHalfSent_AnsweredAfterFrame)
+{
+    srs_error_t err;
+
+    const char *methods[] = {"GET_PARAMETER", "OPTIONS", "DESCRIBE", "SETUP", "PLAY", "TEARDOWN"};
+    const char *answers[] = {"501", "200", "455", "455", "200", "200"};
+    for (int i = 0; i < 6; i++) {
+        RtspConnUtestClient c;
+        HELPER_ASSERT_SUCCESS(c.open("vhost __defaultVhost__ { }", string("rtsp-utest-half-sent-") + methods[i]));
+        HELPER_ASSERT_SUCCESS(c.start());
+
+        c.request("DESCRIBE");
+        c.setup_tcp(1, 0);
+        c.request("PLAY");
+        c.wait_got("200,200,200");
+        c.wait_playing();
+        ASSERT_STREQ("200,200,200", c.got().c_str()) << methods[i];
+
+        c.io_->full_at_write_ = 5;
+        HELPER_EXPECT_SUCCESS(c.publish(false, 100));
+        c.wait_got("200,200,200,cut");
+        c.request(methods[i]);
+        srs_usleep(5 * SRS_UTIME_MILLISECONDS);
+        EXPECT_STREQ("200,200,200,cut", c.got().c_str()) << methods[i];
+        EXPECT_EQ(5, c.io_->nb_writes_) << methods[i];
+
+        srs_cond_signal(c.io_->writable_);
+        std::string expect = std::string("200,200,200,\$0,") + answers[i];
+        c.wait_got(expect);
+        EXPECT_STREQ(expect.c_str(), c.got().c_str()) << methods[i];
     }
 }
 

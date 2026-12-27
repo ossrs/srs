@@ -299,12 +299,12 @@ public:
     virtual srs_error_t writev(const iovec *iov, int iov_size, ssize_t *nwrite);
 };
 
-// Mock ISrsProtocolReadWriter whose write yields while hold_ is set, as a real socket does when the
+// Mock ISrsProtocolReadWriter whose write yields for hold_ms_, once, as a real socket does when the
 // client stops reading and the send buffer is full, so another coroutine runs in the middle of a send.
 class MockBlockingSocketForRtspConn : public MockSocketForRtspConn
 {
 public:
-    bool hold_;
+    int hold_ms_;
     int write_count_;
     std::vector<int> channels_;
 

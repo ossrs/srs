@@ -29,6 +29,7 @@ extern SrsPps *_srs_pps_aloss2;
 static const int kVideoSamplerate = 90000;
 
 #define SRS_RTSP_SOURCE_CLEANUP (3 * SRS_UTIME_SECONDS)
+#define SRS_RTSP_SLOW_PLAYER_WAIT (100 * SRS_UTIME_MILLISECONDS)
 
 SrsRtspConsumer::SrsRtspConsumer(SrsRtspSource *s)
 {
@@ -39,6 +40,9 @@ SrsRtspConsumer::SrsRtspConsumer(SrsRtspSource *s)
     mw_wait_ = srs_cond_new();
     mw_min_msgs_ = 0;
     mw_waiting_ = false;
+    max_queue_size_ = 0;
+
+    clk_ = _srs_clock;
 }
 
 SrsRtspConsumer::~SrsRtspConsumer()
@@ -52,6 +56,8 @@ SrsRtspConsumer::~SrsRtspConsumer()
     }
 
     srs_cond_destroy(mw_wait_);
+
+    clk_ = NULL;
 }
 
 void SrsRtspConsumer::update_source_id()
@@ -59,11 +65,28 @@ void SrsRtspConsumer::update_source_id()
     should_update_source_id_ = true;
 }
 
+void SrsRtspConsumer::set_queue_size(srs_utime_t queue_size)
+{
+    max_queue_size_ = queue_size;
+}
+
 srs_error_t SrsRtspConsumer::enqueue(SrsRtpPacket *pkt)
 {
     srs_error_t err = srs_success;
 
+    srs_utime_t now = clk_->now();
     queue_.push_back(pkt);
+    queued_at_.push_back(now);
+
+    SrsRtpPacket *first = queue_.front();
+    srs_utime_t media = (pkt->get_avsync_time() - first->get_avsync_time()) * SRS_UTIME_MILLISECONDS;
+    srs_utime_t waited = now - queued_at_.front();
+
+    bool waited_too_long = waited > max_queue_size_;
+    bool too_much_media = media > max_queue_size_ && waited >= SRS_RTSP_SLOW_PLAYER_WAIT;
+    if (max_queue_size_ > 0 && (waited_too_long || too_much_media)) {
+        shrink();
+    }
 
     if (mw_waiting_) {
         if ((int)queue_.size() > mw_min_msgs_) {
@@ -84,6 +107,7 @@ srs_error_t SrsRtspConsumer::dump_packet(SrsRtpPacket **ppkt)
     if (!queue_.empty()) {
         *ppkt = queue_.front();
         queue_.erase(queue_.begin());
+        queued_at_.erase(queued_at_.begin());
     }
 
     return err;
@@ -100,6 +124,33 @@ void SrsRtspConsumer::wait(int nb_msgs)
     mw_waiting_ = true;
 
     srs_cond_wait(mw_wait_);
+}
+
+void SrsRtspConsumer::shrink()
+{
+    SrsRtcTrackDescription *video = source_->video_desc();
+    SrsVideoCodecId codec = video ? (SrsVideoCodecId)video->media_->codec(true) : SrsVideoCodecIdForbidden;
+
+    int size = (int)queue_.size();
+    int keyframe = 0;
+    SrsRtpPacket *first = queue_.front();
+    for (int i = 1; i < size; i++) {
+        SrsRtpPacket *pkt = queue_.at(i);
+        if (pkt->is_keyframe(codec) && pkt->header_.get_timestamp() != first->header_.get_timestamp()) {
+            keyframe = i;
+            first = pkt;
+        }
+    }
+
+    int removed = keyframe ? keyframe : size;
+    for (int i = 0; i < removed; i++) {
+        SrsRtpPacket *pkt = queue_.at(i);
+        srs_freep(pkt);
+    }
+    queue_.erase(queue_.begin(), queue_.begin() + removed);
+    queued_at_.erase(queued_at_.begin(), queued_at_.begin() + removed);
+
+    srs_trace("RTSP: shrinking, size=%d, removed=%d, max=%dms", (int)queue_.size(), removed, srsu2msi(max_queue_size_));
 }
 
 void SrsRtspConsumer::on_stream_change(SrsRtcSourceDescription *desc)
@@ -252,6 +303,7 @@ SrsRtspSource::SrsRtspSource()
 
     stream_die_at_ = 0;
 
+    config_ = _srs_config;
     stat_ = _srs_stat;
     circuit_breaker_ = _srs_circuit_breaker;
     clk_ = _srs_clock;
@@ -278,6 +330,7 @@ SrsRtspSource::~SrsRtspSource()
         cid = pre_source_id_;
     srs_trace("free rtc source id=[%s]", cid.c_str());
 
+    config_ = NULL;
     stat_ = NULL;
     circuit_breaker_ = NULL;
     clk_ = NULL;
@@ -389,7 +442,10 @@ srs_error_t SrsRtspSource::consumer_dumps(SrsRtspConsumer *consumer, bool ds, bo
 {
     srs_error_t err = srs_success;
 
-    srs_trace("create rtsp consumer, no gop cache");
+    srs_utime_t queue_size = config_->get_queue_length(req_->vhost_);
+    consumer->set_queue_size(queue_size);
+
+    srs_trace("create rtsp consumer, no gop cache, queue_size=%dms", srsu2msi(queue_size));
 
     return err;
 }
@@ -741,6 +797,7 @@ srs_error_t SrsRtspRtpBuilder::on_audio(SrsMediaPacket *msg)
     } else {
         return srs_error_new(ERROR_NOT_IMPLEMENTED, "codec %d not implemented", acodec);
     }
+    pkt->set_avsync_time(msg->timestamp_);
 
     if ((err = rtp_target_->on_rtp(pkt.get())) != srs_success) {
         return srs_error_wrap(err, "consume audio packet");
@@ -856,6 +913,7 @@ srs_error_t SrsRtspRtpBuilder::on_video(SrsMediaPacket *msg)
         if ((err = package_stap_a(msg, pkt.get())) != srs_success) {
             return srs_error_wrap(err, "package stap-a");
         }
+        pkt->set_avsync_time(msg->timestamp_);
 
         // No STAP when the sequence header has no parameter sets, which the key frame then carries in band.
         if (pkt->payload() && (err = rtp_target_->on_rtp(pkt.get())) != srs_success) {
@@ -882,6 +940,11 @@ srs_error_t SrsRtspRtpBuilder::on_video(SrsMediaPacket *msg)
 
     if (!pkts.empty()) {
         pkts.back()->header_.set_marker(true);
+    }
+
+    for (int i = 0; i < (int)pkts.size(); i++) {
+        SrsRtpPacket *pkt = pkts[i];
+        pkt->set_avsync_time(msg->timestamp_);
     }
 
     return consume_packets(pkts);
