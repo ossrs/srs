@@ -74,6 +74,18 @@ static ISrsResource *srs_create_executor(ISrsResourceManager *manager, T *conn)
     return executor;
 }
 
+static ISrsResource *srs_create_executor(ISrsResourceManager *manager, SrsRtcTcpConn *conn)
+{
+    conn->assemble();
+
+    SrsSharedResource<ISrsRtcTcpConn> *wrapper = new SrsSharedResource<ISrsRtcTcpConn>(conn);
+    SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(manager, wrapper, conn, conn);
+    executor->assemble();
+    conn->setup_owner(wrapper, executor, executor);
+
+    return executor;
+}
+
 SrsServer *_srs_server = NULL;
 
 SrsAsyncCallWorker *_srs_dvr_async = NULL;
@@ -1510,13 +1522,7 @@ srs_error_t SrsServer::do_on_tcp_client(ISrsListener *listener, srs_netfd_t &stf
         resource = srs_create_executor(conn_manager_, conn);
     } else if (listener == webrtc_listener_) {
         SrsRtcTcpConn *conn = new SrsRtcTcpConn(new SrsTcpConnection(stfd2), ip, port);
-        conn->assemble();
-
-        SrsSharedResource<ISrsRtcTcpConn> *wrapper = new SrsSharedResource<ISrsRtcTcpConn>(conn);
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, wrapper, conn, conn);
-        executor->assemble();
-        conn->setup_owner(wrapper, executor, executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
 #ifdef SRS_RTSP
     } else if (listener == rtsp_listener_) {
         SrsRtspConnection *conn = new SrsRtspConnection(new SrsTcpConnection(stfd2), ip, port);
@@ -1566,13 +1572,7 @@ srs_error_t SrsServer::on_peeked_client(ISrsListener *listener, srs_netfd_t stfd
     ISrsResource *resource = NULL;
     if (nn == 10 && b[0] == 0 && b[2] == 0 && b[3] == 1 && b[1] - b[5] == 20 && b[6] == 0x21 && b[7] == 0x12 && b[8] == 0xa4 && b[9] == 0x42) {
         SrsRtcTcpConn *conn = new SrsRtcTcpConn(io, ip, port);
-        conn->assemble();
-
-        SrsSharedResource<ISrsRtcTcpConn> *wrapper = new SrsSharedResource<ISrsRtcTcpConn>(conn);
-        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, wrapper, conn, conn);
-        executor->assemble();
-        conn->setup_owner(wrapper, executor, executor);
-        resource = executor;
+        resource = srs_create_executor(conn_manager_, conn);
     } else {
         string key = listener == https_listener_ ? config_->get_https_stream_ssl_key() : "";
         string cert = listener == https_listener_ ? config_->get_https_stream_ssl_cert() : "";
