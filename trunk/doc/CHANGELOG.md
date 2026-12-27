@@ -7,6 +7,7 @@ The changelog for SRS.
 <a name="v8-changes"></a>
 
 ## SRS 8.0 Changelog
+* v8.0, 2026-12-27, Merge [#4844](https://github.com/ossrs/srs/pull/4844): SRT: Run the connection in an executor. v8.0.95 (#4844)
 * v8.0, 2026-12-26, Merge [#4843](https://github.com/ossrs/srs/pull/4843): RTSP: Limit slow players, fix mixed answers. v8.0.94 (#4843)
 * v8.0, 2026-12-26, Merge [#4841](https://github.com/ossrs/srs/pull/4841): Proxy: Fix SRT handshake crash. v8.0.93 (#4841)
 * v8.0, 2026-12-26, Merge [#4839](https://github.com/ossrs/srs/pull/4839): RTSP, HTTP: Run the connection in an executor. v8.0.92 (#4839)

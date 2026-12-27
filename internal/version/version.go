@@ -14,7 +14,7 @@ func VersionMinor() int {
 }
 
 func VersionRevision() int {
-	return 94
+	return 95
 }
 
 func Version() string {
