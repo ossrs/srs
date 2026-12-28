@@ -4193,8 +4193,6 @@ VOID TEST(KernelRtcRtpTest, HeaderExtensionsTwoByteProfileSkipped)
 // level, returns an error rather than a value.
 VOID TEST(KernelRtcRtpTest, HeaderExtensionsMissingValuesReturnError)
 {
-    srs_error_t err = srs_success;
-
     SrsRtpHeader h;
     uint16_t twcc_sn = 0;
     EXPECT_TRUE(h.get_twcc_sequence_number(twcc_sn) != srs_success);

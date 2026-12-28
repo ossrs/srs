@@ -51,8 +51,9 @@ USER_DIR = .
 # C++ compiler
 CXX = ${SRS_TOOL_CXX}
 
-# Flags passed to the preprocessor.
-CPPFLAGS += -I\$(GTEST_DIR)/include
+# Flags passed to the preprocessor. Googletest is a system header so its
+# templates do not emit warnings in SRS test code.
+CPPFLAGS += -isystem \$(GTEST_DIR)/include
 
 # Flags passed to the C++ compiler.
 CXXFLAGS += ${CXXFLAGS} ${UTEST_EXTRA_DEFINES}

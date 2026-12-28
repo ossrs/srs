@@ -1918,7 +1918,7 @@ srs_error_t SrsInotifyWorker::cycle()
         for (char *ptr = buf; ptr < buf + nn; ptr += sizeof(inotify_event) + ie->len) {
             ie = (inotify_event *)ptr;
 
-            if (!ie->len || !ie->name) {
+            if (!ie->len) {
                 continue;
             }
 

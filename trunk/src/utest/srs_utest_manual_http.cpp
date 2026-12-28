@@ -2829,11 +2829,11 @@ VOID TEST(ProtocolHTTPTest, QueryEscape)
             {"1%41%42%43", "1ABC", srs_success},
             {"%4a", "J", srs_success},
             {"%6F", "o", srs_success},
-            {"%" /* not enough characters after %*/, "", srs_error_new(ERROR_HTTP_URL_UNESCAPE, "%")},
-            {"%a" /* not enough characters after % */, "", srs_error_new(ERROR_HTTP_URL_UNESCAPE, "%a")},
-            {"%1" /* not enough characters after % */, "", srs_error_new(ERROR_HTTP_URL_UNESCAPE, "%1")},
-            {"123%45%6" /* not enough characters after % */, "", srs_error_new(ERROR_HTTP_URL_UNESCAPE, "%6")},
-            {"%zzzzz" /* invalid hex digits */, "", srs_error_new(ERROR_HTTP_URL_UNESCAPE, "%zz")},
+            {"%" /* not enough characters after %*/, "", srs_error_new(ERROR_HTTP_URL_UNESCAPE, "%s", "%")},
+            {"%a" /* not enough characters after % */, "", srs_error_new(ERROR_HTTP_URL_UNESCAPE, "%s", "%a")},
+            {"%1" /* not enough characters after % */, "", srs_error_new(ERROR_HTTP_URL_UNESCAPE, "%s", "%1")},
+            {"123%45%6" /* not enough characters after % */, "", srs_error_new(ERROR_HTTP_URL_UNESCAPE, "%s", "%6")},
+            {"%zzzzz" /* invalid hex digits */, "", srs_error_new(ERROR_HTTP_URL_UNESCAPE, "%s", "%zz")},
             {"a+b", "a b", srs_success},
             {"a%20b", "a b", srs_success}};
 

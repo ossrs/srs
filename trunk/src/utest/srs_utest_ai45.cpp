@@ -3824,7 +3824,7 @@ VOID TEST(AppRtspConnTest, RequestWhileFrameIsHalfSent_AnsweredAfterFrame)
         EXPECT_EQ(5, c.io_->nb_writes_) << methods[i];
 
         srs_cond_signal(c.io_->writable_);
-        std::string expect = std::string("200,200,200,\$0,") + answers[i];
+        std::string expect = std::string("200,200,200,$0,") + answers[i];
         c.wait_got(expect);
         EXPECT_STREQ(expect.c_str(), c.got().c_str()) << methods[i];
     }

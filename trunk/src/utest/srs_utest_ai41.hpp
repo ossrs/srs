@@ -293,7 +293,7 @@ public:
 
 // The chunks of one RTMP message as a peer sends them at the default chunk size of 128: a fmt=0
 // header on chunk stream cid, then a 1-byte fmt=3 header before each further 128 bytes.
-static std::string rtmp_stack_chunks(int cid, uint8_t type, uint32_t stream_id, const std::string &payload)
+inline std::string rtmp_stack_chunks(int cid, uint8_t type, uint32_t stream_id, const std::string &payload)
 {
     int size = (int)payload.size();
 

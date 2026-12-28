@@ -14,6 +14,7 @@
 
 #ifdef SRS_RTSP
 #include <srs_app_rtsp_conn.hpp>
+#include <srs_app_rtsp_source.hpp>
 #endif
 #include <srs_app_stream_bridge.hpp>
 #include <srs_protocol_rtmp_stack.hpp>
@@ -119,11 +120,8 @@ public:
 };
 
 #ifdef SRS_RTSP
-// Forward declaration
-class SrsRtspConsumer;
-
 // Mock RTSP source for testing SrsRtspConsumer
-class MockRtspSource
+class MockRtspSource : public SrsRtspSource
 {
 public:
     int on_consumer_destroy_count_;
@@ -131,7 +129,7 @@ public:
 public:
     MockRtspSource();
     virtual ~MockRtspSource();
-    void on_consumer_destroy(SrsRtspConsumer *consumer);
+    virtual void on_consumer_destroy(SrsRtspConsumer *consumer);
     void reset();
 };
 
