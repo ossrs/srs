@@ -319,11 +319,9 @@ SRS_DECLARE_PRIVATE: // clang-format on
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    // A raw pointer, not a shared one, because the session refers to this object.
+    // A raw pointer, not a shared one, because the session refers to this object. The session clears it by interrupt()
+    // before it is freed.
     ISrsRtcConnection *session_;
-    bool handling_;
-    bool waiting_;
-    srs_cond_t handled_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -379,8 +377,6 @@ SRS_DECLARE_PRIVATE: // clang-format on
     virtual srs_error_t do_cycle();
     srs_error_t handshake();
     srs_error_t read_packet(char *pkt, int *nb_pkt);
-    srs_error_t on_stun(char *pkt, int nb_pkt);
-    srs_error_t on_tcp_pkt(char *pkt, int nb_pkt);
 };
 
 #endif

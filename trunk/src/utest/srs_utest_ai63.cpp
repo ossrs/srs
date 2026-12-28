@@ -13,6 +13,7 @@
 #include <srs_app_rtc_dtls.hpp>
 #include <srs_app_rtc_server.hpp>
 #include <srs_app_rtc_source.hpp>
+#include <srs_app_rtmp_source.hpp>
 #include <srs_app_statistic.hpp>
 #include <srs_kernel_buffer.hpp>
 #include <srs_kernel_error.hpp>
@@ -37,6 +38,7 @@ using namespace std;
 
 extern bool srs_is_rtp_or_rtcp(const uint8_t *data, size_t len);
 extern bool srs_is_rtcp(const uint8_t *data, size_t len);
+extern bool srs_is_stun(const uint8_t *data, size_t size);
 extern bool srs_is_dtls(const uint8_t *data, size_t len);
 
 class MockRtcApiServerForSession : public ISrsRtcApiServer
@@ -132,6 +134,8 @@ class MockRtcServerForSession
 public:
     MockSrsConfig conf_;
     SrsResourceManager *manager_;
+    SrsOriginHubManager *hubs_;
+    SrsRtmpSourceManager *rtmp_sources_;
     SrsRtcSourceManager *sources_;
     SrsRtcSessionManager *sessions_;
 
@@ -144,12 +148,16 @@ public:
 
     SrsConfig *saved_config_;
     SrsResourceManager *saved_manager_;
+    SrsOriginHubManager *saved_hubs_;
+    SrsRtmpSourceManager *saved_rtmp_sources_;
     SrsRtcSourceManager *saved_sources_;
 
 public:
     MockRtcServerForSession()
     {
         manager_ = NULL;
+        hubs_ = NULL;
+        rtmp_sources_ = NULL;
         sources_ = NULL;
         sessions_ = NULL;
 
@@ -161,10 +169,14 @@ public:
 
         saved_config_ = _srs_config;
         saved_manager_ = _srs_conn_manager;
+        saved_hubs_ = _srs_origin_hubs;
+        saved_rtmp_sources_ = _srs_rtmp_sources;
         saved_sources_ = _srs_rtc_sources;
     }
     ~MockRtcServerForSession()
     {
+        close(); // void
+
         srs_freep(api_);
         srs_freep(skt_);
         srs_close_stfd(fd_);
@@ -173,19 +185,23 @@ public:
         srs_freep(manager_);
         srs_freep(sessions_);
         srs_freep(sources_);
+        srs_freep(rtmp_sources_);
+        srs_freep(hubs_);
 
         _srs_config = saved_config_;
         _srs_conn_manager = saved_manager_;
+        _srs_origin_hubs = saved_hubs_;
+        _srs_rtmp_sources = saved_rtmp_sources_;
         _srs_rtc_sources = saved_sources_;
     }
 
 public:
-    srs_error_t initialize()
+    srs_error_t initialize(std::string vhost = "rtc { enabled on; }")
     {
         srs_error_t err = srs_success;
 
         string conf = string(_MIN_OK_CONF) + "rtc_server { enabled on; listen 8000; candidate 127.0.0.1; } " +
-                      "vhost __defaultVhost__ { rtc { enabled on; } } ";
+                      "vhost __defaultVhost__ { " + vhost + " } ";
         if ((err = conf_.mock_parse(conf)) != srs_success) {
             return srs_error_wrap(err, "parse");
         }
@@ -198,6 +214,10 @@ public:
         }
         _srs_conn_manager = manager_;
 
+        hubs_ = new SrsOriginHubManager();
+        _srs_origin_hubs = hubs_;
+        rtmp_sources_ = new SrsRtmpSourceManager();
+        _srs_rtmp_sources = rtmp_sources_;
         sources_ = new SrsRtcSourceManager();
         _srs_rtc_sources = sources_;
 
@@ -214,6 +234,25 @@ public:
         srs_usleep(1 * SRS_UTIME_MILLISECONDS);
 
         return err;
+    }
+
+    // End the sessions left, and let the manager free them.
+    void close()
+    {
+        if (!manager_) {
+            return;
+        }
+
+        for (int i = 0; i < (int)manager_->size(); i++) {
+            ISrsRtcConnection *session = dynamic_cast<ISrsRtcConnection *>(manager_->at(i));
+            if (session) {
+                session->expire();
+            }
+        }
+
+        for (int i = 0; i < 500 && !manager_->empty(); i++) {
+            srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        }
     }
 
     std::string request(uint8_t method, std::string url, std::string body, std::string *location)
@@ -234,7 +273,7 @@ public:
         return string(writer.io.out_buffer.bytes(), writer.io.out_buffer.length());
     }
 
-    srs_error_t offer(MockRtcClientForSession *c, std::string api, std::string offer, std::string query)
+    srs_error_t offer(MockRtcClientForSession *c, std::string api, std::string offer, std::string query, std::string stream = "livestream")
     {
         srs_error_t err = srs_success;
 
@@ -242,7 +281,7 @@ public:
         SrsContextRestore(_srs_context->get_id());
         _srs_context->set_id(_srs_context->generate_id());
 
-        string url = "http://127.0.0.1:1985/rtc/v1/" + api + "/?app=live&stream=livestream" + query;
+        string url = "http://127.0.0.1:1985/rtc/v1/" + api + "/?app=live&stream=" + stream + query;
         string response = request(SRS_CONSTS_HTTP_POST, url, offer, &c->location_);
         if (response.find("HTTP/1.1 201 ") != 0) {
             return srs_error_new(ERROR_RTC_SDP_EXCHANGE, "offer refused: %s", response.c_str());
@@ -297,8 +336,8 @@ public:
         return srs_success;
     }
 
-    // The caller, if any, becomes runnable when the listener has read the packet, so it runs at the first switch inside
-    // the session.
+    // The caller, if any, becomes runnable after the session got the packet, so it runs at the first switch inside the
+    // session.
     srs_error_t handle(MockRtcClientForSession *c, std::string packet, MockCallerForSession *caller = NULL);
 
     std::string ice_check(MockRtcClientForSession *c)
@@ -334,6 +373,36 @@ static std::string mock_video_packet(uint16_t seq)
     srs_error_t err = pkt.encode(&stream);
     srs_freep(err);
     return string(buf, stream.pos());
+}
+
+static int mock_count_stun(const vector<string> &packets)
+{
+    int count = 0;
+
+    for (int i = 0; i < (int)packets.size(); i++) {
+        const string &packet = packets.at(i);
+        if (srs_is_stun((const uint8_t *)packet.data(), packet.size())) {
+            count++;
+        }
+    }
+
+    return count;
+}
+
+static int mock_count_rtp(const vector<string> &packets)
+{
+    int count = 0;
+
+    for (int i = 0; i < (int)packets.size(); i++) {
+        const string &packet = packets.at(i);
+        const uint8_t *p = (const uint8_t *)packet.data();
+        int size = (int)packet.size();
+        if (srs_is_rtp_or_rtcp(p, size) && !srs_is_rtcp(p, size)) {
+            count++;
+        }
+    }
+
+    return count;
 }
 
 static std::string mock_nack_for_video(const vector<string> &packets, int *nn_seqs)
@@ -465,10 +534,23 @@ srs_error_t MockRtcServerForSession::handle(MockRtcClientForSession *c, std::str
         return srs_error_wrap(err, "recv");
     }
 
+    if ((err = sessions_->on_udp_packet(skt_)) != srs_success) {
+        return srs_error_wrap(err, "packet");
+    }
+
     if (caller) {
         caller->release(); // void
     }
-    return sessions_->on_udp_packet(skt_);
+    return err;
+}
+
+// Until the caller is done, and the manager freed what it removed.
+static void mock_wait_done(MockCallerForSession *caller)
+{
+    for (int i = 0; i < 500 && !caller->done_; i++) {
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    }
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
 }
 
 class MockListenerForSession : public MockCallerForSession
@@ -578,12 +660,13 @@ VOID TEST(RtcSessionFreeTest, RefusedClientHelloGetsAlert)
     for (int i = 0; i < 20; i++) {
         HELPER_ASSERT_SUCCESS(s.handle(&c, s.ice_check(&c)));
     }
+    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
     vector<string> answers = c.recv_all();
     EXPECT_EQ(20, (int)answers.size());
 
-    HELPER_EXPECT_FAILED(s.handle(&c, mock_client_hello_unknown_cipher()));
+    HELPER_EXPECT_SUCCESS(s.handle(&c, mock_client_hello_unknown_cipher()));
 
-    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    srs_usleep(20 * SRS_UTIME_MILLISECONDS);
     EXPECT_TRUE(s.is_freed(&c));
 
     vector<string> alerts = c.recv_all();
@@ -612,10 +695,13 @@ VOID TEST(RtcSessionFreeTest, PlayerDeletedDuringNackResend)
     HELPER_ASSERT_SUCCESS(deleter.start());
     HELPER_EXPECT_SUCCESS(s.handle(&play, nack, &deleter));
 
-    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    mock_wait_done(&deleter);
     EXPECT_TRUE(deleter.done_);
     EXPECT_TRUE(s.is_freed(&play));
     EXPECT_FALSE(s.is_freed(&pub));
+
+    // The resend went on after its first switch.
+    EXPECT_LT(21, (int)play.recv_all().size());
 }
 
 // With reuseport, several listeners serve one session, and one may leave it while another is still inside.
@@ -641,10 +727,10 @@ VOID TEST(RtcSessionFreeTest, PlayerDeletedAfterOneOfTwoListenersLeft)
     HELPER_ASSERT_SUCCESS(s.send(&play, nack));
     HELPER_ASSERT_SUCCESS(s.recv(s.skt_));
     HELPER_ASSERT_SUCCESS(s.send(&play, s.ice_check(&play)));
-    listener.release();
     HELPER_EXPECT_SUCCESS(s.sessions_->on_udp_packet(s.skt_));
+    listener.release();
 
-    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    mock_wait_done(&listener);
     EXPECT_TRUE(listener.done_);
     HELPER_EXPECT_SUCCESS(srs_error_copy(listener.err_));
     EXPECT_TRUE(s.is_freed(&play));
@@ -704,7 +790,7 @@ VOID TEST(RtcSessionFreeTest, PlayerDeletedWhileDtlsClientFinishes)
     }
     EXPECT_TRUE(deleter.released_);
 
-    srs_usleep(5 * SRS_UTIME_MILLISECONDS);
+    mock_wait_done(&deleter);
     EXPECT_TRUE(deleter.done_);
     EXPECT_TRUE(s.is_freed(&play));
     EXPECT_FALSE(s.is_freed(&pub));
@@ -730,9 +816,324 @@ VOID TEST(RtcSessionFreeTest, PlayerKickedOffWhileFreed)
     EXPECT_EQ(0, (int)response.find("HTTP/1.1 200 "));
     kicker.release();
 
-    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+    mock_wait_done(&kicker);
     EXPECT_TRUE(kicker.done_);
     EXPECT_NE(string::npos, kicker.response_.find("\"code\":0"));
     EXPECT_TRUE(s.is_freed(&play));
     EXPECT_FALSE(s.is_freed(&pub));
+}
+
+// The coroutine that reads the UDP port and serves every session on it.
+class MockUdpListenerForSession : public ISrsCoroutineHandler
+{
+public:
+    MockRtcServerForSession *server_;
+    SrsUdpMuxSocket skt_;
+    SrsSTCoroutine *trd_;
+
+public:
+    MockUdpListenerForSession(MockRtcServerForSession *server) : skt_(server->fd_)
+    {
+        server_ = server;
+        trd_ = new SrsSTCoroutine("udp", this);
+    }
+    virtual ~MockUdpListenerForSession()
+    {
+        srs_freep(trd_);
+    }
+
+public:
+    virtual srs_error_t cycle()
+    {
+        srs_error_t err = srs_success;
+
+        while (true) {
+            if ((err = trd_->pull()) != srs_success) {
+                return err;
+            }
+
+            if (skt_.recvfrom(SRS_UTIME_NO_TIMEOUT) > 0) {
+                err = server_->sessions_->on_udp_packet(&skt_);
+                srs_freep(err);
+            }
+        }
+    }
+};
+
+class MockHooksForSlowBackend : public MockHttpHooks
+{
+public:
+    srs_utime_t delay_;
+    int calls_;
+    ISrsHttpHooks *saved_hooks_;
+
+public:
+    MockHooksForSlowBackend()
+    {
+        delay_ = 0;
+        calls_ = 0;
+
+        saved_hooks_ = _srs_hooks;
+        _srs_hooks = this;
+    }
+    virtual ~MockHooksForSlowBackend()
+    {
+        _srs_hooks = saved_hooks_;
+    }
+
+public:
+    virtual srs_error_t on_forward_backend(std::string url, ISrsRequest *req, std::vector<std::string> &rtmp_urls)
+    {
+        calls_++;
+        srs_usleep(delay_);
+        return srs_success;
+    }
+
+    void wait_calls(int calls)
+    {
+        for (int i = 0; i < 2000 && calls_ < calls; i++) {
+            srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        }
+    }
+};
+
+static std::string mock_slow_backend_vhost()
+{
+    return "rtc { enabled on; rtc_to_rtmp on; } forward { enabled on; backend http://127.0.0.1:8085/api/v1/forward; }";
+}
+
+// A publisher starts by asking the forward backend, which may take seconds to answer.
+VOID TEST(RtcSessionCoroutineTest, SlowBackendOfPublisher_OtherClientAnswered)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+
+    MockHooksForSlowBackend hooks;
+    MockRtcServerForSession s;
+    HELPER_ASSERT_SUCCESS(s.initialize(mock_slow_backend_vhost()));
+    MockUdpListenerForSession listener(&s);
+    HELPER_ASSERT_SUCCESS(listener.trd_->start());
+
+    MockSdpFactory sdp;
+    string query = "&dtls=false&encrypt=false";
+    MockRtcClientForSession other, pub;
+    HELPER_ASSERT_SUCCESS(s.offer(&other, "whip", sdp.create_chrome_publisher_offer_with_h264(), query, "other"));
+    HELPER_ASSERT_SUCCESS(s.send(&other, s.ice_check(&other)));
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(1, mock_count_stun(other.recv_all()));
+
+    hooks.delay_ = 200 * SRS_UTIME_MILLISECONDS;
+    HELPER_ASSERT_SUCCESS(s.offer(&pub, "whip", sdp.create_chrome_publisher_offer_with_h264(), query));
+    HELPER_ASSERT_SUCCESS(s.send(&pub, s.ice_check(&pub)));
+    hooks.wait_calls(2); // void
+    EXPECT_EQ(2, hooks.calls_);
+
+    HELPER_ASSERT_SUCCESS(s.send(&other, s.ice_check(&other)));
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(1, mock_count_stun(other.recv_all())) << "another client waits for the backend of this publisher";
+}
+
+// Both publishers leave while one of them still waits for the backend.
+VOID TEST(RtcSessionCoroutineTest, SlowBackendOfPublisher_OtherSessionFreed)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+
+    MockHooksForSlowBackend hooks;
+    MockRtcServerForSession s;
+    HELPER_ASSERT_SUCCESS(s.initialize(mock_slow_backend_vhost()));
+    MockUdpListenerForSession listener(&s);
+    HELPER_ASSERT_SUCCESS(listener.trd_->start());
+
+    MockSdpFactory sdp;
+    string query = "&dtls=false&encrypt=false";
+    MockRtcClientForSession other, pub;
+    HELPER_ASSERT_SUCCESS(s.offer(&other, "whip", sdp.create_chrome_publisher_offer_with_h264(), query, "other"));
+    HELPER_ASSERT_SUCCESS(s.send(&other, s.ice_check(&other)));
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+
+    hooks.delay_ = 200 * SRS_UTIME_MILLISECONDS;
+    HELPER_ASSERT_SUCCESS(s.offer(&pub, "whip", sdp.create_chrome_publisher_offer_with_h264(), query));
+    HELPER_ASSERT_SUCCESS(s.send(&pub, s.ice_check(&pub)));
+    hooks.wait_calls(2); // void
+    EXPECT_EQ(2, hooks.calls_);
+
+    s.remove(&pub);
+    s.remove(&other);
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_FALSE(s.is_freed(&pub));
+    EXPECT_TRUE(s.is_freed(&other)) << "another session waits for the backend of this publisher";
+
+    srs_usleep(250 * SRS_UTIME_MILLISECONDS);
+    EXPECT_TRUE(s.is_freed(&pub));
+}
+
+// As a NAT rebinding: the media follows the first check from the new port, before SRS answers it.
+VOID TEST(RtcSessionCoroutineTest, PublisherMovesToAnotherPort_NoMediaLost)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+
+    MockRtcServerForSession s;
+    HELPER_ASSERT_SUCCESS(s.initialize());
+    MockUdpListenerForSession listener(&s);
+    HELPER_ASSERT_SUCCESS(listener.trd_->start());
+
+    MockSdpFactory sdp;
+    string query = "&dtls=false&encrypt=false";
+    MockRtcClientForSession pub, play;
+    HELPER_ASSERT_SUCCESS(s.offer(&pub, "whip", sdp.create_chrome_publisher_offer_with_h264(), query));
+    HELPER_ASSERT_SUCCESS(s.offer(&play, "whep", sdp.create_chrome_player_offer_with_h264(), query));
+    HELPER_ASSERT_SUCCESS(s.send(&play, s.ice_check(&play)));
+    HELPER_ASSERT_SUCCESS(s.send(&pub, s.ice_check(&pub)));
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    HELPER_ASSERT_SUCCESS(s.send(&pub, mock_video_packet(1000)));
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(1, mock_count_rtp(play.recv_all()));
+
+    srs_close_stfd(pub.fd_);
+    HELPER_ASSERT_SUCCESS(srs_udp_listen("127.0.0.1", 0, &pub.fd_));
+    HELPER_ASSERT_SUCCESS(s.send(&pub, s.ice_check(&pub)));
+    for (int i = 1; i <= 5; i++) {
+        HELPER_ASSERT_SUCCESS(s.send(&pub, mock_video_packet(1000 + i)));
+    }
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(5, mock_count_rtp(play.recv_all()));
+}
+
+// The client sends media right after its last handshake packet, while the publish still waits for the backend.
+VOID TEST(RtcSessionCoroutineTest, MediaDuringSlowBackend_PlayedInOrder)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+
+    MockHooksForSlowBackend hooks;
+    MockRtcServerForSession s;
+    HELPER_ASSERT_SUCCESS(s.initialize(mock_slow_backend_vhost()));
+    MockUdpListenerForSession listener(&s);
+    HELPER_ASSERT_SUCCESS(listener.trd_->start());
+
+    MockSdpFactory sdp;
+    string query = "&dtls=false&encrypt=false";
+    MockRtcClientForSession pub, play;
+    HELPER_ASSERT_SUCCESS(s.offer(&pub, "whip", sdp.create_chrome_publisher_offer_with_h264(), query));
+    HELPER_ASSERT_SUCCESS(s.offer(&play, "whep", sdp.create_chrome_player_offer_with_h264(), query));
+    HELPER_ASSERT_SUCCESS(s.send(&play, s.ice_check(&play)));
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    play.recv_all();
+
+    hooks.delay_ = 200 * SRS_UTIME_MILLISECONDS;
+    HELPER_ASSERT_SUCCESS(s.send(&pub, s.ice_check(&pub)));
+    hooks.wait_calls(1); // void
+    EXPECT_EQ(1, mock_count_stun(pub.recv_all()));
+
+    for (int i = 0; i < 30; i++) {
+        HELPER_ASSERT_SUCCESS(s.send(&pub, mock_video_packet(1000 + i)));
+    }
+    srs_usleep(300 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(1, hooks.calls_);
+
+    vector<uint16_t> seqs;
+    vector<string> packets = play.recv_all();
+    for (int i = 0; i < (int)packets.size(); i++) {
+        string packet = packets.at(i);
+        if (!srs_is_rtcp((uint8_t *)packet.data(), packet.size())) {
+            seqs.push_back(srs_rtp_fast_parse_seq((char *)packet.data(), (int)packet.size()));
+        }
+    }
+    ASSERT_EQ(30, (int)seqs.size());
+    uint16_t first = seqs.at(0);
+    for (int i = 0; i < (int)seqs.size(); i++) {
+        uint16_t seq = seqs.at(i);
+        EXPECT_EQ(first + i, (int)seq);
+    }
+}
+
+VOID TEST(RtcSessionCoroutineTest, SilentClient_SessionFreedAtTimeout)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+
+    MockRtcServerForSession s;
+    HELPER_ASSERT_SUCCESS(s.initialize("rtc { enabled on; stun_timeout 0.4; }"));
+    MockUdpListenerForSession listener(&s);
+    HELPER_ASSERT_SUCCESS(listener.trd_->start());
+
+    MockSdpFactory sdp;
+    MockRtcClientForSession c;
+    HELPER_ASSERT_SUCCESS(s.offer(&c, "whip", sdp.create_chrome_publisher_offer_with_h264(), ""));
+
+    // Each check keeps the session for another 400ms.
+    for (int i = 0; i < 3; i++) {
+        srs_usleep(200 * SRS_UTIME_MILLISECONDS);
+        HELPER_ASSERT_SUCCESS(s.send(&c, s.ice_check(&c)));
+    }
+    srs_usleep(200 * SRS_UTIME_MILLISECONDS);
+    s.sessions_->srs_update_rtc_sessions(); // void
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_FALSE(s.is_freed(&c));
+
+    srs_usleep(400 * SRS_UTIME_MILLISECONDS);
+    s.sessions_->srs_update_rtc_sessions(); // void
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_TRUE(s.is_freed(&c));
+}
+
+// The session ends and is freed, as every connection does when its coroutine is interrupted.
+VOID TEST(RtcSessionCoroutineTest, CoroutineInterrupted_SessionFreed)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+
+    MockRtcServerForSession s;
+    HELPER_ASSERT_SUCCESS(s.initialize());
+    MockUdpListenerForSession listener(&s);
+    HELPER_ASSERT_SUCCESS(listener.trd_->start());
+
+    MockSdpFactory sdp;
+    MockRtcClientForSession c;
+    HELPER_ASSERT_SUCCESS(s.offer(&c, "whip", sdp.create_chrome_publisher_offer_with_h264(), ""));
+    HELPER_ASSERT_SUCCESS(s.send(&c, s.ice_check(&c)));
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(1, mock_count_stun(c.recv_all()));
+
+    SrsRtcConnection *session = dynamic_cast<SrsRtcConnection *>(s.sessions_->find_rtc_session_by_username(c.username_));
+    ASSERT_TRUE(session != NULL);
+    session->owner_coroutine_->interrupt(); // void
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_TRUE(s.is_freed(&c));
+}
+
+// While a session is busy, such as in a slow hook, it keeps a limited number of packets, but never misses that its TCP
+// connection closed.
+VOID TEST(RtcSessionCoroutineTest, BusySession_PacketsLimited)
+{
+    MockRtcAsyncTaskExecutor exec;
+    SrsUniquePtr<SrsRtcConnection> session(new SrsRtcConnection(&exec, SrsContextId()));
+
+    string rtp = mock_video_packet(1000);
+    MockUdpMuxSocket skt;
+    skt.data_ = (char *)rtp.data();
+    skt.size_ = (int)rtp.size();
+    for (int i = 0; i < SRS_RTC_SESSION_MAX_PACKETS + 10; i++) {
+        session->enqueue(SrsRtcSessionPacket::create_udp(&skt));
+    }
+    EXPECT_EQ(SRS_RTC_SESSION_MAX_PACKETS, (int)session->packets_.size());
+
+    SrsRtcTcpConn conn;
+    session->enqueue(SrsRtcSessionPacket::create_tcp_closed(&conn));
+    EXPECT_EQ(SRS_RTC_SESSION_MAX_PACKETS + 1, (int)session->packets_.size());
+
+    session->expire();
+    session->enqueue(SrsRtcSessionPacket::create_udp(&skt));
+    session->enqueue(SrsRtcSessionPacket::create_tcp_closed(&conn));
+    EXPECT_EQ(SRS_RTC_SESSION_MAX_PACKETS + 1, (int)session->packets_.size());
+
+    skt.data_ = NULL;
 }

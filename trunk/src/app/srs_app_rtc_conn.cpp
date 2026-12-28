@@ -72,6 +72,11 @@ extern SrsPps *_srs_pps_conn;
 extern bool srs_sdp_has_h264_profile(const SrsMediaPayloadType &payload_type, const string &profile);
 extern bool srs_sdp_has_h264_profile(const SrsSdp &sdp, const string &profile);
 
+extern bool srs_is_stun(const uint8_t *data, size_t size);
+extern bool srs_is_dtls(const uint8_t *data, size_t len);
+extern bool srs_is_rtp_or_rtcp(const uint8_t *data, size_t len);
+extern bool srs_is_rtcp(const uint8_t *data, size_t len);
+
 ISrsRtcTransport::ISrsRtcTransport()
 {
 }
@@ -2236,6 +2241,52 @@ ISrsExecRtcAsyncTask::~ISrsExecRtcAsyncTask()
 {
 }
 
+SrsRtcSessionPacket::SrsRtcSessionPacket(const char *data, int size)
+{
+    tcp_ = NULL;
+    skt_ = NULL;
+
+    data_ = NULL;
+    size_ = size;
+
+    if (size > 0) {
+        data_ = new char[size];
+        memcpy(data_, data, size);
+    }
+}
+
+SrsRtcSessionPacket::~SrsRtcSessionPacket()
+{
+    srs_freep(skt_);
+    srs_freepa(data_);
+}
+
+SrsRtcSessionPacket *SrsRtcSessionPacket::create_udp(ISrsUdpMuxSocket *skt)
+{
+    SrsRtcSessionPacket *pkt = new SrsRtcSessionPacket(skt->data(), skt->size());
+    if (srs_is_stun((uint8_t *)skt->data(), skt->size())) {
+        pkt->skt_ = skt->copy_sendonly();
+    }
+
+    return pkt;
+}
+
+SrsRtcSessionPacket *SrsRtcSessionPacket::create_tcp(ISrsRtcTcpConn *conn, const char *data, int size)
+{
+    SrsRtcSessionPacket *pkt = new SrsRtcSessionPacket(data, size);
+    pkt->tcp_ = conn;
+
+    return pkt;
+}
+
+SrsRtcSessionPacket *SrsRtcSessionPacket::create_tcp_closed(ISrsRtcTcpConn *conn)
+{
+    SrsRtcSessionPacket *pkt = new SrsRtcSessionPacket(NULL, 0);
+    pkt->tcp_ = conn;
+
+    return pkt;
+}
+
 SrsRtcConnection::SrsRtcConnection(ISrsExecRtcAsyncTask *exec, const SrsContextId &cid)
 {
     req_ = NULL;
@@ -2254,12 +2305,14 @@ SrsRtcConnection::SrsRtcConnection(ISrsExecRtcAsyncTask *exec, const SrsContextI
 
     last_stun_time_ = 0;
     session_timeout_ = 0;
+
+    owner_coroutine_ = NULL;
+
+    packets_wait_ = srs_cond_new();
+    packets_epp_ = new SrsErrorPithyPrint();
+
     disposing_ = false;
-
-    nn_holders_ = 0;
-    holders_left_ = srs_cond_new();
-
-    streams_state_ = SrsRtcStreamsInit;
+    streams_started_ = false;
 
     twcc_id_ = 0;
     nn_simulate_nack_drop_player_ = 0;
@@ -2278,32 +2331,10 @@ SrsRtcConnection::SrsRtcConnection(ISrsExecRtcAsyncTask *exec, const SrsContextI
     rand_ = new SrsRand();
 }
 
-void SrsRtcConnection::assemble()
-{
-    conn_manager_->subscribe(this);
-}
-
 SrsRtcConnection::~SrsRtcConnection()
 {
-    conn_manager_->unsubscribe(this);
+    close(); // void
 
-    srs_freep(timer_nack_);
-
-    for (map<string, ISrsRtcPublishStream *>::iterator it = publishers_.begin(); it != publishers_.end(); ++it) {
-        ISrsRtcPublishStream *publisher = it->second;
-        srs_freep(publisher);
-    }
-    publishers_.clear();
-    publishers_ssrc_map_.clear();
-
-    for (map<string, ISrsRtcPlayStream *>::iterator it = players_.begin(); it != players_.end(); ++it) {
-        ISrsRtcPlayStream *player = it->second;
-        srs_freep(player);
-    }
-    players_.clear();
-    players_ssrc_map_.clear();
-
-    srs_freep(networks_);
     srs_freep(publisher_negotiator_);
     srs_freep(player_negotiator_);
 
@@ -2317,9 +2348,10 @@ SrsRtcConnection::~SrsRtcConnection()
     srs_freep(req_);
     srs_freep(pli_epp_);
     srs_freep(rand_);
-    srs_cond_destroy(holders_left_);
 
-    publish_token_ = NULL;
+    srs_freep(packets_epp_);
+    srs_cond_destroy(packets_wait_);
+
     circuit_breaker_ = NULL;
     conn_manager_ = NULL;
     rtc_sources_ = NULL;
@@ -2329,51 +2361,192 @@ SrsRtcConnection::~SrsRtcConnection()
     blackhole_ = NULL;
 }
 
-void SrsRtcConnection::on_before_dispose(ISrsResource *c)
+srs_error_t SrsRtcConnection::cycle()
 {
-    if (disposing_) {
-        return;
+    srs_error_t err = do_cycle();
+
+    close(); // void
+
+    if (err != srs_success) {
+        srs_warn("RTC: session done, username=%s, err: %s", username_.c_str(), srs_error_desc(err).c_str());
+        srs_freep(err);
     }
 
-    SrsRtcConnection *session = dynamic_cast<SrsRtcConnection *>(c);
-    if (session == this) {
-        disposing_ = true;
-    }
-
-    if (session && session == this) {
-        _srs_context->set_id(cid_);
-        srs_trace("RTC: session detach from [%s](%s), disposing=%d", c->get_id().c_str(),
-                  c->desc().c_str(), disposing_);
-    }
+    return srs_success;
 }
 
-void SrsRtcConnection::on_disposing(ISrsResource *c)
+srs_error_t SrsRtcConnection::do_cycle()
 {
-    SrsRtcConnection *session = dynamic_cast<SrsRtcConnection *>(c);
-    if (session != this) {
-        return;
-    }
+    srs_error_t err = srs_success;
 
-    // Stop the TCP conn before the session is freed, because its coroutine may be in a send of a player or a
-    // publisher, such as a NACK resend, and return into it. The stop waits for that coroutine, which the manager
-    // allows here, but not while it frees the session.
-    ISrsRtcTcpNetwork *tcp = dynamic_cast<ISrsRtcTcpNetwork *>(networks_->tcp());
-    if (tcp) {
-        SrsSharedResource<ISrsRtcTcpConn> owner = tcp->owner();
-        if (owner.get()) {
-            owner->interrupt();
+    while (!disposing_) {
+        if ((err = owner_coroutine_->pull()) != srs_success) {
+            return srs_error_wrap(err, "rtc session");
+        }
+
+        if (packets_.empty()) {
+            srs_cond_wait(packets_wait_);
+            continue;
+        }
+
+        SrsRtcSessionPacket *pkt_raw = packets_.front();
+        packets_.pop_front();
+        SrsUniquePtr<SrsRtcSessionPacket> pkt(pkt_raw);
+
+        if ((err = on_packet(pkt.get())) != srs_success) {
+            uint32_t nn = 0;
+            if (packets_epp_->can_print(err, &nn)) {
+                srs_warn("RTC: handle packet, count=%u/%u, size=%d, data=[%s], err: %s", packets_epp_->nn_count_, nn, pkt->size_,
+                         srs_strings_dumps_hex(pkt->data_, pkt->size_, 8).c_str(), srs_error_desc(err).c_str());
+            }
+            srs_freep(err);
         }
     }
 
-    while (nn_holders_ > 0) {
-        srs_cond_wait(holders_left_);
+    return err;
+}
+
+srs_error_t SrsRtcConnection::on_packet(SrsRtcSessionPacket *pkt)
+{
+    srs_error_t err = srs_success;
+
+    if (!pkt->tcp_) {
+        return do_on_packet(networks_->udp(), pkt);
     }
 
-    // Over UDP, the listener's coroutine starts the streams, and the session cannot stop it. A publish may wait in
-    // the start, such as on the forward.backend of the origin hub, and would return into a freed session.
-    while (streams_state_ == SrsRtcStreamsStarting) {
-        srs_usleep(100 * SRS_UTIME_MILLISECONDS);
+    // The session may have closed the connection, or bound another one, after this packet was queued.
+    ISrsRtcTcpNetwork *tcp = dynamic_cast<ISrsRtcTcpNetwork *>(networks_->tcp());
+    SrsSharedResource<ISrsRtcTcpConn> owner = tcp->owner();
+    if (owner.get() != pkt->tcp_) {
+        return err;
     }
+
+    if (pkt->data_ && (err = do_on_packet(tcp, pkt)) == srs_success) {
+        return err;
+    }
+
+    owner->interrupt(); // void
+
+    // Only expire the session when this network is established, because the client might use UDP.
+    if (tcp->is_establelished()) {
+        tcp->set_state(SrsRtcNetworkStateClosed); // void
+        expire();                                 // void
+        return err;
+    }
+
+    // Not established, so release the network to allow the client to reconnect over TCP. Another coroutine, such as the
+    // DTLS client's ARQ, may still wait in a send on the socket, and closing a socket with a waiter aborts.
+    tcp->stop_sends(); // void
+    tcp->set_owner(SrsSharedResource<ISrsRtcTcpConn>());
+
+    return err;
+}
+
+srs_error_t SrsRtcConnection::do_on_packet(ISrsRtcNetwork *network, SrsRtcSessionPacket *pkt)
+{
+    srs_error_t err = srs_success;
+
+    char *data = pkt->data_;
+    int size = pkt->size_;
+
+    if (srs_is_rtp_or_rtcp((uint8_t *)data, size)) {
+        if (srs_is_rtcp((uint8_t *)data, size)) {
+            return network->on_rtcp(data, size);
+        }
+        return network->on_rtp(data, size);
+    }
+
+    if (srs_is_stun((uint8_t *)data, size)) {
+        SrsStunPacket ping;
+        if ((err = ping.decode(data, size)) != srs_success) {
+            return srs_error_wrap(err, "decode stun packet failed");
+        }
+
+        // For each binding request, update the UDP socket, once the session accepted the request.
+        SrsRtcUdpNetwork *udp = dynamic_cast<SrsRtcUdpNetwork *>(network);
+        if (udp && ping.is_binding_request()) {
+            return udp->on_stun(pkt->skt_, &ping, data, size);
+        }
+        return network->on_stun(&ping, data, size);
+    }
+
+    if (srs_is_dtls((uint8_t *)data, size)) {
+        return network->on_dtls(data, size);
+    }
+
+    return srs_error_new(ERROR_RTC_UDP, "unknown packet");
+}
+
+void SrsRtcConnection::close()
+{
+    disposing_ = true;
+
+    while (!packets_.empty()) {
+        SrsRtcSessionPacket *pkt = packets_.front();
+        packets_.pop_front();
+        srs_freep(pkt);
+    }
+
+    ISrsRtcTcpNetwork *tcp = networks_ ? dynamic_cast<ISrsRtcTcpNetwork *>(networks_->tcp()) : NULL;
+    SrsSharedResource<ISrsRtcTcpConn> owner;
+    if (tcp) {
+        owner = tcp->owner();
+    }
+    if (owner.get()) {
+        owner->interrupt(); // void
+    }
+
+    srs_freep(timer_nack_);
+
+    publishers_ssrc_map_.clear();
+    while (!publishers_.empty()) {
+        map<string, ISrsRtcPublishStream *>::iterator it = publishers_.begin();
+        ISrsRtcPublishStream *publisher = it->second;
+        publishers_.erase(it);
+        srs_freep(publisher);
+    }
+
+    players_ssrc_map_.clear();
+    while (!players_.empty()) {
+        map<string, ISrsRtcPlayStream *>::iterator it = players_.begin();
+        ISrsRtcPlayStream *player = it->second;
+        players_.erase(it);
+        srs_freep(player);
+    }
+
+    srs_freep(networks_);
+}
+
+void SrsRtcConnection::setup_owner(ISrsInterruptable *owner_coroutine)
+{
+    owner_coroutine_ = owner_coroutine;
+}
+
+void SrsRtcConnection::enqueue(SrsRtcSessionPacket *pkt)
+{
+    if (disposing_) {
+        srs_freep(pkt);
+        return;
+    }
+
+    if (pkt->data_) {
+        alive(); // void
+    }
+
+    if (pkt->data_ && (int)packets_.size() >= SRS_RTC_SESSION_MAX_PACKETS) {
+        uint32_t nn = 0;
+        if (packets_epp_->can_print(ERROR_RTC_UDP, &nn)) {
+            SrsContextRestore(_srs_context->get_id());
+            switch_to_context();
+            srs_warn("RTC: session busy, drop packet, count=%u/%u, packets=%d", packets_epp_->nn_count_, nn, (int)packets_.size());
+        }
+
+        srs_freep(pkt);
+        return;
+    }
+
+    packets_.push_back(pkt);
+    srs_cond_signal(packets_wait_);
 }
 
 SrsSdp *SrsRtcConnection::get_local_sdp()
@@ -2433,8 +2606,8 @@ std::string SrsRtcConnection::desc()
 
 void SrsRtcConnection::expire()
 {
-    // TODO: FIXME: Should set session to expired and remove it by heartbeat checking. Should not remove it directly.
-    conn_manager_->remove(this);
+    disposing_ = true;
+    srs_cond_signal(packets_wait_);
 }
 
 void SrsRtcConnection::switch_to_context()
@@ -2828,26 +3001,24 @@ srs_error_t SrsRtcConnection::on_dtls_handshake_done()
 {
     srs_error_t err = srs_success;
 
-    if (disposing_ || streams_state_ != SrsRtcStreamsInit) {
+    if (disposing_ || streams_started_) {
         return err;
     }
 
     srs_trace("RTC: session pub=%u, sub=%u, to=%dms connection established", publishers_.size(), players_.size(),
               srsu2msi(session_timeout_));
 
-    streams_state_ = SrsRtcStreamsStarting;
-    err = start_streams();
-    streams_state_ = SrsRtcStreamsStarted;
+    streams_started_ = true;
 
-    if (err != srs_success) {
+    if ((err = start_streams()) != srs_success) {
         // A stream that can't start leaves the client a connected peer that never publishes or plays,
         // holding the stream until the session times out, so end the session now, which frees its stream.
         //
         // The error is handled here and not returned. Ending the session is all the callers could do with
         // it: freeing the session also closes its UDP or TCP network. Returned, it would only be logged by
-        // the UDP listener, rate-limited and with a dump of the DTLS packet, so log it here, with the
+        // the session's cycle, rate-limited and with a dump of the DTLS packet, so log it here, with the
         // username. The network then marks the session established, which does no harm, because the
-        // session is already being removed.
+        // session is already ending.
         srs_warn("RTC: session destroy by start failed, username=%s, err=%s", username_.c_str(), srs_error_desc(err).c_str());
         srs_freep(err);
         expire();
@@ -2892,11 +3063,8 @@ srs_error_t SrsRtcConnection::on_dtls_alert(std::string type, std::string desc)
     // A client sends the warning CN (Close Notify) when it closes the PeerConnection, and a fatal
     // alert, such as IP (Illegal Parameter), when DTLS fails.
     if (type == "fatal" || (type == "warning" && desc == "CN")) {
-        SrsContextRestore(_srs_context->get_id());
-        switch_to_context();
-
         srs_trace("RTC: session destroy by DTLS alert(%s %s), username=%s", type.c_str(), desc.c_str(), username_.c_str());
-        conn_manager_->remove(this);
+        expire(); // void
     }
 
     return err;
@@ -2912,28 +3080,9 @@ bool SrsRtcConnection::is_disposing()
     return disposing_;
 }
 
-void SrsRtcConnection::enter()
-{
-    nn_holders_++;
-}
-
-void SrsRtcConnection::leave()
-{
-    nn_holders_--;
-
-    if (disposing_ && nn_holders_ == 0) {
-        srs_cond_signal(holders_left_);
-    }
-}
-
 void SrsRtcConnection::alive()
 {
     last_stun_time_ = srs_time_now_cached();
-}
-
-ISrsRtcNetwork *SrsRtcConnection::udp()
-{
-    return networks_->udp();
 }
 
 ISrsRtcNetwork *SrsRtcConnection::tcp()

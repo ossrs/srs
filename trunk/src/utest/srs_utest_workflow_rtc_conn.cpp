@@ -65,8 +65,7 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForPlayer)
     MockRtcSource *mock_rtc_source = new MockRtcSource();
     mock_rtc_sources->mock_source_ = SrsSharedPtr<SrsRtcSource>(mock_rtc_source);
 
-    // Create a real SrsRtcConnection, assembled after its manager is mocked below, so it subscribes to and
-    // unsubscribes from the same manager, never the global one.
+    // Create a real SrsRtcConnection.
     MockRtcAsyncTaskExecutor mock_exec;
     SrsContextId cid;
     cid.set_value("test-rtc-conn-player-workflow");
@@ -81,7 +80,6 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForPlayer)
     conn->config_ = mock_config.get();
     conn->dtls_certificate_ = mock_dtls_certificate.get();
     conn->app_factory_ = mock_app_factory.get();
-    conn->assemble();
 
     SrsRtcPublisherNegotiator *pub_neg = dynamic_cast<SrsRtcPublisherNegotiator *>(conn->publisher_negotiator_);
     pub_neg->config_ = mock_config.get();
@@ -218,8 +216,7 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForPublisher)
     MockRtcSource *mock_rtc_source = new MockRtcSource();
     mock_rtc_sources->mock_source_ = SrsSharedPtr<SrsRtcSource>(mock_rtc_source);
 
-    // Create a real SrsRtcConnection, assembled after its manager is mocked below, so it subscribes to and
-    // unsubscribes from the same manager, never the global one.
+    // Create a real SrsRtcConnection.
     MockRtcAsyncTaskExecutor mock_exec;
     SrsContextId cid;
     cid.set_value("test-rtc-conn-publisher-workflow");
@@ -234,7 +231,6 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForPublisher)
     conn->config_ = mock_config.get();
     conn->dtls_certificate_ = mock_dtls_certificate.get();
     conn->app_factory_ = mock_app_factory.get();
-    conn->assemble();
 
     SrsRtcPublisherNegotiator *pub_neg = dynamic_cast<SrsRtcPublisherNegotiator *>(conn->publisher_negotiator_);
     pub_neg->config_ = mock_config.get();
@@ -432,8 +428,7 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForLibdatachannel)
     MockRtcSource *mock_rtc_source = new MockRtcSource();
     mock_rtc_sources->mock_source_ = SrsSharedPtr<SrsRtcSource>(mock_rtc_source);
 
-    // Create a real SrsRtcConnection, assembled after its manager is mocked below, so it subscribes to and
-    // unsubscribes from the same manager, never the global one.
+    // Create a real SrsRtcConnection.
     MockRtcAsyncTaskExecutor mock_exec;
     SrsContextId cid;
     cid.set_value("test-rtc-conn-libdatachannel-workflow");
@@ -448,7 +443,6 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForLibdatachannel)
     conn->config_ = mock_config.get();
     conn->dtls_certificate_ = mock_dtls_certificate.get();
     conn->app_factory_ = mock_app_factory.get();
-    conn->assemble();
 
     SrsRtcPublisherNegotiator *pub_neg = dynamic_cast<SrsRtcPublisherNegotiator *>(conn->publisher_negotiator_);
     pub_neg->config_ = mock_config.get();
@@ -608,8 +602,7 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForPublisherWithAV1
     MockRtcSource *mock_rtc_source = new MockRtcSource();
     mock_rtc_sources->mock_source_ = SrsSharedPtr<SrsRtcSource>(mock_rtc_source);
 
-    // Create a real SrsRtcConnection, assembled after its manager is mocked below, so it subscribes to and
-    // unsubscribes from the same manager, never the global one.
+    // Create a real SrsRtcConnection.
     MockRtcAsyncTaskExecutor mock_exec;
     SrsContextId cid;
     cid.set_value("test-rtc-conn-publisher-av1-workflow");
@@ -624,7 +617,6 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForPublisherWithAV1
     conn->config_ = mock_config.get();
     conn->dtls_certificate_ = mock_dtls_certificate.get();
     conn->app_factory_ = mock_app_factory.get();
-    conn->assemble();
 
     SrsRtcPublisherNegotiator *pub_neg = dynamic_cast<SrsRtcPublisherNegotiator *>(conn->publisher_negotiator_);
     pub_neg->config_ = mock_config.get();
@@ -827,8 +819,7 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForPublisherWithVP9
     MockRtcSource *mock_rtc_source = new MockRtcSource();
     mock_rtc_sources->mock_source_ = SrsSharedPtr<SrsRtcSource>(mock_rtc_source);
 
-    // Create a real SrsRtcConnection, assembled after its manager is mocked below, so it subscribes to and
-    // unsubscribes from the same manager, never the global one.
+    // Create a real SrsRtcConnection.
     MockRtcAsyncTaskExecutor mock_exec;
     SrsContextId cid;
     cid.set_value("test-rtc-conn-publisher-vp9-workflow");
@@ -843,7 +834,6 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForPublisherWithVP9
     conn->config_ = mock_config.get();
     conn->dtls_certificate_ = mock_dtls_certificate.get();
     conn->app_factory_ = mock_app_factory.get();
-    conn->assemble();
 
     SrsRtcPublisherNegotiator *pub_neg = dynamic_cast<SrsRtcPublisherNegotiator *>(conn->publisher_negotiator_);
     pub_neg->config_ = mock_config.get();
@@ -1046,8 +1036,7 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForPublisherWithG71
     MockRtcSource *mock_rtc_source = new MockRtcSource();
     mock_rtc_sources->mock_source_ = SrsSharedPtr<SrsRtcSource>(mock_rtc_source);
 
-    // Create a real SrsRtcConnection, assembled after its manager is mocked below, so it subscribes to and
-    // unsubscribes from the same manager, never the global one.
+    // Create a real SrsRtcConnection.
     MockRtcAsyncTaskExecutor mock_exec;
     SrsContextId cid;
     cid.set_value("test-rtc-conn-publisher-g711-pcmu-workflow");
@@ -1062,7 +1051,6 @@ VOID TEST(BasicWorkflowRtcConnTest, WorkflowRtcManuallyVerifyForPublisherWithG71
     conn->config_ = mock_config.get();
     conn->dtls_certificate_ = mock_dtls_certificate.get();
     conn->app_factory_ = mock_app_factory.get();
-    conn->assemble();
 
     SrsRtcPublisherNegotiator *pub_neg = dynamic_cast<SrsRtcPublisherNegotiator *>(conn->publisher_negotiator_);
     pub_neg->config_ = mock_config.get();
@@ -1652,8 +1640,6 @@ public:
         conn_->config_ = &config_;
         conn_->dtls_certificate_ = &dtls_certificate_;
         conn_->app_factory_ = &app_factory_;
-        // Subscribe to the mocked manager, which the connection unsubscribes from when freed.
-        conn_->assemble();
 
         SrsRtcPublisherNegotiator *pub_neg = dynamic_cast<SrsRtcPublisherNegotiator *>(conn_->publisher_negotiator_);
         pub_neg->config_ = &config_;
@@ -2025,8 +2011,6 @@ public:
         conn_->config_ = &config_;
         conn_->dtls_certificate_ = &dtls_certificate_;
         conn_->app_factory_ = &app_factory_;
-        // Subscribe to the mocked manager, which the connection unsubscribes from when freed.
-        conn_->assemble();
 
         SrsRtcPublisherNegotiator *pub_neg = dynamic_cast<SrsRtcPublisherNegotiator *>(conn_->publisher_negotiator_);
         pub_neg->config_ = &config_;
@@ -2188,7 +2172,7 @@ public:
     srs_error_t feed_udp(const std::string &bytes)
     {
         std::string copy = bytes;
-        return conn_->udp()->on_rtp((char *)copy.data(), (int)copy.size());
+        return conn_->networks_->udp()->on_rtp((char *)copy.data(), (int)copy.size());
     }
 };
 

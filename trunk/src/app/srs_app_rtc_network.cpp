@@ -836,10 +836,6 @@ void SrsRtcTcpConn::setup()
     skt_ = NULL;
     handshake_timeout_ = SRS_RTC_TCP_HANDSHAKE_TIMEOUT;
 
-    handling_ = false;
-    waiting_ = false;
-    handled_ = srs_cond_new();
-
     conn_manager_ = _srs_conn_manager;
     stat_ = _srs_stat;
     context_ = _srs_context;
@@ -884,7 +880,6 @@ SrsRtcTcpConn::~SrsRtcTcpConn()
     srs_freepa(pkt_);
     srs_freep(delta_);
     srs_freep(skt_);
-    srs_cond_destroy(handled_);
 
     conn_manager_ = NULL;
     stat_ = NULL;
@@ -908,14 +903,6 @@ void SrsRtcTcpConn::interrupt()
     session_ = NULL;
     if (owner_coroutine_)
         owner_coroutine_->interrupt();
-
-    // The session is freed after this, so wait for the coroutine to return from it, for example from a DTLS send
-    // that waits for room in the socket.
-    waiting_ = true;
-    while (handling_) {
-        srs_cond_wait(handled_);
-    }
-    waiting_ = false;
 }
 
 std::string SrsRtcTcpConn::desc()
@@ -946,20 +933,8 @@ srs_error_t SrsRtcTcpConn::cycle()
     stat_->kbps_add_delta(get_id().c_str(), delta_);
 
     if (session_) {
-        if (session_->tcp()->is_establelished()) {
-            // Only expire the session when this network is established, because the client might use UDP.
-            session_->tcp()->set_state(SrsRtcNetworkStateClosed);
-            session_->expire();
-        } else {
-            // Not established, so release the network to allow the client to reconnect over TCP, and never
-            // send by the socket of this connection, which is freed with it. Another coroutine, such as the DTLS
-            // client's ARQ, may still wait in a send on that socket, and closing a socket with a waiter aborts.
-            ISrsRtcTcpNetwork *network = dynamic_cast<ISrsRtcTcpNetwork *>(session_->tcp());
-            if (network && network->owner().get() == this) {
-                network->stop_sends();
-                network->set_owner(SrsSharedResource<ISrsRtcTcpConn>());
-            }
-        }
+        session_->enqueue(SrsRtcSessionPacket::create_tcp_closed(this)); // void
+        session_ = NULL;
     }
 
     if (srs_error_code(err) == ERROR_SOCKET_TIMEOUT) {
@@ -1015,15 +990,11 @@ srs_error_t SrsRtcTcpConn::do_cycle()
             return srs_error_wrap(err, "process rtc tcp pkt");
         }
 
-        handling_ = true;
-        err = on_tcp_pkt(pkt_, npkt);
-        handling_ = false;
-        if (waiting_) {
-            srs_cond_signal(handled_);
+        // The session closed this connection.
+        if (!session_) {
+            return err;
         }
-        if (err != srs_success) {
-            return srs_error_wrap(err, "process rtc tcp pkt");
-        }
+        session_->enqueue(SrsRtcSessionPacket::create_tcp(this, pkt_, npkt)); // void
     }
 
     return err;
@@ -1055,7 +1026,7 @@ srs_error_t SrsRtcTcpConn::handshake()
     srs_assert(!session_);
     ISrsRtcConnection *session = dynamic_cast<ISrsRtcConnection *>(conn_manager_->find_by_name(ping.get_username()));
     // TODO: FIXME: For ICE trickle, we may get STUN packets before SDP answer, so maybe should response it.
-    if (!session) {
+    if (!session || session->is_disposing()) {
         return srs_error_new(ERROR_RTC_TCP_STUN, "no session, stun username=%s", ping.get_username().c_str());
     }
 
@@ -1076,12 +1047,7 @@ srs_error_t SrsRtcTcpConn::handshake()
         network->set_peer_id(ip_, port_);
     }
 
-    handling_ = true;
-    err = network->on_stun(&ping, pkt_, npkt);
-    handling_ = false;
-    if (waiting_) {
-        srs_cond_signal(handled_);
-    }
+    session->enqueue(SrsRtcSessionPacket::create_tcp(this, pkt_, npkt)); // void
 
     return err;
 }
@@ -1109,41 +1075,4 @@ srs_error_t SrsRtcTcpConn::read_packet(char *pkt, int *nb_pkt)
     *nb_pkt = npkt;
 
     return err;
-}
-
-srs_error_t SrsRtcTcpConn::on_tcp_pkt(char *pkt, int nb_pkt)
-{
-    srs_error_t err = srs_success;
-
-    // The session is destroyed.
-    if (!session_)
-        return err;
-
-    bool is_stun = srs_is_stun((uint8_t *)pkt, nb_pkt);
-    bool is_rtp_or_rtcp = srs_is_rtp_or_rtcp((uint8_t *)pkt, nb_pkt);
-    bool is_rtcp = srs_is_rtcp((uint8_t *)pkt, nb_pkt);
-
-    session_->alive();
-
-    if (is_stun) {
-        SrsStunPacket ping;
-        if ((err = ping.decode(pkt, nb_pkt)) != srs_success) {
-            return srs_error_wrap(err, "decode stun packet failed");
-        }
-        return session_->tcp()->on_stun(&ping, pkt, nb_pkt);
-    }
-
-    if (is_rtp_or_rtcp && !is_rtcp) {
-        return session_->tcp()->on_rtp(pkt, nb_pkt);
-    }
-
-    if (is_rtp_or_rtcp && is_rtcp) {
-        return session_->tcp()->on_rtcp(pkt, nb_pkt);
-    }
-
-    if (srs_is_dtls((uint8_t *)pkt, nb_pkt)) {
-        return session_->tcp()->on_dtls(pkt, nb_pkt);
-    }
-
-    return srs_error_new(ERROR_RTC_UDP, "unknown packet");
 }
