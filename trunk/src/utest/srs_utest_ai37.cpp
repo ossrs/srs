@@ -80,6 +80,7 @@ srs_error_t MockDtlsCallbackForHandshake::on_dtls_alert(std::string type, std::s
 
 MockRtcConnectionForCreateSession::MockRtcConnectionForCreateSession()
 {
+    cycles_ = 0;
     add_publisher_error_ = srs_success;
     add_player_error_ = srs_success;
     generate_local_sdp_error_ = srs_success;
@@ -101,6 +102,12 @@ MockRtcConnectionForCreateSession::~MockRtcConnectionForCreateSession()
     if (destroyed_) {
         *destroyed_ = true;
     }
+}
+
+srs_error_t MockRtcConnectionForCreateSession::cycle()
+{
+    cycles_++;
+    return srs_success;
 }
 
 srs_error_t MockRtcConnectionForCreateSession::add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp)
@@ -209,27 +216,6 @@ void MockContextIdSetterForTcpConnCycle::set_cid(const SrsContextId &cid)
 {
     set_cid_count_++;
     cid_ = cid;
-}
-
-MockRtcConnectionForTcpConnCycle::MockRtcConnectionForTcpConnCycle()
-{
-    tcp_network_ = NULL;
-    expire_count_ = 0;
-}
-
-MockRtcConnectionForTcpConnCycle::~MockRtcConnectionForTcpConnCycle()
-{
-    tcp_network_ = NULL;
-}
-
-ISrsRtcNetwork *MockRtcConnectionForTcpConnCycle::tcp()
-{
-    return tcp_network_;
-}
-
-void MockRtcConnectionForTcpConnCycle::expire()
-{
-    expire_count_++;
 }
 
 MockSrtClientHandlerForAcceptor::MockSrtClientHandlerForAcceptor()
@@ -1019,6 +1005,17 @@ public:
         manager_.rtc_sources_ = NULL;
         manager_.app_factory_ = NULL;
     }
+
+public:
+    // Run the session until its cycle is done, then free its executor, as the connection manager does.
+    void run_session()
+    {
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        if (conns_.removed_resources_.size() == 1) {
+            ISrsResource *executor = conns_.removed_resources_.at(0);
+            srs_freep(executor);
+        }
+    }
 };
 
 // A publisher session negotiates its tracks, enables them, generates the answer, waits for STUN, and is registered by
@@ -1057,6 +1054,11 @@ VOID TEST(RtcSessionManagerTest, CreatePublisherSession)
     EXPECT_EQ(1, env.sources_.fetch_or_create_count_);
     EXPECT_EQ((ISrsResource *)conn, env.conns_.name_map_["srvufrag:cliufrag"]);
 
+    env.run_session();
+    EXPECT_EQ(1, conn->cycles_);
+    ASSERT_EQ(2, (int)env.conns_.removed_resources_.size());
+    EXPECT_EQ((ISrsResource *)conn, env.conns_.removed_resources_.at(1));
+
     srs_freep(conn);
 }
 
@@ -1082,6 +1084,11 @@ VOID TEST(RtcSessionManagerTest, CreatePlayerSession)
     EXPECT_EQ(0, env.tokens_.acquire_token_count_);
     EXPECT_TRUE(conn->publish_token_.get() == NULL);
     EXPECT_EQ((ISrsResource *)conn, env.conns_.name_map_["srvufrag:cliufrag"]);
+
+    env.run_session();
+    EXPECT_EQ(1, conn->cycles_);
+    ASSERT_EQ(2, (int)env.conns_.removed_resources_.size());
+    EXPECT_EQ((ISrsResource *)conn, env.conns_.removed_resources_.at(1));
 
     srs_freep(conn);
 }
@@ -1173,6 +1180,7 @@ VOID TEST(RtcSessionManagerTest, CreateSessionFreesFailedConnection)
         EXPECT_TRUE(destroyed) << "step " << step;
         EXPECT_TRUE(env.conns_.name_map_.empty()) << "step " << step;
         EXPECT_TRUE(env.conns_.resources_.empty()) << "step " << step;
+        EXPECT_TRUE(env.conns_.removed_resources_.empty()) << "step " << step;
     }
 }
 
@@ -1193,16 +1201,13 @@ VOID TEST(RtcSessionManagerTest, ExecRtcAsyncWorkRunsTask)
     EXPECT_EQ(1, calls);
 }
 
-// The UDP packets of a session go to its network by kind: RTP, RTCP, DTLS and STUN responses. RTP is the hot path,
-// which switches to the session context only on error.
-VOID TEST(RtcSessionManagerTest, OnUdpPacketDispatchesByKind)
+// The UDP listener only queues the packets of a session to it, whatever the kind.
+VOID TEST(RtcSessionManagerTest, OnUdpPacketPostsToSession)
 {
     srs_error_t err;
 
     MockResourceManagerForUpdateSessions conns;
-    MockRtcNetworkForUdpNetwork network;
     MockRtcConnectionForUpdateSessions conn;
-    conn.udp_network_ = &network;
     conns.fast_id_map_[12345] = &conn;
 
     SrsRtcSessionManager manager;
@@ -1212,60 +1217,100 @@ VOID TEST(RtcSessionManagerTest, OnUdpPacketDispatchesByKind)
     skt.fast_id_ = 12345;
     skt.peer_id_ = "127.0.0.1:50000";
 
-    char pkt[32];
-
-    // RTP.
+    char pkt[20];
     memset(pkt, 0, sizeof(pkt));
-    pkt[0] = (char)0x80;
-    pkt[1] = 96;
     skt.data_ = pkt;
-    skt.size_ = 20;
-    HELPER_EXPECT_SUCCESS(manager.on_udp_packet(&skt));
-    EXPECT_TRUE(network.on_rtp_called_);
-    EXPECT_TRUE(conn.alive_called_);
-    EXPECT_FALSE(conn.switch_to_context_called_);
+    skt.size_ = sizeof(pkt);
 
-    // RTP the network rejects.
-    network.on_rtp_error_ = srs_error_new(ERROR_RTC_RTP, "mock rtp error");
+    // RTP, RTCP, DTLS and an unknown packet.
+    uint8_t first[] = {0x80, 0x80, 22, 0x70};
+    uint8_t second[] = {96, 200, 0, 0};
+    for (int i = 0; i < 4; i++) {
+        pkt[0] = (char)first[i];
+        pkt[1] = (char)second[i];
+        HELPER_EXPECT_SUCCESS(manager.on_udp_packet(&skt));
+        ASSERT_EQ(i + 1, (int)conn.packets_.size());
+        EXPECT_EQ(string(pkt, sizeof(pkt)), conn.packets_.at(i));
+    }
+
+    // A session that ends is gone for its client.
+    conn.is_disposing_ = true;
     err = manager.on_udp_packet(&skt);
-    EXPECT_EQ(ERROR_RTC_RTP, srs_error_code(err));
+    EXPECT_EQ(ERROR_RTC_STUN, srs_error_code(err));
     srs_freep(err);
-    EXPECT_TRUE(conn.switch_to_context_called_);
-
-    // RTCP, a sender report(200).
-    conn.switch_to_context_called_ = false;
-    pkt[1] = (char)200;
-    HELPER_EXPECT_SUCCESS(manager.on_udp_packet(&skt));
-    EXPECT_TRUE(network.on_rtcp_called_);
-    EXPECT_TRUE(conn.switch_to_context_called_);
-
-    // DTLS, a handshake record(22).
-    memset(pkt, 0, sizeof(pkt));
-    pkt[0] = 22;
-    HELPER_EXPECT_SUCCESS(manager.on_udp_packet(&skt));
-    EXPECT_TRUE(network.on_dtls_called_);
-
-    // STUN binding success response, which is not a binding request.
-    memset(pkt, 0, sizeof(pkt));
-    pkt[0] = 0x01;
-    pkt[1] = 0x01;
-    pkt[4] = 0x21;
-    pkt[5] = 0x12;
-    pkt[6] = (char)0xa4;
-    pkt[7] = 0x42;
-    HELPER_EXPECT_SUCCESS(manager.on_udp_packet(&skt));
-    EXPECT_TRUE(network.on_stun_called_);
-
-    // Neither RTP, RTCP, DTLS nor STUN.
-    memset(pkt, 0, sizeof(pkt));
-    pkt[0] = 0x70;
-    err = manager.on_udp_packet(&skt);
-    EXPECT_EQ(ERROR_RTC_UDP, srs_error_code(err));
-    srs_freep(err);
+    EXPECT_EQ(4, (int)conn.packets_.size());
 
     manager.conn_manager_ = NULL;
-    conn.udp_network_ = NULL;
     skt.data_ = NULL;
+}
+
+// A session gives a packet to its network by kind: RTP, RTCP, DTLS and STUN.
+VOID TEST(SrsRtcConnectionTest, PacketGoesToNetworkByKind)
+{
+    srs_error_t err;
+
+    MockRtcAsyncTaskExecutor exec;
+    SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&exec, SrsContextId()));
+    MockRtcNetworkForUdpNetwork network;
+
+    char data[20];
+
+    // RTP.
+    if (true) {
+        memset(data, 0, sizeof(data));
+        data[0] = (char)0x80;
+        data[1] = 96;
+        SrsRtcSessionPacket pkt(data, sizeof(data));
+        HELPER_EXPECT_SUCCESS(conn->do_on_packet(&network, &pkt));
+        EXPECT_TRUE(network.on_rtp_called_);
+        EXPECT_FALSE(network.on_rtcp_called_);
+
+        network.on_rtp_error_ = srs_error_new(ERROR_RTC_RTP, "mock rtp error");
+        err = conn->do_on_packet(&network, &pkt);
+        EXPECT_EQ(ERROR_RTC_RTP, srs_error_code(err));
+        srs_freep(err);
+    }
+
+    // RTCP, a sender report(200).
+    if (true) {
+        data[1] = (char)200;
+        SrsRtcSessionPacket pkt(data, sizeof(data));
+        HELPER_EXPECT_SUCCESS(conn->do_on_packet(&network, &pkt));
+        EXPECT_TRUE(network.on_rtcp_called_);
+    }
+
+    // DTLS, a handshake record(22).
+    if (true) {
+        memset(data, 0, sizeof(data));
+        data[0] = 22;
+        SrsRtcSessionPacket pkt(data, sizeof(data));
+        HELPER_EXPECT_SUCCESS(conn->do_on_packet(&network, &pkt));
+        EXPECT_TRUE(network.on_dtls_called_);
+    }
+
+    // STUN binding success response.
+    if (true) {
+        memset(data, 0, sizeof(data));
+        data[0] = 0x01;
+        data[1] = 0x01;
+        data[4] = 0x21;
+        data[5] = 0x12;
+        data[6] = (char)0xa4;
+        data[7] = 0x42;
+        SrsRtcSessionPacket pkt(data, sizeof(data));
+        HELPER_EXPECT_SUCCESS(conn->do_on_packet(&network, &pkt));
+        EXPECT_TRUE(network.on_stun_called_);
+    }
+
+    // Neither RTP, RTCP, DTLS nor STUN.
+    if (true) {
+        memset(data, 0, sizeof(data));
+        data[0] = 0x70;
+        SrsRtcSessionPacket pkt(data, sizeof(data));
+        err = conn->do_on_packet(&network, &pkt);
+        EXPECT_EQ(ERROR_RTC_UDP, srs_error_code(err));
+        srs_freep(err);
+    }
 }
 
 // A STUN packet that does not decode, or a binding request for no session, is refused.
@@ -1445,7 +1490,7 @@ VOID TEST(SrsRtcConnectionTest, AliveUntilSessionTimeout)
     EXPECT_FALSE(conn->is_alive());
 
     EXPECT_TRUE(conn->tcp() != NULL);
-    EXPECT_TRUE(conn->tcp() != conn->udp());
+    EXPECT_TRUE(conn->tcp() != conn->networks_->udp());
 }
 
 // An RTCP packet that the network fails to write fails the send.
@@ -2252,31 +2297,13 @@ VOID TEST(RtcTcpConnTest, CycleEndsQuietlyWhateverClosedIt)
     EXPECT_EQ(1, stat.on_disconnect_count_);
 }
 
-// When the TCP transport of an established session closes, the session expires, because the client used this
-// transport. A session not established on it does not expire, as the client may still use UDP.
-VOID TEST(RtcTcpConnTest, CycleExpiresEstablishedSession)
+// The TCP transport of a session tells the session when it closed, and then leaves it alone.
+VOID TEST(RtcTcpConnTest, CycleTellsSessionClosed)
 {
     srs_error_t err;
 
-    if (true) {
-        MockAppStatistic stat;
-        MockRtcNetwork network;
-        network.set_established(true);
-        MockRtcConnectionForTcpConnCycle session;
-        session.tcp_network_ = &network;
-
-        HELPER_EXPECT_SUCCESS(ai37_rtc_tcp_conn_cycle(srs_error_new(ERROR_SOCKET_READ, "mock close"), "", &stat, &session));
-        EXPECT_EQ(1, session.expire_count_);
-    }
-
-    if (true) {
-        MockAppStatistic stat;
-        MockRtcNetwork network;
-        network.set_established(false);
-        MockRtcConnectionForTcpConnCycle session;
-        session.tcp_network_ = &network;
-
-        HELPER_EXPECT_SUCCESS(ai37_rtc_tcp_conn_cycle(srs_error_new(ERROR_SOCKET_READ, "mock close"), "", &stat, &session));
-        EXPECT_EQ(0, session.expire_count_);
-    }
+    MockAppStatistic stat;
+    MockRtcConnectionForUpdateSessions session;
+    HELPER_EXPECT_SUCCESS(ai37_rtc_tcp_conn_cycle(srs_error_new(ERROR_SOCKET_READ, "mock close"), "", &stat, &session));
+    EXPECT_EQ(1, session.tcp_closed_);
 }

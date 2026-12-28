@@ -114,6 +114,8 @@ public:
 class MockRtcConnectionForUdpNetwork : public ISrsRtcConnection
 {
 public:
+    std::vector<std::string> packets_;
+    int tcp_closed_;
     srs_error_t on_dtls_alert_error_;
     std::string last_alert_type_;
     std::string last_alert_desc_;
@@ -125,8 +127,6 @@ public:
     // The error on_binding_request returns, to reject the binding request.
     srs_error_t binding_request_error_;
     int binding_requests_;
-    // The network udp() returns.
-    ISrsRtcNetwork *udp_network_;
 
 public:
     MockRtcConnectionForUdpNetwork();
@@ -136,11 +136,6 @@ public:
     // ISrsResource interface
     virtual const SrsContextId &get_id();
     virtual std::string desc();
-    virtual void on_disposing(ISrsResource *c);
-
-public:
-    // ISrsDisposingHandler interface
-    virtual void on_before_dispose(ISrsResource *c);
 
 public:
     // ISrsExpire interface
@@ -172,12 +167,14 @@ public:
     virtual srs_error_t on_rtp_plaintext(char *data, int nb_data);
     virtual srs_error_t on_rtcp(char *data, int nb_data);
     virtual srs_error_t on_binding_request(SrsStunPacket *r, std::string &ice_pwd);
-    virtual ISrsRtcNetwork *udp();
     virtual ISrsRtcNetwork *tcp();
-    virtual void alive();
     virtual bool is_alive();
     virtual bool is_disposing();
     virtual void switch_to_context();
+    virtual srs_error_t cycle();
+    virtual void setup_owner(ISrsInterruptable *owner_coroutine);
+    virtual void enqueue(SrsRtcSessionPacket *pkt);
+    virtual bool is_busy();
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual srs_error_t add_player(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual void set_all_tracks_status(std::string stream_uri, bool is_publish, bool status);
@@ -554,14 +551,14 @@ public:
 class MockRtcConnectionForTcpConn : public ISrsRtcConnection
 {
 public:
+    std::vector<std::string> packets_;
+    int tcp_closed_;
     MockRtcConnectionForTcpConn();
     virtual ~MockRtcConnectionForTcpConn();
 
 public:
     virtual const SrsContextId &get_id();
     virtual std::string desc();
-    virtual void on_disposing(ISrsResource *c);
-    virtual void on_before_dispose(ISrsResource *c);
     virtual void expire();
     virtual srs_error_t send_rtcp(char *data, int nb_data);
     virtual srs_error_t send_rtcp_rr(uint32_t ssrc, SrsRtpRingBuffer *rtp_queue, const uint64_t &last_send_systime, const SrsNtp &last_send_ntp);
@@ -578,12 +575,14 @@ public:
     virtual srs_error_t on_rtp_plaintext(char *buf, int nb_buf);
     virtual srs_error_t on_rtcp(char *buf, int nb_buf);
     virtual srs_error_t on_binding_request(SrsStunPacket *r, std::string &ice_pwd);
-    virtual ISrsRtcNetwork *udp();
     virtual ISrsRtcNetwork *tcp();
-    virtual void alive();
     virtual bool is_alive();
     virtual bool is_disposing();
     virtual void switch_to_context();
+    virtual srs_error_t cycle();
+    virtual void setup_owner(ISrsInterruptable *owner_coroutine);
+    virtual void enqueue(SrsRtcSessionPacket *pkt);
+    virtual bool is_busy();
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual srs_error_t add_player(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual void set_all_tracks_status(std::string stream_uri, bool is_publish, bool status);
@@ -912,6 +911,8 @@ public:
 class MockRtcConnectionForTcpConnHandshake : public ISrsRtcConnection
 {
 public:
+    std::vector<std::string> packets_;
+    int tcp_closed_;
     ISrsRtcNetwork *tcp_network_;
     std::string ice_pwd_;
     bool switch_to_context_called_;
@@ -924,8 +925,6 @@ public:
 public:
     virtual const SrsContextId &get_id();
     virtual std::string desc();
-    virtual void on_disposing(ISrsResource *c);
-    virtual void on_before_dispose(ISrsResource *c);
     virtual void expire();
     virtual srs_error_t send_rtcp(char *data, int nb_data);
     virtual srs_error_t send_rtcp_rr(uint32_t ssrc, SrsRtpRingBuffer *rtp_queue, const uint64_t &last_send_systime, const SrsNtp &last_send_ntp);
@@ -942,12 +941,14 @@ public:
     virtual srs_error_t on_rtp_plaintext(char *buf, int nb_buf);
     virtual srs_error_t on_rtcp(char *buf, int nb_buf);
     virtual srs_error_t on_binding_request(SrsStunPacket *r, std::string &ice_pwd);
-    virtual ISrsRtcNetwork *udp();
     virtual ISrsRtcNetwork *tcp();
-    virtual void alive();
     virtual bool is_alive();
     virtual bool is_disposing();
     virtual void switch_to_context();
+    virtual srs_error_t cycle();
+    virtual void setup_owner(ISrsInterruptable *owner_coroutine);
+    virtual void enqueue(SrsRtcSessionPacket *pkt);
+    virtual bool is_busy();
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual srs_error_t add_player(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual void set_all_tracks_status(std::string stream_uri, bool is_publish, bool status);

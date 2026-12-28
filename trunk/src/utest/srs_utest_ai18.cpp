@@ -3355,17 +3355,15 @@ void MockAppFactoryForSessionManager::reset()
 // Mock ISrsRtcConnection implementation for srs_update_rtc_sessions test
 MockRtcConnectionForUpdateSessions::MockRtcConnectionForUpdateSessions()
 {
+    tcp_closed_ = 0;
     is_alive_ = true;
     is_disposing_ = false;
     username_ = "test-user";
     switch_to_context_called_ = false;
-    alive_called_ = false;
-    udp_network_ = NULL;
 }
 
 MockRtcConnectionForUpdateSessions::~MockRtcConnectionForUpdateSessions()
 {
-    udp_network_ = NULL;
 }
 
 const SrsContextId &MockRtcConnectionForUpdateSessions::get_id()
@@ -3378,16 +3376,9 @@ std::string MockRtcConnectionForUpdateSessions::desc()
     return "MockRtcConnection";
 }
 
-void MockRtcConnectionForUpdateSessions::on_disposing(ISrsResource *c)
-{
-}
-
-void MockRtcConnectionForUpdateSessions::on_before_dispose(ISrsResource *c)
-{
-}
-
 void MockRtcConnectionForUpdateSessions::expire()
 {
+    is_disposing_ = true;
 }
 
 srs_error_t MockRtcConnectionForUpdateSessions::send_rtcp(char *data, int nb_data)
@@ -3458,19 +3449,9 @@ srs_error_t MockRtcConnectionForUpdateSessions::on_binding_request(SrsStunPacket
     return srs_success;
 }
 
-ISrsRtcNetwork *MockRtcConnectionForUpdateSessions::udp()
-{
-    return udp_network_;
-}
-
 ISrsRtcNetwork *MockRtcConnectionForUpdateSessions::tcp()
 {
     return NULL;
-}
-
-void MockRtcConnectionForUpdateSessions::alive()
-{
-    alive_called_ = true;
 }
 
 bool MockRtcConnectionForUpdateSessions::is_alive()
@@ -3481,6 +3462,31 @@ bool MockRtcConnectionForUpdateSessions::is_alive()
 bool MockRtcConnectionForUpdateSessions::is_disposing()
 {
     return is_disposing_;
+}
+
+bool MockRtcConnectionForUpdateSessions::is_busy()
+{
+    return false;
+}
+
+srs_error_t MockRtcConnectionForUpdateSessions::cycle()
+{
+    return srs_success;
+}
+
+void MockRtcConnectionForUpdateSessions::setup_owner(ISrsInterruptable *owner_coroutine)
+{
+}
+
+void MockRtcConnectionForUpdateSessions::enqueue(SrsRtcSessionPacket *pkt)
+{
+    if (pkt->data_) {
+        packets_.push_back(string(pkt->data_, pkt->size_));
+    } else {
+        tcp_closed_++;
+    }
+
+    srs_freep(pkt);
 }
 
 void MockRtcConnectionForUpdateSessions::switch_to_context()
@@ -3659,8 +3665,8 @@ void MockResourceManagerForUpdateSessions::reset()
 }
 
 // Unit test for SrsRtcSessionManager::srs_update_rtc_sessions
-// This test verifies the major use scenario: checking sessions and disposing dead sessions
-VOID TEST(RtcSessionManagerTest, UpdateRtcSessions_CheckAndDisposeDeadSessions)
+// This test verifies the major use scenario: a dead session is told to end, and ends by its own coroutine
+VOID TEST(RtcSessionManagerTest, UpdateRtcSessions_ExpiresDeadSession)
 {
     // Create mock connection manager
     SrsUniquePtr<MockResourceManagerForUpdateSessions> mock_conn_manager(new MockResourceManagerForUpdateSessions());
@@ -3671,63 +3677,20 @@ VOID TEST(RtcSessionManagerTest, UpdateRtcSessions_CheckAndDisposeDeadSessions)
     // Inject mock connection manager
     session_manager->conn_manager_ = mock_conn_manager.get();
 
-    // Test scenario: Multiple sessions with different states
-    // - Session 1: Alive session (should be counted, not removed)
-    // - Session 2: Dead session (not alive, should be removed)
-    // - Session 3: Disposing session (should be ignored)
-    // - Session 4: Alive session (should be counted, not removed)
-
-    // Create mock sessions
+    // A live session, and one that timed out.
     MockRtcConnectionForUpdateSessions *session1 = new MockRtcConnectionForUpdateSessions();
-    session1->is_alive_ = true;
-    session1->is_disposing_ = false;
-    session1->username_ = "user1";
-
     MockRtcConnectionForUpdateSessions *session2 = new MockRtcConnectionForUpdateSessions();
-    session2->is_alive_ = false; // Dead session
-    session2->is_disposing_ = false;
-    session2->username_ = "user2";
+    session2->is_alive_ = false;
 
-    MockRtcConnectionForUpdateSessions *session3 = new MockRtcConnectionForUpdateSessions();
-    session3->is_alive_ = false;
-    session3->is_disposing_ = true; // Already disposing
-    session3->username_ = "user3";
-
-    MockRtcConnectionForUpdateSessions *session4 = new MockRtcConnectionForUpdateSessions();
-    session4->is_alive_ = true;
-    session4->is_disposing_ = false;
-    session4->username_ = "user4";
-
-    // Add sessions to mock connection manager
     mock_conn_manager->add(session1);
     mock_conn_manager->add(session2);
-    mock_conn_manager->add(session3);
-    mock_conn_manager->add(session4);
 
-    // Verify initial state
-    EXPECT_EQ(mock_conn_manager->size(), 4);
-    EXPECT_EQ(mock_conn_manager->removed_resources_.size(), 0);
-
-    // Call srs_update_rtc_sessions
     session_manager->srs_update_rtc_sessions();
 
-    // Verify results:
-    // 1. Dead session (session2) should be removed
-    EXPECT_EQ(mock_conn_manager->removed_resources_.size(), 1);
-    EXPECT_EQ(mock_conn_manager->removed_resources_[0], session2);
-
-    // 2. switch_to_context should be called for dead session
-    EXPECT_TRUE(session2->switch_to_context_called_);
-
-    // 3. Alive sessions should NOT be removed
-    EXPECT_FALSE(session1->switch_to_context_called_);
-    EXPECT_FALSE(session4->switch_to_context_called_);
-
-    // 4. Disposing session should be ignored (not removed again)
-    EXPECT_FALSE(session3->switch_to_context_called_);
-
-    // 5. Connection manager should have 3 sessions left (session1, session3, session4)
-    EXPECT_EQ(mock_conn_manager->size(), 3);
+    EXPECT_EQ(0, (int)mock_conn_manager->removed_resources_.size());
+    EXPECT_EQ(2, (int)mock_conn_manager->size());
+    EXPECT_FALSE(session1->is_disposing_);
+    EXPECT_TRUE(session2->is_disposing_);
 
     // Clean up - set to NULL to avoid double-free
     session_manager->conn_manager_ = NULL;
@@ -3735,8 +3698,6 @@ VOID TEST(RtcSessionManagerTest, UpdateRtcSessions_CheckAndDisposeDeadSessions)
     // Free mock sessions
     srs_freep(session1);
     srs_freep(session2);
-    srs_freep(session3);
-    srs_freep(session4);
 }
 
 // Mock ISrsRtcNetwork implementation for on_udp_packet tests

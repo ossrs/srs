@@ -2,13 +2,16 @@
 
 For memory, follow `references/cpp-memory-safety.md`: ownership, coroutine switches, input bounds and the sanitizer runs.
 
-## Iterator
+## Container Element
 
-Never use `it->first` or `it->second` directly. Declare a variable first:
+Never use a container element directly, such as `it->first`, `it->second`, `front()`, `back()`, `at(i)` or `v[i]`. Declare a variable first, in tests too:
 
 ```cpp
 SrsRtcTrackDescription *track = it->second;
 srs_freep(track);
+
+SrsRtpPacket *first = queue_.front();
+uint32_t timestamp = first->header_.get_timestamp();
 ```
 
 ## Void Call

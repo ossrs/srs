@@ -2240,13 +2240,11 @@ VOID TEST(ProtocolRtcStunTest, ChromeNominatesPairAsControllingAgent_AcceptedUnd
 }
 
 // Passes a STUN datagram from the address of a known session to the session manager, as the UDP listener does, and
-// returns the error code, telling whether the session's network got the packet.
-static int stun_session_manager_receive(std::string datagram, bool *network_got_it)
+// returns the error code, telling whether the session got the packet.
+static int stun_session_manager_receive(std::string datagram, bool *session_got_it)
 {
     MockResourceManagerForUpdateSessions conns;
-    MockRtcNetworkForUdpNetwork network;
     MockRtcConnectionForUpdateSessions conn;
-    conn.udp_network_ = &network;
     conns.fast_id_map_[12345] = &conn;
 
     SrsRtcSessionManager manager;
@@ -2262,9 +2260,8 @@ static int stun_session_manager_receive(std::string datagram, bool *network_got_
     int code = srs_error_code(err);
     srs_freep(err);
 
-    *network_got_it = network.on_stun_called_;
+    *session_got_it = !conn.packets_.empty();
     manager.conn_manager_ = NULL;
-    conn.udp_network_ = NULL;
     skt.data_ = NULL;
     return code;
 }
@@ -2274,16 +2271,16 @@ static int stun_session_manager_receive(std::string datagram, bool *network_got_
 VOID TEST(ProtocolRtcStunTest, BindingRequestNotMatchingItsLength_RefusedBeforeSession)
 {
     std::string request = stun_controlling_binding_request("srvufrag:cliufrag", "pwd", true);
-    bool network_got_it = true;
+    bool session_got_it = true;
 
     // The FINGERPRINT lost at the end.
-    EXPECT_EQ(ERROR_RTC_STUN, stun_session_manager_receive(request.substr(0, request.size() - 8), &network_got_it));
-    EXPECT_FALSE(network_got_it);
+    EXPECT_EQ(ERROR_RTC_STUN, stun_session_manager_receive(request.substr(0, request.size() - 8), &session_got_it));
+    EXPECT_FALSE(session_got_it);
 
     // Four bytes after the message.
-    network_got_it = true;
-    EXPECT_EQ(ERROR_RTC_STUN, stun_session_manager_receive(request + std::string(4, '\0'), &network_got_it));
-    EXPECT_FALSE(network_got_it);
+    session_got_it = true;
+    EXPECT_EQ(ERROR_RTC_STUN, stun_session_manager_receive(request + std::string(4, '\0'), &session_got_it));
+    EXPECT_FALSE(session_got_it);
 }
 
 // A binding request whose USERNAME says it is longer than the rest of the message is refused, rather than reading the
@@ -2295,9 +2292,9 @@ VOID TEST(ProtocolRtcStunTest, AttributeLongerThanMessage_RefusedBeforeSession)
     request[22] = 0x01;
     request[23] = 0x00;
 
-    bool network_got_it = true;
-    EXPECT_EQ(ERROR_RTC_STUN, stun_session_manager_receive(request, &network_got_it));
-    EXPECT_FALSE(network_got_it);
+    bool session_got_it = true;
+    EXPECT_EQ(ERROR_RTC_STUN, stun_session_manager_receive(request, &session_got_it));
+    EXPECT_FALSE(session_got_it);
 }
 
 // A binding request whose last attribute is not a multiple of 4 bytes, without the padding RFC 5389 section 15
@@ -2318,9 +2315,9 @@ VOID TEST(ProtocolRtcStunTest, LastAttributeWithoutPadding_RefusedBeforeSession)
         request[3] = (char)(attr.size() & 0xff);
         request += attr;
 
-        bool network_got_it = true;
-        EXPECT_EQ(ERROR_RTC_STUN, stun_session_manager_receive(request, &network_got_it));
-        EXPECT_FALSE(network_got_it);
+        bool session_got_it = true;
+        EXPECT_EQ(ERROR_RTC_STUN, stun_session_manager_receive(request, &session_got_it));
+        EXPECT_FALSE(session_got_it);
     }
 }
 

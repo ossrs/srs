@@ -1254,40 +1254,11 @@ VOID TEST(SrsRtcConnectionTest, TestConstructorAndDestructor)
     EXPECT_TRUE(conn->rtc_sources_ != NULL);
     EXPECT_TRUE(conn->config_ != NULL);
 
-    // Call assemble to test subscription
-    conn->assemble();
-
     // Test destructor by letting the unique_ptr go out of scope
     // This will automatically call the destructor and verify proper cleanup
 }
 
 // Mock RTC connection implementation
-MockRtcConnectionForDispose::MockRtcConnectionForDispose()
-{
-    cid_.set_value("mock-rtc-connection-dispose");
-    desc_ = "Mock RTC Connection for Dispose Test";
-    disposing_ = false;
-}
-
-MockRtcConnectionForDispose::~MockRtcConnectionForDispose()
-{
-}
-
-const SrsContextId &MockRtcConnectionForDispose::get_id()
-{
-    return cid_;
-}
-
-std::string MockRtcConnectionForDispose::desc()
-{
-    return desc_;
-}
-
-void MockRtcConnectionForDispose::set_disposing(bool disposing)
-{
-    disposing_ = disposing;
-}
-
 // Mock connection manager implementation
 MockConnectionManagerForExpire::MockConnectionManagerForExpire()
 {
@@ -1617,34 +1588,6 @@ srs_error_t MockRtcSourceForSlowPublish::on_publish()
     return srs_success;
 }
 
-MockRtcSessionDisposer::MockRtcSessionDisposer(SrsRtcConnection *session, MockRtcSourceForSlowPublish *source, srs_utime_t delay)
-{
-    session_ = session;
-    source_ = source;
-    delay_ = delay;
-
-    published_at_free_ = false;
-    done_ = false;
-}
-
-MockRtcSessionDisposer::~MockRtcSessionDisposer()
-{
-}
-
-srs_error_t MockRtcSessionDisposer::cycle()
-{
-    srs_usleep(delay_);
-
-    session_->on_before_dispose(session_);
-    session_->on_disposing(session_);
-
-    published_at_free_ = source_->published_;
-    srs_freep(session_);
-    done_ = true;
-
-    return srs_success;
-}
-
 MockRtcPeerDtlsDone::MockRtcPeerDtlsDone(ISrsRtcNetwork *network, srs_utime_t delay)
 {
     network_ = network;
@@ -1676,11 +1619,9 @@ VOID TEST(SrsRtcConnectionTest, PublisherStartFailsEndsSession)
     srs_error_t err;
 
     MockRtcAsyncTaskExecutor mock_exec;
-    SrsUniquePtr<MockConnectionManagerForExpire> conn_manager(new MockConnectionManagerForExpire());
     SrsContextId cid;
     cid.set_value("test-rtc-connection-publisher-start-fails");
     SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&mock_exec, cid));
-    conn->conn_manager_ = conn_manager.get();
 
     MockRtcSourceForStartFails *source = new MockRtcSourceForStartFails();
     SrsRtcPublishStream *publisher = new SrsRtcPublishStream(&mock_exec, conn.get(), conn.get(), cid);
@@ -1691,8 +1632,7 @@ VOID TEST(SrsRtcConnectionTest, PublisherStartFailsEndsSession)
     HELPER_EXPECT_SUCCESS(conn->on_dtls_handshake_done());
     EXPECT_EQ(1, source->on_publish_count_);
     EXPECT_FALSE(publisher->is_sender_started_);
-    EXPECT_EQ(1, conn_manager->remove_count_);
-    EXPECT_TRUE(conn_manager->removed_resource_ == conn.get());
+    EXPECT_TRUE(conn->is_disposing());
 }
 
 // A player that can't start ends its session the same way.
@@ -1703,11 +1643,9 @@ VOID TEST(SrsRtcConnectionTest, PlayerStartFailsEndsSession)
     MockRtcAsyncTaskExecutor mock_exec;
     MockRtcPacketSender mock_sender;
     MockAppFactoryForStartFails mock_factory;
-    SrsUniquePtr<MockConnectionManagerForExpire> conn_manager(new MockConnectionManagerForExpire());
     SrsContextId cid;
     cid.set_value("test-rtc-connection-player-start-fails");
     SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&mock_exec, cid));
-    conn->conn_manager_ = conn_manager.get();
 
     SrsRtcPlayStream *player = new SrsRtcPlayStream(&mock_exec, conn.get(), &mock_sender, cid);
     player->app_factory_ = &mock_factory;
@@ -1716,8 +1654,7 @@ VOID TEST(SrsRtcConnectionTest, PlayerStartFailsEndsSession)
     HELPER_EXPECT_SUCCESS(conn->on_dtls_handshake_done());
     EXPECT_EQ(1, mock_factory.create_coroutine_count_);
     EXPECT_FALSE(player->is_started_);
-    EXPECT_EQ(1, conn_manager->remove_count_);
-    EXPECT_TRUE(conn_manager->removed_resource_ == conn.get());
+    EXPECT_TRUE(conn->is_disposing());
 }
 
 // A session that starts ends nothing.
@@ -1726,51 +1663,16 @@ VOID TEST(SrsRtcConnectionTest, StreamsStartKeepsSession)
     srs_error_t err;
 
     MockRtcAsyncTaskExecutor mock_exec;
-    SrsUniquePtr<MockConnectionManagerForExpire> conn_manager(new MockConnectionManagerForExpire());
     SrsContextId cid;
     cid.set_value("test-rtc-connection-streams-start");
     SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&mock_exec, cid));
-    conn->conn_manager_ = conn_manager.get();
 
     SrsRtcPublishStream *publisher = new SrsRtcPublishStream(&mock_exec, conn.get(), conn.get(), cid);
     publisher->is_sender_started_ = true;
     conn->publishers_["/live/livestream"] = publisher;
 
     HELPER_EXPECT_SUCCESS(conn->on_dtls_handshake_done());
-    EXPECT_EQ(0, conn_manager->remove_count_);
-}
-
-// A WHIP publisher's session ends, by a DELETE or a timeout, while DTLS is done and its stream starts, and the publish
-// of the stream waits, such as on the forward.backend of the origin hub. The UDP listener runs the start, not a
-// coroutine of the session, so the session must be freed only after its stream started.
-VOID TEST(SrsRtcConnectionTest, SessionEndsWhilePublisherStarts)
-{
-    srs_error_t err;
-
-    MockRtcAsyncTaskExecutor mock_exec;
-    SrsUniquePtr<MockConnectionManagerForExpire> conn_manager(new MockConnectionManagerForExpire());
-    SrsContextId cid;
-    cid.set_value("test-rtc-connection-ends-while-publisher-starts");
-    SrsRtcConnection *conn = new SrsRtcConnection(&mock_exec, cid);
-    conn->conn_manager_ = conn_manager.get();
-
-    MockRtcSourceForSlowPublish *source = new MockRtcSourceForSlowPublish(20 * SRS_UTIME_MILLISECONDS);
-    SrsSharedPtr<SrsRtcSource> source_ptr(source);
-    SrsRtcPublishStream *publisher = new SrsRtcPublishStream(&mock_exec, conn, conn, cid);
-    publisher->source_ = source_ptr;
-    conn->publishers_["/live/livestream"] = publisher;
-
-    MockRtcSessionDisposer disposer(conn, source, 5 * SRS_UTIME_MILLISECONDS);
-    SrsUniquePtr<SrsSTCoroutine> trd(new SrsSTCoroutine("disposer", &disposer));
-    HELPER_ASSERT_SUCCESS(trd->start());
-
-    HELPER_EXPECT_SUCCESS(conn->on_dtls_handshake_done());
-
-    for (int i = 0; i < 300 && !disposer.done_; i++) {
-        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
-    }
-    EXPECT_TRUE(disposer.done_);
-    EXPECT_TRUE(disposer.published_at_free_) << "the session was freed while its publisher started";
+    EXPECT_FALSE(conn->is_disposing());
 }
 
 // A session has a UDP and a TCP network, each with its own DTLS, and a peer may finish DTLS on both. The second may
@@ -1780,11 +1682,9 @@ VOID TEST(SrsRtcConnectionTest, StreamsStartOnceForBothNetworks)
     srs_error_t err;
 
     MockRtcAsyncTaskExecutor mock_exec;
-    SrsUniquePtr<MockConnectionManagerForExpire> conn_manager(new MockConnectionManagerForExpire());
     SrsContextId cid;
     cid.set_value("test-rtc-connection-streams-start-once");
     SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&mock_exec, cid));
-    conn->conn_manager_ = conn_manager.get();
 
     MockRtcSourceForSlowPublish *source = new MockRtcSourceForSlowPublish(20 * SRS_UTIME_MILLISECONDS);
     SrsSharedPtr<SrsRtcSource> source_ptr(source);
@@ -1805,40 +1705,6 @@ VOID TEST(SrsRtcConnectionTest, StreamsStartOnceForBothNetworks)
     EXPECT_EQ(1, source->on_publish_count_) << "the streams started again for the other network";
 }
 
-VOID TEST(SrsRtcConnectionTest, OnBeforeDisposeTypicalScenario)
-{
-
-    // Create mock executor for SrsRtcConnection
-    MockRtcAsyncTaskExecutor mock_exec;
-    SrsContextId cid;
-    cid.set_value("test-rtc-connection-dispose");
-
-    // Create SrsRtcConnection with mock dependencies
-    SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&mock_exec, cid));
-
-    // Test typical scenario: calling on_before_dispose with the connection itself
-    // This simulates the resource manager calling on_before_dispose when removing the connection
-
-    // Initially disposing_ should be false
-    EXPECT_FALSE(conn->disposing_);
-
-    // Call on_before_dispose with the connection itself (typical disposal scenario)
-    conn->on_before_dispose(conn.get());
-
-    // After calling on_before_dispose with itself, disposing_ should be set to true
-    EXPECT_TRUE(conn->disposing_);
-
-    // Test calling on_before_dispose again - should return early due to disposing_ being true
-    // This verifies the guard condition works correctly
-    conn->on_before_dispose(conn.get());
-    EXPECT_TRUE(conn->disposing_); // Should still be true
-
-    // Test calling on_before_dispose with a different resource - should not affect disposing_
-    MockRtcConnectionForDispose other_resource;
-    conn->on_before_dispose(&other_resource);
-    EXPECT_TRUE(conn->disposing_); // Should remain true
-}
-
 VOID TEST(SrsRtcConnectionTest, TestConnectionBasicOperations)
 {
     // Create mock executor
@@ -1850,10 +1716,6 @@ VOID TEST(SrsRtcConnectionTest, TestConnectionBasicOperations)
 
     // Test initial state - disposing should be false
     EXPECT_FALSE(conn->disposing_);
-
-    // Test on_disposing method - should return early when disposing_ is false
-    conn->on_disposing(conn.get());
-    EXPECT_FALSE(conn->disposing_); // Should remain false since disposing_ was false
 
     // Test get_id method
     const SrsContextId &conn_id = conn->get_id();
@@ -2144,7 +2006,6 @@ VOID TEST(SrsRtcConnectionTest, DoSendPacketTypicalScenario)
 
     // Create SrsRtcConnection with mock dependencies
     SrsUniquePtr<MockRtcConnectionForNack> conn(new MockRtcConnectionForNack(&mock_exec, cid));
-    conn->assemble();
 
     // Create a test RTP packet
     SrsUniquePtr<SrsRtpPacket> pkt(new SrsRtpPacket());
@@ -2269,37 +2130,21 @@ VOID TEST(SrsRtcConnectionTest, SendRtcpRrTypicalScenario)
     conn->reset();
 }
 
+// An expired session runs on until its own coroutine ends it, and may be expired again meanwhile.
 VOID TEST(SrsRtcConnectionTest, ExpireTypicalScenario)
 {
-    // Create mock executor
     MockRtcAsyncTaskExecutor mock_exec;
     SrsContextId cid;
     cid.set_value("test-rtc-connection-expire");
-
-    // Create mock connection manager to track remove calls (heap allocated to avoid scope issues)
-    SrsUniquePtr<MockConnectionManagerForExpire> mock_conn_manager(new MockConnectionManagerForExpire());
-
-    // Create SrsRtcConnection with mock dependencies
     SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&mock_exec, cid));
+    EXPECT_FALSE(conn->is_disposing());
 
-    // Set the mock connection manager (replace the default one)
-    conn->conn_manager_ = mock_conn_manager.get();
-
-    // Initially, no remove calls should have been made
-    EXPECT_EQ(0, mock_conn_manager->remove_count_);
-    EXPECT_TRUE(mock_conn_manager->removed_resource_ == NULL);
-
-    // Test typical expire scenario - should call conn_manager_->remove(this)
     conn->expire();
+    EXPECT_TRUE(conn->is_disposing());
 
-    // Verify that the connection manager's remove method was called with the connection itself
-    EXPECT_EQ(1, mock_conn_manager->remove_count_);
-    EXPECT_TRUE(mock_conn_manager->removed_resource_ == conn.get());
-
-    // Test calling expire again - should call remove again
     conn->expire();
-    EXPECT_EQ(2, mock_conn_manager->remove_count_);
-    EXPECT_TRUE(mock_conn_manager->removed_resource_ == conn.get());
+    EXPECT_TRUE(conn->is_disposing());
+    EXPECT_TRUE(conn->networks_ != NULL);
 }
 
 VOID TEST(SrsRtcConnectionTest, FindPublisherTypicalScenario)
@@ -2922,60 +2767,30 @@ VOID TEST(RtcConnectionTest, DispatchRtcp)
     // 9. The function succeeds even when no publishers/players are found (logs warnings)
 }
 
+// A fatal alert, or the close notify of a client that leaves, ends the session, and no other alert does.
 VOID TEST(SrsRtcConnectionTest, OnDtlsAlertTypicalScenario)
 {
     srs_error_t err;
 
-    // Create mock executor
-    MockRtcAsyncTaskExecutor mock_exec;
-    SrsContextId cid;
-    cid.set_value("test-rtc-connection-dtls-alert");
+    struct {
+        const char *type_;
+        const char *desc_;
+        bool ends_;
+    } alerts[] = {
+        {"fatal", "handshake_failure", true},
+        {"warning", "CN", true},
+        {"warning", "other_warning", false},
+        {"info", "some_info", false},
+    };
 
-    // Create mock connection manager to track remove calls
-    SrsUniquePtr<MockConnectionManagerForExpire> mock_conn_manager(new MockConnectionManagerForExpire());
+    for (int i = 0; i < 4; i++) {
+        MockRtcAsyncTaskExecutor mock_exec;
+        SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&mock_exec, SrsContextId()));
+        conn->username_ = "test-user-12345";
 
-    // Create SrsRtcConnection with mock dependencies
-    SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&mock_exec, cid));
-
-    // Set the mock connection manager
-    conn->conn_manager_ = mock_conn_manager.get();
-
-    // Set username for testing
-    conn->username_ = "test-user-12345";
-
-    // Test scenario 1: Fatal alert should trigger connection removal
-    HELPER_EXPECT_SUCCESS(conn->on_dtls_alert("fatal", "handshake_failure"));
-    EXPECT_EQ(1, mock_conn_manager->remove_count_);
-    EXPECT_TRUE(mock_conn_manager->removed_resource_ == conn.get());
-
-    // Reset mock for next test
-    mock_conn_manager->reset();
-
-    // Test scenario 2: Warning with CN (Close Notify) should trigger connection removal
-    HELPER_EXPECT_SUCCESS(conn->on_dtls_alert("warning", "CN"));
-    EXPECT_EQ(1, mock_conn_manager->remove_count_);
-    EXPECT_TRUE(mock_conn_manager->removed_resource_ == conn.get());
-
-    // Reset mock for next test
-    mock_conn_manager->reset();
-
-    // Test scenario 3: Warning with other description should NOT trigger connection removal
-    HELPER_EXPECT_SUCCESS(conn->on_dtls_alert("warning", "other_warning"));
-    EXPECT_EQ(0, mock_conn_manager->remove_count_);
-    EXPECT_TRUE(mock_conn_manager->removed_resource_ == NULL);
-
-    // Test scenario 4: Info alert should NOT trigger connection removal
-    HELPER_EXPECT_SUCCESS(conn->on_dtls_alert("info", "some_info"));
-    EXPECT_EQ(0, mock_conn_manager->remove_count_);
-    EXPECT_TRUE(mock_conn_manager->removed_resource_ == NULL);
-
-    // This test verifies:
-    // 1. Fatal alerts trigger connection removal via conn_manager_->remove()
-    // 2. Warning alerts with "CN" (Close Notify) trigger connection removal
-    // 3. Other warning types do not trigger connection removal
-    // 4. Non-fatal, non-CN alerts are handled gracefully without removal
-    // 5. The function always returns srs_success regardless of alert type
-    // 6. Context switching and tracing work correctly for removal cases
+        HELPER_EXPECT_SUCCESS(conn->on_dtls_alert(alerts[i].type_, alerts[i].desc_));
+        EXPECT_EQ(alerts[i].ends_, conn->is_disposing()) << alerts[i].type_ << " " << alerts[i].desc_;
+    }
 }
 
 VOID TEST(SrsRtcConnectionTest, OnRtpPlaintextTypicalScenario)
@@ -3232,7 +3047,6 @@ VOID TEST(SrsRtcConnectionTest, SendRtcpTypicalScenario)
 
     // Create RTC connection with mock executor
     SrsUniquePtr<SrsRtcConnection> conn(new SrsRtcConnection(&mock_exec, cid));
-    conn->assemble();
 
     // Create a mock network and replace the networks' available network
     MockRtcNetwork mock_network;

@@ -72,24 +72,6 @@ public:
     void reset();
 };
 
-// Mock RTC connection for testing on_before_dispose
-class MockRtcConnectionForDispose : public ISrsResource
-{
-public:
-    SrsContextId cid_;
-    std::string desc_;
-    bool disposing_;
-
-public:
-    MockRtcConnectionForDispose();
-    virtual ~MockRtcConnectionForDispose();
-
-public:
-    virtual const SrsContextId &get_id();
-    virtual std::string desc();
-    void set_disposing(bool disposing);
-};
-
 // Mock connection manager for testing expire functionality
 class MockConnectionManagerForExpire : public ISrsResourceManager
 {
@@ -235,27 +217,6 @@ public:
 
 public:
     virtual srs_error_t on_publish();
-};
-
-// Ends a session after a delay, as the resource manager does after a WHIP DELETE or a session timeout: the
-// disposing callbacks, then the free.
-class MockRtcSessionDisposer : public ISrsCoroutineHandler
-{
-public:
-    SrsRtcConnection *session_;
-    MockRtcSourceForSlowPublish *source_;
-    srs_utime_t delay_;
-
-public:
-    bool published_at_free_;
-    bool done_;
-
-public:
-    MockRtcSessionDisposer(SrsRtcConnection *session, MockRtcSourceForSlowPublish *source, srs_utime_t delay);
-    virtual ~MockRtcSessionDisposer();
-
-public:
-    virtual srs_error_t cycle();
 };
 
 // Finishes DTLS on a network of a session after a delay, as a peer's DTLS handshake on that network does.

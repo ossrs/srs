@@ -25,6 +25,7 @@
 #include <srs_protocol_sdp.hpp>
 #include <srs_protocol_st.hpp>
 
+#include <deque>
 #include <map>
 #include <string>
 #include <vector>
@@ -77,6 +78,7 @@ class ISrsRtcPlayStream;
 class ISrsRtcFormat;
 class ISrsRtcBlackhole;
 class ISrsRand;
+class ISrsRtcTcpConn;
 
 const uint8_t kSR = 200;
 const uint8_t kRR = 201;
@@ -713,8 +715,37 @@ public:
     virtual srs_error_t exec_rtc_async_work(ISrsAsyncCallTask *t) = 0;
 };
 
+// The most packets a session keeps while it is busy, such as in a hook. A 5Mbps stream sends about 500 per second.
+#define SRS_RTC_SESSION_MAX_PACKETS 2048
+
+class SrsRtcSessionPacket
+{
+public:
+    // The TCP connection it came from, or NULL for UDP. Only for comparing, because it may be freed already.
+    ISrsRtcTcpConn *tcp_;
+    // The peer address, for STUN over UDP.
+    ISrsUdpMuxSocket *skt_;
+
+    // NULL if the TCP connection closed.
+    char *data_;
+    int size_;
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    SrsRtcSessionPacket(const char *data, int size);
+
+public:
+    virtual ~SrsRtcSessionPacket();
+
+public:
+    static SrsRtcSessionPacket *create_udp(ISrsUdpMuxSocket *skt);
+    static SrsRtcSessionPacket *create_tcp(ISrsRtcTcpConn *conn, const char *data, int size);
+    static SrsRtcSessionPacket *create_tcp_closed(ISrsRtcTcpConn *conn);
+};
+
+// A session runs on its own coroutine. The other coroutines only queue packets to it, or expire it.
 class ISrsRtcConnection : public ISrsResource,
-                          public ISrsDisposingHandler,
+                          public ISrsCoroutineHandler,
                           public ISrsExpire,
                           public ISrsRtcPacketSender,
                           public ISrsRtcPacketReceiver,
@@ -731,12 +762,17 @@ public:
     virtual srs_error_t on_rtp_plaintext(char *data, int nb_data) = 0;
     virtual srs_error_t on_rtcp(char *data, int nb_data) = 0;
     virtual srs_error_t on_binding_request(SrsStunPacket *r, std::string &ice_pwd) = 0;
-    virtual ISrsRtcNetwork *udp() = 0;
     virtual ISrsRtcNetwork *tcp() = 0;
-    virtual void alive() = 0;
     virtual bool is_alive() = 0;
     virtual bool is_disposing() = 0;
     virtual void switch_to_context() = 0;
+
+public:
+    virtual void setup_owner(ISrsInterruptable *owner_coroutine) = 0;
+    virtual void enqueue(SrsRtcSessionPacket *pkt) = 0;
+    virtual bool is_busy() = 0;
+
+public:
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp) = 0;
     virtual srs_error_t add_player(SrsRtcUserConfig *ruc, SrsSdp &local_sdp) = 0;
     virtual void set_all_tracks_status(std::string stream_uri, bool is_publish, bool status) = 0;
@@ -749,12 +785,6 @@ public:
     virtual std::string token() = 0;
     virtual void set_publish_token(SrsSharedPtr<ISrsStreamPublishToken> publish_token) = 0;
     virtual void simulate_nack_drop(int nn) = 0;
-};
-
-enum SrsRtcStreamsState {
-    SrsRtcStreamsInit,
-    SrsRtcStreamsStarting,
-    SrsRtcStreamsStarted,
 };
 
 // ISrsResource is not a virtual base, so a static_cast from it is allowed, see
@@ -780,12 +810,20 @@ SRS_DECLARE_PRIVATE: // clang-format on
     ISrsRtcPublisherNegotiator *publisher_negotiator_;
     ISrsRtcPlayerNegotiator *player_negotiator_;
 
-public:
-    bool disposing_;
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    ISrsInterruptable *owner_coroutine_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    SrsRtcStreamsState streams_state_;
+    std::deque<SrsRtcSessionPacket *> packets_;
+    srs_cond_t packets_wait_;
+    SrsErrorPithyPrint *packets_epp_;
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    bool disposing_;
+    bool streams_started_;
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
@@ -811,7 +849,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     // TODO: FIXME: Rename it.
-    // The session is kept alive by STUN binding requests.
+    // The session is kept alive by any packet of the client.
     srs_utime_t session_timeout_;
     // TODO: FIXME: Rename it.
     srs_utime_t last_stun_time_;
@@ -836,12 +874,22 @@ SRS_DECLARE_PRIVATE: // clang-format on
 
 public:
     SrsRtcConnection(ISrsExecRtcAsyncTask *exec, const SrsContextId &cid);
-    void assemble(); // Not in the constructor, to avoid calling functions there.
     virtual ~SrsRtcConnection();
 
 public:
-    virtual void on_before_dispose(ISrsResource *c);
-    virtual void on_disposing(ISrsResource *c);
+    virtual srs_error_t cycle();
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    srs_error_t do_cycle();
+    srs_error_t on_packet(SrsRtcSessionPacket *pkt);
+    srs_error_t do_on_packet(ISrsRtcNetwork *network, SrsRtcSessionPacket *pkt);
+    void close();
+
+public:
+    virtual void setup_owner(ISrsInterruptable *owner_coroutine);
+    virtual void enqueue(SrsRtcSessionPacket *pkt);
+    virtual bool is_busy();
 
 public:
     // TODO: FIXME: save only connection info.
@@ -910,7 +958,6 @@ public:
     void alive();
 
 public:
-    ISrsRtcNetwork *udp();
     ISrsRtcNetwork *tcp();
 
 public:
