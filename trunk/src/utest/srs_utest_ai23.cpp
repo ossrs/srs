@@ -2392,6 +2392,11 @@ bool MockRtcConnectionForTcpConn::is_disposing()
     return false;
 }
 
+bool MockRtcConnectionForTcpConn::is_busy()
+{
+    return false;
+}
+
 srs_error_t MockRtcConnectionForTcpConn::cycle()
 {
     return srs_success;
@@ -4661,6 +4666,11 @@ bool MockRtcConnectionForUdpNetwork::is_disposing()
     return false;
 }
 
+bool MockRtcConnectionForUdpNetwork::is_busy()
+{
+    return false;
+}
+
 srs_error_t MockRtcConnectionForUdpNetwork::cycle()
 {
     return srs_success;
@@ -6044,6 +6054,11 @@ bool MockRtcConnectionForTcpConnHandshake::is_alive()
 }
 
 bool MockRtcConnectionForTcpConnHandshake::is_disposing()
+{
+    return false;
+}
+
+bool MockRtcConnectionForTcpConnHandshake::is_busy()
 {
     return false;
 }

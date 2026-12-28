@@ -174,6 +174,7 @@ public:
     virtual srs_error_t cycle();
     virtual void setup_owner(ISrsInterruptable *owner_coroutine);
     virtual void enqueue(SrsRtcSessionPacket *pkt);
+    virtual bool is_busy();
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual srs_error_t add_player(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual void set_all_tracks_status(std::string stream_uri, bool is_publish, bool status);
@@ -581,6 +582,7 @@ public:
     virtual srs_error_t cycle();
     virtual void setup_owner(ISrsInterruptable *owner_coroutine);
     virtual void enqueue(SrsRtcSessionPacket *pkt);
+    virtual bool is_busy();
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual srs_error_t add_player(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual void set_all_tracks_status(std::string stream_uri, bool is_publish, bool status);
@@ -946,6 +948,7 @@ public:
     virtual srs_error_t cycle();
     virtual void setup_owner(ISrsInterruptable *owner_coroutine);
     virtual void enqueue(SrsRtcSessionPacket *pkt);
+    virtual bool is_busy();
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual srs_error_t add_player(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual void set_all_tracks_status(std::string stream_uri, bool is_publish, bool status);

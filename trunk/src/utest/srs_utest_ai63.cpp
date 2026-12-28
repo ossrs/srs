@@ -6,20 +6,25 @@
 
 #include <srs_utest_ai63.hpp>
 
+#include <st.h>
+
 #include <srs_app_http_api.hpp>
 #include <srs_app_listener.hpp>
 #include <srs_app_rtc_api.hpp>
 #include <srs_app_rtc_conn.hpp>
 #include <srs_app_rtc_dtls.hpp>
+#include <srs_app_rtc_network.hpp>
 #include <srs_app_rtc_server.hpp>
 #include <srs_app_rtc_source.hpp>
 #include <srs_app_rtmp_source.hpp>
+#include <srs_app_st.hpp>
 #include <srs_app_statistic.hpp>
 #include <srs_kernel_buffer.hpp>
 #include <srs_kernel_error.hpp>
 #include <srs_kernel_resource.hpp>
 #include <srs_kernel_rtc_rtcp.hpp>
 #include <srs_kernel_rtc_rtp.hpp>
+#include <srs_protocol_conn.hpp>
 #include <srs_protocol_http_stack.hpp>
 #include <srs_protocol_st.hpp>
 #include <srs_protocol_utility.hpp>
@@ -1136,4 +1141,242 @@ VOID TEST(RtcSessionCoroutineTest, BusySession_PacketsLimited)
     EXPECT_EQ(SRS_RTC_SESSION_MAX_PACKETS + 1, (int)session->packets_.size());
 
     skt.data_ = NULL;
+}
+
+// The WebRTC TCP port, whose connections run as the server runs them.
+class MockTcpPortForSession
+{
+public:
+    MockRtcServerForSession *server_;
+    srs_netfd_t lfd_;
+    int port_;
+
+public:
+    MockTcpPortForSession(MockRtcServerForSession *server)
+    {
+        server_ = server;
+        lfd_ = NULL;
+        port_ = 0;
+    }
+    virtual ~MockTcpPortForSession()
+    {
+        srs_close_stfd(lfd_);
+    }
+
+public:
+    srs_error_t listen()
+    {
+        return srs_utest_tcp_listen("127.0.0.1", &port_, &lfd_);
+    }
+
+    srs_error_t connect(srs_netfd_t *client)
+    {
+        srs_error_t err = srs_success;
+
+        if ((err = srs_tcp_connect("127.0.0.1", port_, SRS_UTIME_SECONDS, client)) != srs_success) {
+            return srs_error_wrap(err, "connect");
+        }
+        srs_netfd_t fd = srs_accept(lfd_, NULL, NULL, SRS_UTIME_SECONDS);
+        if (!fd) {
+            return srs_error_new(ERROR_SOCKET_ACCEPT, "accept");
+        }
+
+        SrsContextRestore(_srs_context->get_id());
+        _srs_context->set_id(_srs_context->generate_id());
+
+        SrsRtcTcpConn *conn = new SrsRtcTcpConn(new SrsTcpConnection(fd), "127.0.0.1", 50000);
+        conn->assemble();
+
+        SrsSharedResource<ISrsRtcTcpConn> *wrapper = new SrsSharedResource<ISrsRtcTcpConn>(conn);
+        SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(server_->manager_, wrapper, conn, conn);
+        executor->assemble();
+        conn->setup_owner(wrapper, executor, executor);
+
+        server_->manager_->add(executor);
+        return executor->start();
+    }
+
+    static bool send(srs_netfd_t fd, std::string packet)
+    {
+        string frame;
+        frame.append(1, (char)(packet.size() >> 8));
+        frame.append(1, (char)(packet.size() & 0xff));
+        frame.append(packet);
+        return st_write((st_netfd_t)fd, frame.data(), frame.size(), SRS_UTIME_SECONDS) == (ssize_t)frame.size();
+    }
+
+    static bool is_answered(srs_netfd_t fd)
+    {
+        char buf[1500];
+        return srs_read(fd, buf, sizeof(buf), 100 * SRS_UTIME_MILLISECONDS) > 0;
+    }
+};
+
+static std::string mock_check_with_wrong_password(MockRtcClientForSession *c)
+{
+    return stun_controlling_binding_request(c->username_, "not-the-password-of-the-answer", true);
+}
+
+// The publisher is gone, and another host that saw its username goes on with checks it can't sign.
+VOID TEST(RtcSessionCoroutineTest, PublisherGoneChecksRefused_StreamFreed)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+
+    MockRtcServerForSession s;
+    HELPER_ASSERT_SUCCESS(s.initialize("rtc { enabled on; stun_timeout 0.4; }"));
+    MockUdpListenerForSession listener(&s);
+    HELPER_ASSERT_SUCCESS(listener.trd_->start());
+
+    MockSdpFactory sdp;
+    MockRtcClientForSession c;
+    HELPER_ASSERT_SUCCESS(s.offer(&c, "whip", sdp.create_chrome_publisher_offer_with_h264(), ""));
+    HELPER_ASSERT_SUCCESS(s.send(&c, s.ice_check(&c)));
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(1, mock_count_stun(c.recv_all()));
+
+    MockRtcClientForSession stranger;
+    HELPER_ASSERT_SUCCESS(srs_udp_listen("127.0.0.1", 0, &stranger.fd_));
+    for (int i = 0; i < 8; i++) {
+        HELPER_ASSERT_SUCCESS(s.send(&stranger, mock_check_with_wrong_password(&c)));
+        srs_usleep(100 * SRS_UTIME_MILLISECONDS);
+        s.sessions_->srs_update_rtc_sessions(); // void
+    }
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(0, (int)stranger.recv_all().size());
+    EXPECT_TRUE(s.is_freed(&c));
+
+    MockRtcClientForSession next;
+    HELPER_EXPECT_SUCCESS(s.offer(&next, "whip", sdp.create_chrome_publisher_offer_with_h264(), ""));
+}
+
+VOID TEST(RtcSessionCoroutineTest, TcpChecksRefused_StreamFreed)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+
+    MockRtcServerForSession s;
+    HELPER_ASSERT_SUCCESS(s.initialize("rtc { enabled on; stun_timeout 0.4; }"));
+    MockTcpPortForSession tcp(&s);
+    HELPER_ASSERT_SUCCESS(tcp.listen());
+
+    MockSdpFactory sdp;
+    MockRtcClientForSession c;
+    HELPER_ASSERT_SUCCESS(s.offer(&c, "whip", sdp.create_chrome_publisher_offer_with_h264(), ""));
+
+    for (int i = 0; i < 8; i++) {
+        srs_netfd_t fd = NULL;
+        HELPER_ASSERT_SUCCESS(tcp.connect(&fd));
+        EXPECT_TRUE(tcp.send(fd, mock_check_with_wrong_password(&c)));
+        EXPECT_FALSE(tcp.is_answered(fd));
+        srs_close_stfd(fd);
+        srs_usleep(100 * SRS_UTIME_MILLISECONDS);
+        s.sessions_->srs_update_rtc_sessions(); // void
+    }
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+    EXPECT_TRUE(s.is_freed(&c));
+
+    MockRtcClientForSession next;
+    HELPER_EXPECT_SUCCESS(s.offer(&next, "whip", sdp.create_chrome_publisher_offer_with_h264(), ""));
+}
+
+// The session is in a slow hook when a TCP connection that can't sign its check comes before the client's.
+VOID TEST(RtcSessionCoroutineTest, TcpCheckRefusedWhileBusy_ClientConnects)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+
+    MockHooksForSlowBackend hooks;
+    MockRtcServerForSession s;
+    HELPER_ASSERT_SUCCESS(s.initialize(mock_slow_backend_vhost()));
+    MockUdpListenerForSession listener(&s);
+    HELPER_ASSERT_SUCCESS(listener.trd_->start());
+    MockTcpPortForSession tcp(&s);
+    HELPER_ASSERT_SUCCESS(tcp.listen());
+
+    MockSdpFactory sdp;
+    MockRtcClientForSession c;
+    HELPER_ASSERT_SUCCESS(s.offer(&c, "whip", sdp.create_chrome_publisher_offer_with_h264(), "&dtls=false&encrypt=false"));
+    hooks.delay_ = 300 * SRS_UTIME_MILLISECONDS;
+    HELPER_ASSERT_SUCCESS(s.send(&c, s.ice_check(&c)));
+    hooks.wait_calls(1); // void
+    EXPECT_EQ(1, hooks.calls_);
+
+    srs_netfd_t stranger = NULL, client = NULL;
+    HELPER_ASSERT_SUCCESS(tcp.connect(&stranger));
+    EXPECT_TRUE(tcp.send(stranger, mock_check_with_wrong_password(&c)));
+    srs_usleep(50 * SRS_UTIME_MILLISECONDS);
+
+    HELPER_ASSERT_SUCCESS(tcp.connect(&client));
+    EXPECT_TRUE(tcp.send(client, s.ice_check(&c)));
+    srs_usleep(300 * SRS_UTIME_MILLISECONDS);
+    EXPECT_TRUE(tcp.is_answered(client));
+
+    srs_close_stfd(stranger);
+    srs_close_stfd(client);
+}
+
+// The client sends more packets over TCP than a session keeps, while the session is in a slow hook, or in one burst.
+static void mock_publish_over_tcp(srs_utime_t backend, int nn_packets)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+
+    MockHooksForSlowBackend hooks;
+    MockRtcServerForSession s;
+    HELPER_ASSERT_SUCCESS(s.initialize(mock_slow_backend_vhost()));
+    MockTcpPortForSession tcp(&s);
+    HELPER_ASSERT_SUCCESS(tcp.listen());
+
+    MockSdpFactory sdp;
+    MockRtcClientForSession c;
+    HELPER_ASSERT_SUCCESS(s.offer(&c, "whip", sdp.create_chrome_publisher_offer_with_h264(), "&dtls=false&encrypt=false"));
+
+    SrsRtcConnection *session = dynamic_cast<SrsRtcConnection *>(s.sessions_->find_rtc_session_by_username(c.username_));
+    ASSERT_TRUE(session != NULL);
+    SrsSharedPtr<SrsRtcSource> source = s.sources_->fetch(session->req_);
+    ISrsRtcConsumer *consumer_raw = NULL;
+    HELPER_ASSERT_SUCCESS(source->create_consumer(consumer_raw));
+    SrsUniquePtr<SrsRtcConsumer> consumer(dynamic_cast<SrsRtcConsumer *>(consumer_raw));
+
+    hooks.delay_ = backend;
+    srs_netfd_t fd = NULL;
+    HELPER_ASSERT_SUCCESS(tcp.connect(&fd));
+    EXPECT_TRUE(tcp.send(fd, s.ice_check(&c)));
+    hooks.wait_calls(1); // void
+    EXPECT_EQ(1, hooks.calls_);
+
+    for (int i = 0; i < nn_packets; i++) {
+        EXPECT_TRUE(tcp.send(fd, mock_video_packet(1000 + i)));
+    }
+    srs_usleep(backend + 300 * SRS_UTIME_MILLISECONDS);
+
+    int nn_received = 0;
+    while (true) {
+        SrsRtpPacket *pkt = NULL;
+        HELPER_ASSERT_SUCCESS(consumer->dump_packet(&pkt));
+        if (!pkt) {
+            break;
+        }
+        EXPECT_EQ((uint16_t)(1000 + nn_received), pkt->header_.get_sequence());
+        nn_received++;
+        srs_freep(pkt);
+    }
+    EXPECT_EQ(nn_packets, nn_received);
+
+    srs_close_stfd(fd);
+}
+
+VOID TEST(RtcSessionCoroutineTest, TcpMediaDuringSlowBackend_NoneLost)
+{
+    mock_publish_over_tcp(300 * SRS_UTIME_MILLISECONDS, SRS_RTC_SESSION_MAX_PACKETS + 1000);
+}
+
+VOID TEST(RtcSessionCoroutineTest, TcpMediaInOneBurst_NoneLost)
+{
+    mock_publish_over_tcp(0, SRS_RTC_SESSION_MAX_PACKETS + 1000);
 }

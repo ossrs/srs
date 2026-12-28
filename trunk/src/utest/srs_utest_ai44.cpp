@@ -5476,7 +5476,7 @@ VOID TEST(AppRtcNetworkTest, TcpCheckNotSignedWithAnswerPassword_RefusedThenClie
     std::string forged = stun_controlling_binding_request(publisher.conn_->username(), "not-the-answer-ice-password-123", true);
     RtcNetworkUtestTcp attacker(&conns, rtc_network_utest_frame(forged), "10.0.0.66", 40000);
     HELPER_EXPECT_SUCCESS(attacker.conn_->cycle());
-    HELPER_EXPECT_FAILED(rtc_network_utest_handle(publisher));
+    HELPER_EXPECT_SUCCESS(rtc_network_utest_handle(publisher));
     EXPECT_TRUE(attacker.io_.written_data_.empty());
     EXPECT_TRUE(NULL == network->owner().get());
     EXPECT_FALSE(network->is_establelished());

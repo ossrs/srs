@@ -3464,6 +3464,11 @@ bool MockRtcConnectionForUpdateSessions::is_disposing()
     return is_disposing_;
 }
 
+bool MockRtcConnectionForUpdateSessions::is_busy()
+{
+    return false;
+}
+
 srs_error_t MockRtcConnectionForUpdateSessions::cycle()
 {
     return srs_success;

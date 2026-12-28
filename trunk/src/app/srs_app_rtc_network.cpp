@@ -985,6 +985,11 @@ srs_error_t SrsRtcTcpConn::do_cycle()
             return srs_error_wrap(err, "rtc tcp conn");
         }
 
+        if (session_ && session_->is_busy()) {
+            srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+            continue;
+        }
+
         int npkt = SRS_RTC_TCP_PACKET_MAX;
         if ((err = read_packet(pkt_, &npkt)) != srs_success) {
             return srs_error_wrap(err, "process rtc tcp pkt");
@@ -1033,6 +1038,11 @@ srs_error_t SrsRtcTcpConn::handshake()
     session->switch_to_context();
     srs_trace("recv stun packet from %s:%d, use-candidate=%d, ice-controlled=%d, ice-controlling=%d",
               ip_.c_str(), port_, ping.get_use_candidate(), ping.get_ice_controlled(), ping.get_ice_controlling());
+
+    string ice_pwd;
+    if (ping.is_binding_request() && (err = session->on_binding_request(&ping, ice_pwd)) != srs_success) {
+        return srs_error_wrap(err, "tcp");
+    }
 
     // Only one TCP candidate is supported.
     ISrsRtcTcpNetwork *network = dynamic_cast<ISrsRtcTcpNetwork *>(session->tcp());

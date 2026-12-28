@@ -2450,6 +2450,8 @@ srs_error_t SrsRtcConnection::do_on_packet(ISrsRtcNetwork *network, SrsRtcSessio
     int size = pkt->size_;
 
     if (srs_is_rtp_or_rtcp((uint8_t *)data, size)) {
+        alive(); // void
+
         if (srs_is_rtcp((uint8_t *)data, size)) {
             return network->on_rtcp(data, size);
         }
@@ -2465,12 +2467,19 @@ srs_error_t SrsRtcConnection::do_on_packet(ISrsRtcNetwork *network, SrsRtcSessio
         // For each binding request, update the UDP socket, once the session accepted the request.
         SrsRtcUdpNetwork *udp = dynamic_cast<SrsRtcUdpNetwork *>(network);
         if (udp && ping.is_binding_request()) {
-            return udp->on_stun(pkt->skt_, &ping, data, size);
+            err = udp->on_stun(pkt->skt_, &ping, data, size);
+        } else {
+            err = network->on_stun(&ping, data, size);
         }
-        return network->on_stun(&ping, data, size);
+
+        if (err == srs_success && ping.is_binding_request()) {
+            alive(); // void
+        }
+        return err;
     }
 
     if (srs_is_dtls((uint8_t *)data, size)) {
+        alive(); // void
         return network->on_dtls(data, size);
     }
 
@@ -2522,6 +2531,11 @@ void SrsRtcConnection::setup_owner(ISrsInterruptable *owner_coroutine)
     owner_coroutine_ = owner_coroutine;
 }
 
+bool SrsRtcConnection::is_busy()
+{
+    return (int)packets_.size() >= SRS_RTC_SESSION_MAX_PACKETS;
+}
+
 void SrsRtcConnection::enqueue(SrsRtcSessionPacket *pkt)
 {
     if (disposing_) {
@@ -2529,11 +2543,7 @@ void SrsRtcConnection::enqueue(SrsRtcSessionPacket *pkt)
         return;
     }
 
-    if (pkt->data_) {
-        alive(); // void
-    }
-
-    if (pkt->data_ && (int)packets_.size() >= SRS_RTC_SESSION_MAX_PACKETS) {
+    if (pkt->data_ && is_busy()) {
         uint32_t nn = 0;
         if (packets_epp_->can_print(ERROR_RTC_UDP, &nn)) {
             SrsContextRestore(_srs_context->get_id());

@@ -770,6 +770,7 @@ public:
 public:
     virtual void setup_owner(ISrsInterruptable *owner_coroutine) = 0;
     virtual void enqueue(SrsRtcSessionPacket *pkt) = 0;
+    virtual bool is_busy() = 0;
 
 public:
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp) = 0;
@@ -888,6 +889,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
 public:
     virtual void setup_owner(ISrsInterruptable *owner_coroutine);
     virtual void enqueue(SrsRtcSessionPacket *pkt);
+    virtual bool is_busy();
 
 public:
     // TODO: FIXME: save only connection info.
