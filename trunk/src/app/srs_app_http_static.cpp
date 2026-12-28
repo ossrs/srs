@@ -280,27 +280,30 @@ srs_error_t SrsHlsStream::serve_exists_session(ISrsHttpResponseWriter *w, ISrsHt
         } else {
             content = srs_strings_replace(content, ".ts", query);
         }
-    } else if (content.find(".m4s") != string::npos) {
-        string ctx = r->query_get(SRS_CONTEXT_IN_HLS);
-        string query = M4S_QUERY_PREFIX + ctx;
+    } else {
+        if (content.find(".m4s") != string::npos) {
+            string ctx = r->query_get(SRS_CONTEXT_IN_HLS);
+            string query = M4S_QUERY_PREFIX + ctx;
 
-        size_t pos_query = content.find(".m4s?");
-        if (pos_query != string::npos) {
-            query += "&";
-            content = srs_strings_replace(content, ".m4s?", query);
-        } else {
-            content = srs_strings_replace(content, ".m4s", query);
+            size_t pos_query = content.find(".m4s?");
+            if (pos_query != string::npos) {
+                query += "&";
+                content = srs_strings_replace(content, ".m4s?", query);
+            } else {
+                content = srs_strings_replace(content, ".m4s", query);
+            }
         }
-    } else if (content.find("init.mp4") != string::npos) {
-        string ctx = r->query_get(SRS_CONTEXT_IN_HLS);
-        string query = INIT_MP4_QUERY_PREFIX + ctx;
+        if (content.find("init.mp4") != string::npos) {
+            string ctx = r->query_get(SRS_CONTEXT_IN_HLS);
+            string query = INIT_MP4_QUERY_PREFIX + ctx;
 
-        size_t pos_query = content.find("init.mp4?");
-        if (pos_query != string::npos) {
-            query += "&";
-            content = srs_strings_replace(content, "init.mp4?", query);
-        } else {
-            content = srs_strings_replace(content, "init.mp4", query);
+            size_t pos_query = content.find("init.mp4?");
+            if (pos_query != string::npos) {
+                query += "&";
+                content = srs_strings_replace(content, "init.mp4?", query);
+            } else {
+                content = srs_strings_replace(content, "init.mp4", query);
+            }
         }
     }
 
