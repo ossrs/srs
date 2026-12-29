@@ -2546,6 +2546,80 @@ VOID TEST(KernelUtility, CRC32TableParityAndConcurrency)
     EXPECT_EQ((uint32_t)0xcbf43926u, r2_i);
 }
 
+VOID TEST(KernelUtility, CRC32SlicingBy8Coverage)
+{
+    auto ref_mpegts = [](const uint8_t *data, int size) -> uint32_t {
+        uint32_t crc = 0xffffffffu;
+        for (int i = 0; i < size; i++) {
+            crc ^= (uint32_t)data[i] << 24;
+            for (int bit = 0; bit < 8; bit++) {
+                if (crc & 0x80000000u) {
+                    crc = (crc << 1) ^ 0x04c11db7u;
+                } else {
+                    crc <<= 1;
+                }
+            }
+        }
+        return crc;
+    };
+
+    auto ref_ieee = [](const uint8_t *data, int size, uint32_t previous) -> uint32_t {
+        uint32_t crc = previous ^ 0xffffffffu;
+        for (int i = 0; i < size; i++) {
+            crc ^= (uint32_t)data[i];
+            for (int bit = 0; bit < 8; bit++) {
+                if (crc & 1u) {
+                    crc = (crc >> 1) ^ 0xedb88320u;
+                } else {
+                    crc >>= 1;
+                }
+            }
+        }
+        return crc ^ 0xffffffffu;
+    };
+
+    // Exercise every entry of all 8 slicing-by-8 tables (8 x 256 = 2048 entries per CRC).
+    uint8_t block[8];
+    for (int pos = 0; pos < 8; pos++) {
+        memset(block, 0, sizeof(block));
+        for (int b = 0; b < 256; b++) {
+            block[pos] = (uint8_t)b;
+            EXPECT_EQ(ref_mpegts(block, 8), srs_crc32_mpegts(block, 8));
+            EXPECT_EQ(ref_ieee(block, 8, 0), srs_crc32_ieee(block, 8, 0));
+        }
+    }
+
+    // Exercise lengths 0..33 and representative SRS PSI/STUN payload sizes across alignments 0..7.
+    uint8_t raw[1040];
+    uint32_t state = 0x13579bdfu;
+    for (int i = 0; i < (int)sizeof(raw); i++) {
+        state = state * 1664525u + 1013904223u;
+        raw[i] = (uint8_t)(state >> 24);
+    }
+
+    const int extra_sizes[] = {84, 180, 188, 1017};
+    for (int align = 0; align < 8; align++) {
+        const uint8_t *p = raw + align;
+        for (int len = 0; len <= 33; len++) {
+            EXPECT_EQ(ref_mpegts(p, len), srs_crc32_mpegts(p, len));
+            EXPECT_EQ(ref_ieee(p, len, 0), srs_crc32_ieee(p, len, 0));
+        }
+        for (int j = 0; j < (int)(sizeof(extra_sizes) / sizeof(extra_sizes[0])); j++) {
+            int len = extra_sizes[j];
+            EXPECT_EQ(ref_mpegts(p, len), srs_crc32_mpegts(p, len));
+            EXPECT_EQ(ref_ieee(p, len, 0), srs_crc32_ieee(p, len, 0));
+        }
+    }
+
+    // Verify incremental IEEE chaining across all split points of a multi-block + tail buffer.
+    uint32_t full_ieee = ref_ieee(raw, 33, 0);
+    EXPECT_EQ(full_ieee, srs_crc32_ieee(raw, 33, 0));
+    for (int split = 0; split <= 33; split++) {
+        uint32_t part = srs_crc32_ieee(raw, split, 0);
+        EXPECT_EQ(full_ieee, srs_crc32_ieee(raw + split, 33 - split, part));
+    }
+}
+
 VOID TEST(KernelUtility, Base64Decode)
 {
     srs_error_t err;
