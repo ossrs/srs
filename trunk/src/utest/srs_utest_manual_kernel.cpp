@@ -7,6 +7,9 @@
 
 using namespace std;
 
+#include <atomic>
+#include <thread>
+
 #include <srs_app_rtc_server.hpp>
 #include <srs_core_autofree.hpp>
 #include <srs_kernel_aac.hpp>
@@ -2490,6 +2493,57 @@ VOID TEST(KernelUtility, CRC32MPEGTS)
         uint32_t checksum = checksums[i];
         EXPECT_EQ(checksum, (uint32_t)srs_crc32_mpegts(data.data(), data.length()));
     }
+}
+
+VOID TEST(KernelUtility, CRC32TableParityAndConcurrency)
+{
+    uint32_t t_mpeg[256];
+    uint32_t t_ieee[256];
+    __crc32_make_table(t_mpeg, 0x04c11db7u, false);
+    __crc32_make_table(t_ieee, 0x04c11db7u, true);
+
+    // Every single-byte input 0x00..0xFF probes a distinct index (0xff ^ b) in the 256-entry table.
+    for (int b = 0; b < 256; b++) {
+        uint8_t byte = (uint8_t)b;
+        uint32_t exp_mpeg = t_mpeg[0xffu ^ byte] ^ 0xffffff00u;
+        uint32_t exp_ieee = (t_ieee[0xffu ^ byte] ^ 0x00ffffffu) ^ 0xffffffffu;
+        EXPECT_EQ(exp_mpeg, srs_crc32_mpegts(&byte, 1));
+        EXPECT_EQ(exp_ieee, srs_crc32_ieee(&byte, 1, 0));
+    }
+
+    EXPECT_EQ((uint32_t)0xffffffffu, srs_crc32_mpegts(NULL, 0));
+    EXPECT_EQ((uint32_t)0xffffffffu, srs_crc32_mpegts("abc", -1));
+    EXPECT_EQ((uint32_t)0x00000000u, srs_crc32_ieee(NULL, 0, 0));
+    EXPECT_EQ((uint32_t)0x12345678u, srs_crc32_ieee("abc", -1, 0x12345678u));
+
+    std::atomic<int> ready(0);
+    std::atomic<bool> go(false);
+    uint32_t r1_m = 0, r2_m = 0, r1_i = 0, r2_i = 0;
+
+    std::thread th1([&]() {
+        ready.fetch_add(1);
+        while (!go.load()) {
+        }
+        r1_m = srs_crc32_mpegts("123456789", 9);
+        r1_i = srs_crc32_ieee("123456789", 9, 0);
+    });
+    std::thread th2([&]() {
+        ready.fetch_add(1);
+        while (!go.load()) {
+        }
+        r2_m = srs_crc32_mpegts("123456789", 9);
+        r2_i = srs_crc32_ieee("123456789", 9, 0);
+    });
+    while (ready.load() < 2) {
+    }
+    go.store(true);
+    th1.join();
+    th2.join();
+
+    EXPECT_EQ((uint32_t)0x0376e6e7u, r1_m);
+    EXPECT_EQ((uint32_t)0x0376e6e7u, r2_m);
+    EXPECT_EQ((uint32_t)0xcbf43926u, r1_i);
+    EXPECT_EQ((uint32_t)0xcbf43926u, r2_i);
 }
 
 VOID TEST(KernelUtility, Base64Decode)
