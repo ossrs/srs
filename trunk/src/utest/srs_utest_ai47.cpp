@@ -1470,13 +1470,24 @@ static srs_error_t memory_audit_udp_deliver(srs_netfd_t client, int server_port,
     return srs_success;
 }
 
-// A WHIP or WHEP client deletes its session, which removes it from the RTC server's resource manager, while its ICE
-// checks still come in. remove() only queues the session and signals the manager coroutine; until that coroutine
-// runs, find_by_fast_id and find_by_name still return the session, and the UDP dispatcher does not check
-// is_disposing(). The UDP listener coroutine already holds the next check, so it runs before the manager, finds the
-// removed session and answers the check on the session's sendonly socket. That socket yields on every 21st send, the
-// manager frees the session in do_clear, and SrsRtcUdpNetwork::on_binding_request then reads its freed state_. The
-// dispatcher should skip a disposing session, or the manager should not free a session in use.
+// Run the session on its own coroutine, as create_rtc_session does.
+static srs_error_t memory_audit_run_session(ISrsResourceManager *manager, SrsRtcConnection *session)
+{
+    srs_error_t err = srs_success;
+
+    SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(manager, session, session, NULL);
+    executor->assemble();
+    session->setup_owner(executor); // void
+    if ((err = executor->start()) != srs_success) {
+        return srs_error_wrap(err, "start");
+    }
+
+    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    return err;
+}
+
+// A WHIP or WHEP client deletes its session while its ICE checks still come in. The UDP listener may hold the next
+// check already, and the session's sendonly socket yields on every 21st send.
 VOID TEST(MemoryAuditTest, SrsResourceManager_RemovedRtcSessionFreedDuringStunResponse)
 {
     srs_error_t err;
@@ -1506,14 +1517,14 @@ VOID TEST(MemoryAuditTest, SrsResourceManager_RemovedRtcSessionFreedDuringStunRe
     SrsRtcConnection *session = new SrsRtcConnection(&exec, SrsContextId());
     session->conn_manager_ = &manager;
     session->config_ = &conf;
-    session->assemble();
     session->local_sdp_.session_info_.ice_pwd_.assign(answer_ice);
     HELPER_ASSERT_SUCCESS(session->initialize(&req, false, false, username));
     manager.add_with_name(username, session);
 
-    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(session->udp());
+    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(session->networks_->udp());
     network->conn_manager_ = &manager;
     network->set_state(SrsRtcNetworkStateEstablished);
+    HELPER_ASSERT_SUCCESS(memory_audit_run_session(&manager, session));
 
     // The server's UDP port, and the client's address.
     int port = 0;
@@ -1531,17 +1542,19 @@ VOID TEST(MemoryAuditTest, SrsResourceManager_RemovedRtcSessionFreedDuringStunRe
         HELPER_ASSERT_SUCCESS(sessions.on_udp_packet(skt));
     }
 
-    // The next check is ready on the listener when the client's DELETE removes the session.
+    // The session's coroutine answers them, and the next check yields in the send when the DELETE comes.
     HELPER_ASSERT_SUCCESS(memory_audit_udp_deliver(client_fd, port, skt, check));
-    manager.remove(session);
+    HELPER_ASSERT_SUCCESS(sessions.on_udp_packet(skt));
+    session->expire();
     EXPECT_TRUE(session == manager.find_by_name(username));
+    EXPECT_TRUE(NULL == sessions.find_rtc_session_by_username(username));
 
-    // The listener coroutine dispatches the check before the manager runs.
-    err = sessions.on_udp_packet(skt);
-    srs_freep(err);
+    // A check of the ended session is refused.
+    HELPER_ASSERT_SUCCESS(memory_audit_udp_deliver(client_fd, port, skt, check));
+    HELPER_EXPECT_FAILED(sessions.on_udp_packet(skt));
 
     // The manager has freed the session.
-    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    srs_usleep(5 * SRS_UTIME_MILLISECONDS);
     EXPECT_TRUE(manager.empty());
     EXPECT_TRUE(NULL == manager.find_by_name(username));
 
@@ -2662,17 +2675,15 @@ private:
     srs_error_t wait()
     {
         waiting_ = true;
-        int r0 = srs_usleep(SRS_UTIME_NO_TIMEOUT);
+        int r0 = srs_usleep(get_send_timeout());
         waiting_ = false;
         return srs_error_new(ERROR_SOCKET_WRITE, "write r0=%d", r0);
     }
 };
 
-// B87: SrsRtcTcpConn handles each packet on its own coroutine by calling into the session's TCP network, and a DTLS
-// packet goes into OpenSSL, whose output callback sends on the TCP socket and waits there while the client's buffer
-// is full. The session can be freed meanwhile, such as by its timeout, because the waiting coroutine reads no more
-// packets. ~SrsRtcTcpNetwork only clears the conn's session pointer and interrupts its coroutine, then frees the DTLS
-// transport and the SSL, so the interrupted send returns into OpenSSL and SrsDtlsImpl::do_on_dtls on freed memory.
+// A DTLS packet goes into OpenSSL, whose output callback sends on the TCP socket and waits there while the client's
+// buffer is full. The session ends meanwhile, such as by a DELETE, and must be freed only after the send returned to
+// OpenSSL and SrsDtlsImpl::do_on_dtls.
 VOID TEST(MemoryAuditTest, SrsRtcTcpConn_SessionFreedDuringDtlsSendUsesFreedDtls)
 {
     srs_error_t err;
@@ -2688,18 +2699,27 @@ VOID TEST(MemoryAuditTest, SrsRtcTcpConn_SessionFreedDuringDtlsSendUsesFreedDtls
     ASSERT_TRUE(server_fd != NULL);
     SrsStSocket client(client_fd);
 
-    // The session, found by the binding request's username, and its TCP network with the DTLS server transport.
-    MockResourceManagerForTcpConnHandshake manager;
+    SrsContextRestore(_srs_context->get_id());
+
+    SrsResourceManager manager("utest-rtc");
+    manager.assemble();
+    HELPER_ASSERT_SUCCESS(manager.start());
+
+    // The session, found by the binding request's username, with the DTLS server transport.
+    MockSrsConfig conf;
+    HELPER_ASSERT_SUCCESS(conf.mock_parse(_MIN_OK_CONF "rtc_server { enabled on; listen 8000; candidate 127.0.0.1; }"));
     MockAppStatistic stat;
-    MockRtcConnectionForTcpConnHandshake session;
-    MockEphemeralDelta delta;
-    SrsRtcTcpNetwork *network = new SrsRtcTcpNetwork(&session, &delta);
-    SrsSessionConfig cfg;
-    cfg.dtls_role_ = "passive";
-    cfg.dtls_version_ = "dtls1.2";
-    HELPER_ASSERT_SUCCESS(network->initialize(&cfg, true, true));
-    session.tcp_network_ = network;
-    manager.session_to_return_ = &session;
+    MockRtcAsyncTaskExecutor exec;
+    MockRtcAsyncCallRequest req("__defaultVhost__", "live", "livestream");
+    std::string answer_ice("utest-answer-ice-1234567");
+    SrsRtcConnection *session = new SrsRtcConnection(&exec, SrsContextId());
+    session->conn_manager_ = &manager;
+    session->config_ = &conf;
+    session->local_sdp_.session_info_.ice_pwd_.assign(answer_ice);
+    HELPER_ASSERT_SUCCESS(session->initialize(&req, true, true, "test:session"));
+    manager.add_with_name("test:session", session);
+    HELPER_ASSERT_SUCCESS(memory_audit_run_session(&manager, session));
+    SrsRtcTcpNetwork *network = dynamic_cast<SrsRtcTcpNetwork *>(session->tcp());
 
     // The TCP conn, its shared wrapper and its executor coroutine, as SrsServer::do_on_tcp_client makes them.
     MemoryAuditStallingTcpSocket *skt = new MemoryAuditStallingTcpSocket(new SrsTcpConnection(server_fd));
@@ -2711,16 +2731,17 @@ VOID TEST(MemoryAuditTest, SrsRtcTcpConn_SessionFreedDuringDtlsSendUsesFreedDtls
     SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(&manager, wrapper, conn, conn);
     executor->assemble();
     conn->setup_owner(wrapper, executor, executor);
+    manager.add(executor);
     HELPER_ASSERT_SUCCESS(executor->start());
 
     // The binding request binds the conn to the session's network.
-    HELPER_ASSERT_SUCCESS(memory_audit_rtc_tcp_send(&client, memory_audit_stun_binding_request("test:session")));
+    HELPER_ASSERT_SUCCESS(memory_audit_rtc_tcp_send(&client, stun_controlling_binding_request("test:session", answer_ice, true)));
     for (int i = 0; i < 100 && network->owner().get() != conn; i++) {
         srs_usleep(10 * SRS_UTIME_MILLISECONDS);
     }
     ASSERT_TRUE(network->owner().get() == conn);
 
-    // The client stops reading and its buffer fills, then it sends its ClientHello. The conn's coroutine hands it to
+    // The client stops reading and its buffer fills, then it sends its ClientHello. The session hands it to
     // OpenSSL, whose server flight waits in the send.
     skt->stalled_ = true;
     MockDtlsCallbackForHandshake ccb;
@@ -2735,17 +2756,18 @@ VOID TEST(MemoryAuditTest, SrsRtcTcpConn_SessionFreedDuringDtlsSendUsesFreedDtls
         srs_usleep(10 * SRS_UTIME_MILLISECONDS);
     }
     ASSERT_TRUE(skt->waiting_);
-    EXPECT_GT(delta.in_bytes_, 0);
 
-    // The session is freed, as the resource manager does when it times out, which frees its TCP network. The conn's
-    // coroutine is interrupted and returns into the freed DTLS objects, and ASan reports a heap-use-after-free.
-    session.tcp_network_ = NULL;
-    manager.session_to_return_ = NULL;
-    srs_freep(network);
-    srs_usleep(100 * SRS_UTIME_MILLISECONDS);
+    // The session ends while its send waits, until the send timeout.
+    session->expire();
+    srs_usleep(20 * SRS_UTIME_MILLISECONDS);
+    EXPECT_TRUE(session == manager.find_by_name("test:session"));
 
-    srs_freep(executor);
-    srs_freep(wrapper);
+    for (int i = 0; i < 300 && !manager.empty(); i++) {
+        srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+    }
+    EXPECT_TRUE(manager.empty());
+    EXPECT_TRUE(NULL == manager.find_by_name("test:session"));
+
     srs_close_stfd(client_fd);
     srs_close_stfd(lfd);
 }
@@ -2911,35 +2933,75 @@ public:
     virtual std::string desc() { return "MemoryAuditCountedResource"; }
 };
 
-// The TCP conn of a session, whose coroutine is in a send of the session, such as a NACK resend of a player, when
-// the session is freed. interrupt() waits for the coroutine to leave the send, and meanwhile another client closes,
-// which removes its resource again. It notes how many players the session still had when it was stopped.
-class MemoryAuditTcpConnInSend : public ISrsRtcTcpConn
+// A resource that waits while it is freed, such as for its coroutine, and meanwhile another client closes, which
+// removes its resource again.
+class MemoryAuditWaitingResource : public MemoryAuditCountedResource
+{
+public:
+    ISrsResourceManager *manager_;
+    ISrsResource *closing_;
+
+public:
+    MemoryAuditWaitingResource(int *nn_freed, ISrsResourceManager *manager, ISrsResource *closing)
+        : MemoryAuditCountedResource(nn_freed)
+    {
+        manager_ = manager;
+        closing_ = closing;
+    }
+    virtual ~MemoryAuditWaitingResource()
+    {
+        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        manager_->remove(closing_);
+    }
+};
+
+// Two clients of one batch, and the second is removed again while the manager frees the first: it is freed once.
+VOID TEST(MemoryAuditTest, SrsResourceManager_RemovedAgainWhileBatchFreed)
+{
+    srs_error_t err;
+
+    SrsResourceManager manager("utest-rtc");
+    manager.assemble();
+    HELPER_ASSERT_SUCCESS(manager.start());
+    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+
+    int nn_other = 0;
+    MemoryAuditCountedResource *other = new MemoryAuditCountedResource(&nn_other);
+    int nn_waiting = 0;
+    MemoryAuditWaitingResource *waiting = new MemoryAuditWaitingResource(&nn_waiting, &manager, other);
+    manager.add(waiting);
+    manager.add(other);
+
+    manager.remove(waiting);
+    manager.remove(other);
+    srs_usleep(20 * SRS_UTIME_MILLISECONDS);
+
+    EXPECT_EQ(1, nn_waiting);
+    EXPECT_EQ(1, nn_other);
+    EXPECT_TRUE(manager.empty());
+}
+
+// The TCP conn of a session, which notes how many players the session still had when it was stopped.
+class MemoryAuditStoppedTcpConn : public ISrsRtcTcpConn
 {
 public:
     SrsContextId cid_;
     SrsRtcConnection *session_;
-    ISrsResourceManager *manager_;
-    ISrsResource *closing_;
-    bool interrupted_;
-    int nn_players_;
+    int *nn_players_;
 
 public:
-    MemoryAuditTcpConnInSend(SrsRtcConnection *session, ISrsResourceManager *manager, ISrsResource *closing)
+    MemoryAuditStoppedTcpConn(SrsRtcConnection *session, int *nn_players)
     {
         session_ = session;
-        manager_ = manager;
-        closing_ = closing;
-        interrupted_ = false;
-        nn_players_ = -1;
+        nn_players_ = nn_players;
     }
-    virtual ~MemoryAuditTcpConnInSend()
+    virtual ~MemoryAuditStoppedTcpConn()
     {
     }
 
 public:
     virtual const SrsContextId &get_id() { return cid_; }
-    virtual std::string desc() { return "MemoryAuditTcpConnInSend"; }
+    virtual std::string desc() { return "MemoryAuditStoppedTcpConn"; }
     virtual std::string remote_ip() { return "127.0.0.1"; }
     virtual srs_error_t cycle() { return srs_success; }
     virtual void on_executor_done(ISrsInterruptable *executor) {}
@@ -2947,67 +3009,45 @@ public:
 public:
     virtual void interrupt()
     {
-        // Once stopped, the coroutine handles no more packets, so a later interrupt returns at once.
-        if (interrupted_) {
-            return;
+        if (*nn_players_ < 0) {
+            *nn_players_ = (int)session_->players_.size();
         }
-        interrupted_ = true;
-        nn_players_ = (int)session_->players_.size();
-
-        srs_usleep(1 * SRS_UTIME_MILLISECONDS);
-        manager_->remove(closing_);
     }
 };
 
-// B96, B103: when the RTC server frees a WebRTC over TCP session, it must stop the session's TCP conn before it frees
-// any part of the session, because the conn's coroutine may be in a send of a player, such as a NACK resend, and
-// returns into it. The wait for that coroutine must also happen where the resource manager allows a coroutine
-// switch, so that another client of the same batch, removed again meanwhile by its own conn, is freed once.
+// A WebRTC over TCP session that ends stops its TCP conn before it frees any part of the session, because the conn
+// queues packets to the session.
 VOID TEST(MemoryAuditTest, SrsRtcConnection_TcpConnStoppedBeforeSessionFreed)
 {
     srs_error_t err;
 
-    // The session switches this coroutine to its context; keep ours for the tests that run after.
-    SrsContextRestore(_srs_context->get_id());
-
-    // The RTC server's resource manager, with its own coroutine as the server starts it.
     SrsResourceManager manager("utest-rtc");
     manager.assemble();
     HELPER_ASSERT_SUCCESS(manager.start());
     srs_usleep(1 * SRS_UTIME_MILLISECONDS);
 
-    // A WHEP session over TCP with one player, which the manager owns and frees.
+    // A WHEP session over TCP with one player.
     MockRtcAsyncTaskExecutor exec;
     MockRtcPacketSender sender;
     SrsRtcConnection *session = new SrsRtcConnection(&exec, SrsContextId());
     session->conn_manager_ = &manager;
-    session->assemble();
+    session->alive();
+    session->session_timeout_ = 30 * SRS_UTIME_SECONDS;
     session->players_["/live/livestream"] = new SrsRtcPlayStream(&exec, session, &sender, SrsContextId());
     manager.add(session);
 
-    // Another client of the server.
-    int nn_freed = 0;
-    MemoryAuditCountedResource *other = new MemoryAuditCountedResource(&nn_freed);
-    manager.add(other);
-
-    // The session's TCP conn, in a send of the session.
-    MemoryAuditTcpConnInSend *conn = new MemoryAuditTcpConnInSend(session, &manager, other);
-    SrsSharedResource<ISrsRtcTcpConn> owner(conn);
-    ISrsRtcTcpNetwork *network = dynamic_cast<ISrsRtcTcpNetwork *>(session->tcp());
-    ASSERT_TRUE(network != NULL);
-    network->set_owner(owner);
-
-    // Both time out in the same tick, and the manager frees them.
-    manager.remove(session);
-    manager.remove(other);
-    for (int i = 0; i < 100 && !manager.empty(); i++) {
-        srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+    int nn_players = -1;
+    if (true) {
+        SrsSharedResource<ISrsRtcTcpConn> owner(new MemoryAuditStoppedTcpConn(session, &nn_players));
+        ISrsRtcTcpNetwork *network = dynamic_cast<ISrsRtcTcpNetwork *>(session->tcp());
+        ASSERT_TRUE(network != NULL);
+        network->set_owner(owner);
     }
+    HELPER_ASSERT_SUCCESS(memory_audit_run_session(&manager, session));
 
-    // The conn was stopped while the session was whole, and the other client was freed once.
-    EXPECT_TRUE(conn->interrupted_);
-    EXPECT_EQ(1, conn->nn_players_);
-    EXPECT_EQ(1, nn_freed);
+    session->expire();
+    srs_usleep(20 * SRS_UTIME_MILLISECONDS);
+    EXPECT_EQ(1, nn_players);
     EXPECT_TRUE(manager.empty());
 }
 
@@ -3118,8 +3158,10 @@ VOID TEST(MemoryAuditTest, SrsRtcConnection_TimerSendDoneBeforeSessionFreed)
     MockRtcAsyncTaskExecutor exec;
     SrsRtcConnection *session = new SrsRtcConnection(&exec, SrsContextId());
     session->conn_manager_ = &manager;
-    session->assemble();
+    session->alive();
+    session->session_timeout_ = 30 * SRS_UTIME_SECONDS;
     manager.add(session);
+    HELPER_ASSERT_SUCCESS(memory_audit_run_session(&manager, session));
 
     MemoryAuditFullRtcTcpSocket skt;
     SrsRtcTcpNetwork *network = dynamic_cast<SrsRtcTcpNetwork *>(session->tcp());
@@ -3139,10 +3181,10 @@ VOID TEST(MemoryAuditTest, SrsRtcConnection_TimerSendDoneBeforeSessionFreed)
     srs_usleep(1 * SRS_UTIME_MILLISECONDS);
     ASSERT_EQ(1, skt.nn_waiting_);
 
-    // The client's DTLS alert removes the session while the send waits.
-    manager.remove(session);
+    // The client's DTLS alert ends the session while the send waits.
+    session->expire();
     srs_usleep(10 * SRS_UTIME_MILLISECONDS);
-    EXPECT_TRUE(manager.empty());
+    EXPECT_FALSE(manager.empty());
     EXPECT_FALSE(sender.done_);
 
     // The send times out, and the timer goes on in the session, which is still whole.
@@ -3154,6 +3196,7 @@ VOID TEST(MemoryAuditTest, SrsRtcConnection_TimerSendDoneBeforeSessionFreed)
     EXPECT_TRUE(sender.established_);
 
     srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+    EXPECT_TRUE(manager.empty());
     trd.stop();
 }
 
@@ -3216,6 +3259,11 @@ VOID TEST(MemoryAuditTest, SrsRtcTcpConn_ClosedBeforeDtlsWhileOtherSendWaits)
     SrsRtcConnection *session = new SrsRtcConnection(&exec, SrsContextId());
     SrsRtcTcpNetwork *network = dynamic_cast<SrsRtcTcpNetwork *>(session->tcp());
     ASSERT_TRUE(network != NULL);
+    session->conn_manager_ = &manager;
+    session->alive();
+    session->session_timeout_ = 30 * SRS_UTIME_SECONDS;
+    manager.add(session);
+    HELPER_ASSERT_SUCCESS(memory_audit_run_session(&manager, session));
 
     // The TCP conn, its shared wrapper and its executor coroutine, as SrsServer::do_on_tcp_client makes them.
     MockAppStatistic stat;
@@ -3255,7 +3303,9 @@ VOID TEST(MemoryAuditTest, SrsRtcTcpConn_ClosedBeforeDtlsWhileOtherSendWaits)
     srs_usleep(100 * SRS_UTIME_MILLISECONDS);
 
     trd.stop();
-    srs_freep(session);
+    session->expire();
+    srs_usleep(10 * SRS_UTIME_MILLISECONDS);
+    EXPECT_TRUE(manager.empty());
     srs_close_stfd(cfd);
     srs_close_stfd(lfd);
 }

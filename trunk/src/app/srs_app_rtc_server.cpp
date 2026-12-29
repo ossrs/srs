@@ -20,6 +20,7 @@ using namespace std;
 #include <srs_app_rtc_network.hpp>
 #include <srs_app_rtc_source.hpp>
 #include <srs_app_server.hpp>
+#include <srs_app_st.hpp>
 #include <srs_app_statistic.hpp>
 #include <srs_app_stream_token.hpp>
 #include <srs_app_utility.hpp>
@@ -386,8 +387,10 @@ srs_error_t SrsRtcSessionManager::initialize()
 
 ISrsRtcConnection *SrsRtcSessionManager::find_rtc_session_by_username(const std::string &username)
 {
-    ISrsResource *conn = conn_manager_->find_by_name(username);
-    return dynamic_cast<ISrsRtcConnection *>(conn);
+    ISrsRtcConnection *session = dynamic_cast<ISrsRtcConnection *>(conn_manager_->find_by_name(username));
+
+    // A session is found until the manager frees it, so take one that ends as gone.
+    return (session && !session->is_disposing()) ? session : NULL;
 }
 
 srs_error_t SrsRtcSessionManager::create_rtc_session(SrsRtcUserConfig *ruc, SrsSdp &local_sdp, ISrsRtcConnection **psession)
@@ -426,6 +429,15 @@ srs_error_t SrsRtcSessionManager::create_rtc_session(SrsRtcUserConfig *ruc, SrsS
 
     if (ruc->publish_) {
         session->set_publish_token(publish_token);
+    }
+
+    SrsExecutorCoroutine *executor = new SrsExecutorCoroutine(conn_manager_, session, session, NULL);
+    executor->assemble();
+    session->setup_owner(executor); // void
+
+    if ((err = executor->start()) != srs_success) {
+        srs_freep(executor);
+        return srs_error_wrap(err, "start session");
     }
 
     *psession = session;
@@ -494,8 +506,7 @@ void SrsRtcSessionManager::srs_update_rtc_sessions()
         string username = session->username();
         srs_trace("RTC: session destroy by timeout, username=%s", username.c_str());
 
-        // The manager frees the session and notifies the other objects.
-        conn_manager_->remove(session);
+        session->expire(); // void
     }
 
     if (!nn_rtc_conns) {
@@ -543,57 +554,35 @@ srs_error_t SrsRtcSessionManager::on_udp_packet(ISrsUdpMuxSocket *skt)
         string peer_id = skt->peer_id();
         session = (ISrsRtcConnection *)conn_manager_->find_by_id(peer_id);
     }
-    // A removed session is found until the manager frees it, which happens whenever a send of this packet switches
-    // coroutines, so take it as gone.
-    // TODO: FIXME: Refine the lifetime of the session. It is a raw pointer, and the manager frees it once it is removed
-    // and this coroutine switches. A STUN or DTLS response is one send, which never lets the manager run, but a NACK
-    // resend sends many packets and yields between them, so a session removed meanwhile may be freed while this
-    // packet still uses it.
     if (session && session->is_disposing()) {
         session = NULL;
     }
 
-    if (session) {
-        session->alive();
-    }
-
     // For STUN, the peer address may change.
+    bool is_new_address = false;
     if (!is_rtp_or_rtcp && srs_is_stun((uint8_t *)data, size)) {
         ++_srs_pps_rstuns->sugar_;
-        string peer_id = skt->peer_id();
 
         // TODO: FIXME: Should support ICE renomination, to switch network between candidates.
         SrsStunPacket ping;
         if ((err = ping.decode(data, size)) != srs_success) {
             return srs_error_wrap(err, "decode stun packet failed");
         }
+
         // The username names the session, while the address may still be another session's: one whose client closed
         // without a DTLS alert keeps its address until it times out, and a new client may get that port.
         ISrsRtcConnection *named = find_rtc_session_by_username(ping.get_username());
-        if (named && !named->is_disposing()) {
+        if (named) {
+            is_new_address = session != named;
             session = named;
         }
-        if (session) {
-            session->switch_to_context();
-        }
-
-        srs_info("recv stun packet from %s, fast=%" PRId64 ", use-candidate=%d, ice-controlled=%d, ice-controlling=%d",
-                 peer_id.c_str(), fast_id, ping.get_use_candidate(), ping.get_ice_controlled(), ping.get_ice_controlling());
 
         // TODO: FIXME: For ICE trickle, we may get STUN packets before SDP answer, so maybe should response it.
         if (!session) {
+            string peer_id = skt->peer_id();
             return srs_error_new(ERROR_RTC_STUN, "no session, stun username=%s, peer_id=%s, fast=%" PRId64,
                                  ping.get_username().c_str(), peer_id.c_str(), fast_id);
         }
-
-        // For each binding request, update the UDP socket, once the session accepted the request.
-        if (ping.is_binding_request()) {
-            SrsRtcUdpNetwork *udp_network = dynamic_cast<SrsRtcUdpNetwork *>(session->udp());
-            srs_assert(udp_network);
-            return udp_network->on_stun(skt, &ping, data, size);
-        }
-
-        return session->udp()->on_stun(&ping, data, size);
     }
 
     // DTLS, RTP and RTCP never change the peer address.
@@ -602,27 +591,21 @@ srs_error_t SrsRtcSessionManager::on_udp_packet(ISrsUdpMuxSocket *skt)
         return srs_error_new(ERROR_RTC_STUN, "no session, peer_id=%s, fast=%" PRId64, peer_id.c_str(), fast_id);
     }
 
-    // RTP does not switch to the session context, except on error, for performance.
     if (is_rtp_or_rtcp && !is_rtcp) {
         ++_srs_pps_rrtps->sugar_;
-
-        err = session->udp()->on_rtp(data, size);
-        if (err != srs_success) {
-            session->switch_to_context();
-        }
-        return err;
-    }
-
-    session->switch_to_context();
-    if (is_rtp_or_rtcp && is_rtcp) {
+    } else if (is_rtcp) {
         ++_srs_pps_rrtcps->sugar_;
-
-        return session->udp()->on_rtcp(data, size);
-    }
-    if (srs_is_dtls((uint8_t *)data, size)) {
+    } else if (srs_is_dtls((uint8_t *)data, size)) {
         ++_srs_pps_rstuns->sugar_;
-
-        return session->udp()->on_dtls(data, size);
     }
-    return srs_error_new(ERROR_RTC_UDP, "unknown packet");
+
+    session->enqueue(SrsRtcSessionPacket::create_udp(skt)); // void
+
+    // A client that moves to another address sends media right after the check, without waiting for the answer, so let
+    // the session register the address before the next packet is read.
+    if (is_new_address) {
+        srs_thread_yield();
+    }
+
+    return err;
 }

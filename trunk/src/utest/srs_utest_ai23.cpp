@@ -2282,6 +2282,7 @@ void MockContextIdSetterForRtcTcpConn::reset()
 
 MockRtcConnectionForTcpConn::MockRtcConnectionForTcpConn()
 {
+    tcp_closed_ = 0;
 }
 
 MockRtcConnectionForTcpConn::~MockRtcConnectionForTcpConn()
@@ -2297,14 +2298,6 @@ const SrsContextId &MockRtcConnectionForTcpConn::get_id()
 std::string MockRtcConnectionForTcpConn::desc()
 {
     return "MockRtcConnectionForTcpConn";
-}
-
-void MockRtcConnectionForTcpConn::on_disposing(ISrsResource *c)
-{
-}
-
-void MockRtcConnectionForTcpConn::on_before_dispose(ISrsResource *c)
-{
 }
 
 void MockRtcConnectionForTcpConn::expire()
@@ -2384,18 +2377,9 @@ srs_error_t MockRtcConnectionForTcpConn::on_binding_request(SrsStunPacket *r, st
     return srs_success;
 }
 
-ISrsRtcNetwork *MockRtcConnectionForTcpConn::udp()
-{
-    return NULL;
-}
-
 ISrsRtcNetwork *MockRtcConnectionForTcpConn::tcp()
 {
     return NULL;
-}
-
-void MockRtcConnectionForTcpConn::alive()
-{
 }
 
 bool MockRtcConnectionForTcpConn::is_alive()
@@ -2406,6 +2390,31 @@ bool MockRtcConnectionForTcpConn::is_alive()
 bool MockRtcConnectionForTcpConn::is_disposing()
 {
     return false;
+}
+
+bool MockRtcConnectionForTcpConn::is_busy()
+{
+    return false;
+}
+
+srs_error_t MockRtcConnectionForTcpConn::cycle()
+{
+    return srs_success;
+}
+
+void MockRtcConnectionForTcpConn::setup_owner(ISrsInterruptable *owner_coroutine)
+{
+}
+
+void MockRtcConnectionForTcpConn::enqueue(SrsRtcSessionPacket *pkt)
+{
+    if (pkt->data_) {
+        packets_.push_back(string(pkt->data_, pkt->size_));
+    } else {
+        tcp_closed_++;
+    }
+
+    srs_freep(pkt);
 }
 
 void MockRtcConnectionForTcpConn::switch_to_context()
@@ -4528,6 +4537,7 @@ VOID TEST(RtcDummyNetworkTest, AllMethodsReturnSuccess)
 // Mock ISrsRtcConnection implementation
 MockRtcConnectionForUdpNetwork::MockRtcConnectionForUdpNetwork()
 {
+    tcp_closed_ = 0;
     on_dtls_alert_error_ = srs_success;
     last_alert_type_ = "";
     last_alert_desc_ = "";
@@ -4537,7 +4547,6 @@ MockRtcConnectionForUdpNetwork::MockRtcConnectionForUdpNetwork()
     rtp_cipher_dropped_ = false;
     binding_request_error_ = srs_success;
     binding_requests_ = 0;
-    udp_network_ = NULL;
 }
 
 MockRtcConnectionForUdpNetwork::~MockRtcConnectionForUdpNetwork()
@@ -4555,14 +4564,6 @@ const SrsContextId &MockRtcConnectionForUdpNetwork::get_id()
 std::string MockRtcConnectionForUdpNetwork::desc()
 {
     return "MockRtcConnectionForUdpNetwork";
-}
-
-void MockRtcConnectionForUdpNetwork::on_disposing(ISrsResource *c)
-{
-}
-
-void MockRtcConnectionForUdpNetwork::on_before_dispose(ISrsResource *c)
-{
 }
 
 void MockRtcConnectionForUdpNetwork::expire()
@@ -4650,18 +4651,9 @@ srs_error_t MockRtcConnectionForUdpNetwork::on_binding_request(SrsStunPacket *r,
     return srs_error_copy(binding_request_error_);
 }
 
-ISrsRtcNetwork *MockRtcConnectionForUdpNetwork::udp()
-{
-    return udp_network_;
-}
-
 ISrsRtcNetwork *MockRtcConnectionForUdpNetwork::tcp()
 {
     return NULL;
-}
-
-void MockRtcConnectionForUdpNetwork::alive()
-{
 }
 
 bool MockRtcConnectionForUdpNetwork::is_alive()
@@ -4672,6 +4664,31 @@ bool MockRtcConnectionForUdpNetwork::is_alive()
 bool MockRtcConnectionForUdpNetwork::is_disposing()
 {
     return false;
+}
+
+bool MockRtcConnectionForUdpNetwork::is_busy()
+{
+    return false;
+}
+
+srs_error_t MockRtcConnectionForUdpNetwork::cycle()
+{
+    return srs_success;
+}
+
+void MockRtcConnectionForUdpNetwork::setup_owner(ISrsInterruptable *owner_coroutine)
+{
+}
+
+void MockRtcConnectionForUdpNetwork::enqueue(SrsRtcSessionPacket *pkt)
+{
+    if (pkt->data_) {
+        packets_.push_back(string(pkt->data_, pkt->size_));
+    } else {
+        tcp_closed_++;
+    }
+
+    srs_freep(pkt);
 }
 
 void MockRtcConnectionForUdpNetwork::switch_to_context()
@@ -5925,6 +5942,7 @@ void MockResourceManagerForTcpConnHandshake::reset()
 // Mock ISrsRtcConnection for testing SrsRtcTcpConn::handshake
 MockRtcConnectionForTcpConnHandshake::MockRtcConnectionForTcpConnHandshake()
 {
+    tcp_closed_ = 0;
     tcp_network_ = NULL;
     ice_pwd_ = "test_ice_pwd";
     switch_to_context_called_ = false;
@@ -5944,14 +5962,6 @@ const SrsContextId &MockRtcConnectionForTcpConnHandshake::get_id()
 std::string MockRtcConnectionForTcpConnHandshake::desc()
 {
     return "MockRtcConnectionForTcpConnHandshake";
-}
-
-void MockRtcConnectionForTcpConnHandshake::on_disposing(ISrsResource *c)
-{
-}
-
-void MockRtcConnectionForTcpConnHandshake::on_before_dispose(ISrsResource *c)
-{
 }
 
 void MockRtcConnectionForTcpConnHandshake::expire()
@@ -6033,18 +6043,9 @@ srs_error_t MockRtcConnectionForTcpConnHandshake::on_binding_request(SrsStunPack
     return srs_success;
 }
 
-ISrsRtcNetwork *MockRtcConnectionForTcpConnHandshake::udp()
-{
-    return NULL;
-}
-
 ISrsRtcNetwork *MockRtcConnectionForTcpConnHandshake::tcp()
 {
     return tcp_network_;
-}
-
-void MockRtcConnectionForTcpConnHandshake::alive()
-{
 }
 
 bool MockRtcConnectionForTcpConnHandshake::is_alive()
@@ -6055,6 +6056,31 @@ bool MockRtcConnectionForTcpConnHandshake::is_alive()
 bool MockRtcConnectionForTcpConnHandshake::is_disposing()
 {
     return false;
+}
+
+bool MockRtcConnectionForTcpConnHandshake::is_busy()
+{
+    return false;
+}
+
+srs_error_t MockRtcConnectionForTcpConnHandshake::cycle()
+{
+    return srs_success;
+}
+
+void MockRtcConnectionForTcpConnHandshake::setup_owner(ISrsInterruptable *owner_coroutine)
+{
+}
+
+void MockRtcConnectionForTcpConnHandshake::enqueue(SrsRtcSessionPacket *pkt)
+{
+    if (pkt->data_) {
+        packets_.push_back(string(pkt->data_, pkt->size_));
+    } else {
+        tcp_closed_++;
+    }
+
+    srs_freep(pkt);
 }
 
 void MockRtcConnectionForTcpConnHandshake::switch_to_context()
@@ -6209,7 +6235,7 @@ VOID TEST(RtcTcpConnTest, HandshakeWithStunBindingRequest)
     // 5. Get TCP network from session
     // 6. Set owner on TCP network
     // 7. Update sendonly socket on TCP network
-    // 8. Call network->on_stun() to handle the packet
+    // 8. Queue the packet to the session
     HELPER_EXPECT_SUCCESS(tcp_conn->handshake());
 
     // Verify session was found and context switched
@@ -6217,6 +6243,7 @@ VOID TEST(RtcTcpConnTest, HandshakeWithStunBindingRequest)
 
     // Verify session was stored in tcp_conn
     EXPECT_EQ(mock_session.get(), tcp_conn->session_);
+    EXPECT_EQ(1, (int)mock_session->packets_.size());
 
     // Verify TCP network owner was set
     EXPECT_EQ(tcp_conn, tcp_network->owner().get());
@@ -6383,100 +6410,6 @@ VOID TEST(RtcTcpConnTest, ReadPacketSuccess)
 
     // Clean up - prevent double free
     tcp_conn->skt_ = NULL;
-}
-
-// Test SrsRtcTcpConn::on_tcp_pkt - major use scenario
-// This test covers the main packet routing logic:
-// 1. STUN packets are decoded and forwarded to session->tcp()->on_stun()
-// 2. RTP packets are forwarded to session->tcp()->on_rtp()
-// 3. RTCP packets are forwarded to session->tcp()->on_rtcp()
-// 4. DTLS packets are forwarded to session->tcp()->on_dtls()
-// 5. Unknown packets return error
-// 6. When session is NULL, packets are ignored
-VOID TEST(RtcTcpConnTest, OnTcpPktRouting)
-{
-    srs_error_t err;
-
-    // Create mock RTC connection with TCP network
-    SrsUniquePtr<MockRtcConnectionForTcpConnHandshake> mock_session(new MockRtcConnectionForTcpConnHandshake());
-    SrsUniquePtr<MockRtcNetworkForNetworks> mock_tcp_network(new MockRtcNetworkForNetworks());
-    mock_session->tcp_network_ = mock_tcp_network.get();
-
-    // Create SrsRtcTcpConn
-    SrsUniquePtr<MockProtocolReadWriterForTcpNetwork> mock_io(new MockProtocolReadWriterForTcpNetwork());
-    std::string test_ip = "192.168.1.100";
-    int test_port = 8000;
-    SrsRtcTcpConn *tcp_conn = new SrsRtcTcpConn(mock_io.get(), test_ip, test_port);
-    tcp_conn->assemble();
-
-    // Inject mock session
-    tcp_conn->session_ = mock_session.get();
-
-    // Test 1: STUN packet routing
-    // Create valid STUN binding request packet
-    // STUN header: message type (2) + message length (2) + magic cookie (4) + transaction ID (12) = 20 bytes
-    char stun_pkt[20];
-    memset(stun_pkt, 0, sizeof(stun_pkt));
-    // Set message type to binding request (0x0001)
-    stun_pkt[0] = 0x00;
-    stun_pkt[1] = 0x01;
-    // Set message length to 0 (no attributes)
-    stun_pkt[2] = 0x00;
-    stun_pkt[3] = 0x00;
-    // Set magic cookie (0x2112A442 in network byte order)
-    stun_pkt[4] = 0x21;
-    stun_pkt[5] = 0x12;
-    stun_pkt[6] = 0xA4;
-    stun_pkt[7] = 0x42;
-    // Set transaction ID (12 bytes)
-    for (int i = 8; i < 20; i++) {
-        stun_pkt[i] = i - 8;
-    }
-
-    HELPER_EXPECT_SUCCESS(tcp_conn->on_tcp_pkt(stun_pkt, 20));
-
-    // Test 2: RTP packet routing
-    // RTP packets have version bits (10) in first byte, and payload type < 64
-    char rtp_pkt[100];
-    memset(rtp_pkt, 0, sizeof(rtp_pkt));
-    rtp_pkt[0] = 0x80; // Version 2 (10xxxxxx)
-    rtp_pkt[1] = 0x08; // Payload type 8 (PCMA)
-
-    HELPER_EXPECT_SUCCESS(tcp_conn->on_tcp_pkt(rtp_pkt, 100));
-
-    // Test 3: RTCP packet routing
-    // RTCP packets have version bits (10) and payload type in range [64, 95]
-    char rtcp_pkt[100];
-    memset(rtcp_pkt, 0, sizeof(rtcp_pkt));
-    rtcp_pkt[0] = 0x80; // Version 2 (10xxxxxx)
-    rtcp_pkt[1] = 0xC8; // Payload type 200 (SR - Sender Report)
-
-    HELPER_EXPECT_SUCCESS(tcp_conn->on_tcp_pkt(rtcp_pkt, 100));
-
-    // Test 4: DTLS packet routing
-    // DTLS packets have content type in range [20, 63]
-    char dtls_pkt[100];
-    memset(dtls_pkt, 0, sizeof(dtls_pkt));
-    dtls_pkt[0] = 0x16; // Content type: handshake (22)
-    dtls_pkt[1] = 0xFE; // DTLS version 1.0 (0xFEFF)
-    dtls_pkt[2] = 0xFF;
-
-    HELPER_EXPECT_SUCCESS(tcp_conn->on_tcp_pkt(dtls_pkt, 100));
-
-    // Test 5: Unknown packet returns error
-    char unknown_pkt[100];
-    memset(unknown_pkt, 0xFF, sizeof(unknown_pkt));
-
-    HELPER_EXPECT_FAILED(tcp_conn->on_tcp_pkt(unknown_pkt, 100));
-
-    // Test 6: When session is NULL, packets are ignored (no error)
-    tcp_conn->session_ = NULL;
-    HELPER_EXPECT_SUCCESS(tcp_conn->on_tcp_pkt(stun_pkt, 20));
-
-    // Clean up - prevent double free
-    tcp_conn->skt_ = NULL;
-    tcp_conn->session_ = NULL;
-    mock_session->tcp_network_ = NULL;
 }
 
 // The WebRTC over TCP connection is created for every TCP client, so a test has to be able to
@@ -6680,13 +6613,13 @@ VOID TEST(RtcTcpConnTest, HandshakeBindsInjectedTcpNetwork)
 
     HELPER_EXPECT_SUCCESS(conn->handshake());
 
-    // GOAL: the connection owns the injected network, which sends to its socket and handles the STUN.
+    // GOAL: the connection owns the injected network, which sends to its socket, and the session gets the STUN.
     EXPECT_EQ(1, network.set_owner_count_);
     EXPECT_TRUE(conn == network.owner().get());
     EXPECT_TRUE(io.get() == network.sendonly_skt_);
     EXPECT_STREQ("192.168.1.100", network.peer_ip_.c_str());
     EXPECT_EQ(8000, network.peer_port_);
-    EXPECT_EQ(1, network.on_stun_count_);
+    EXPECT_EQ(1, (int)session.packets_.size());
     EXPECT_TRUE(&session == conn->session_);
 
     conn->skt_ = NULL;
@@ -6730,75 +6663,12 @@ VOID TEST(RtcTcpConnTest, HandshakeRejectsInjectedTcpNetworkAlreadyOwned)
     EXPECT_EQ(0, network.set_owner_count_);
     EXPECT_TRUE(other == network.owner().get());
     EXPECT_TRUE(NULL == network.sendonly_skt_);
-    EXPECT_EQ(0, network.on_stun_count_);
+    EXPECT_EQ(0, (int)session.packets_.size());
     EXPECT_TRUE(NULL == conn->session_);
 
     conn->skt_ = NULL;
     conn->conn_manager_ = NULL;
     conn->wrapper_ = NULL;
-    session.tcp_network_ = NULL;
-    conn_manager.session_to_return_ = NULL;
-}
-
-// A client may close its TCP connection after the STUN handshake but before DTLS completes, and then
-// reconnect over TCP for the same session. The closed connection must release the session's TCP
-// network, otherwise the network keeps the closed socket and rejects the reconnection.
-VOID TEST(RtcTcpConnTest, CycleReleasesNetworkWhenClosedBeforeEstablished)
-{
-    srs_error_t err;
-    std::string read_data = build_rtc_tcp_stun_binding_request("test:session");
-
-    MockResourceManagerForTcpConnHandshake conn_manager;
-    MockRtcConnectionForTcpConnHandshake session;
-    MockEphemeralDelta delta;
-    SrsUniquePtr<SrsRtcTcpNetwork> network(new SrsRtcTcpNetwork(&session, &delta));
-    session.tcp_network_ = network.get();
-    conn_manager.session_to_return_ = &session;
-
-    // The first connection completes the STUN handshake, then reads nothing more, so cycle() returns.
-    SrsUniquePtr<MockProtocolReadWriterForTcpNetwork> io_a(new MockProtocolReadWriterForTcpNetwork());
-    io_a->set_read_data(read_data);
-    SrsRtcTcpConn *raw_a = new SrsRtcTcpConn(io_a.get(), "192.168.1.10", 10000);
-    MockContextForRtmpConn context;
-    raw_a->context_ = &context;
-    raw_a->assemble();
-    SrsSharedResource<ISrsRtcTcpConn> *wrapper_a = new SrsSharedResource<ISrsRtcTcpConn>(raw_a);
-    raw_a->conn_manager_ = &conn_manager;
-    MockInterruptableForRtcTcpConn coroutine;
-    MockContextIdSetterForRtcTcpConn cid_setter;
-    raw_a->setup_owner(wrapper_a, &coroutine, &cid_setter);
-
-    HELPER_EXPECT_SUCCESS(raw_a->cycle());
-    EXPECT_FALSE(network->is_establelished());
-
-    // GOAL: the closed connection no longer owns the network, and its socket is no longer used to send.
-    EXPECT_TRUE(NULL == network->owner().get());
-    EXPECT_TRUE(NULL == network->sendonly_skt_);
-
-    // The executor then frees its wrapper, which frees the connection and its socket.
-    raw_a->on_executor_done(&coroutine);
-    raw_a->skt_ = NULL;
-    raw_a->context_ = NULL;
-    srs_freep(wrapper_a);
-
-    // GOAL: the same client reconnects over TCP for the same session.
-    SrsUniquePtr<MockProtocolReadWriterForTcpNetwork> io_b(new MockProtocolReadWriterForTcpNetwork());
-    io_b->set_read_data(read_data);
-    SrsRtcTcpConn *raw_b = new SrsRtcTcpConn(io_b.get(), "192.168.1.10", 10001);
-    raw_b->assemble();
-    SrsUniquePtr<SrsSharedResource<ISrsRtcTcpConn> > wrapper_b(new SrsSharedResource<ISrsRtcTcpConn>(raw_b));
-    raw_b->conn_manager_ = &conn_manager;
-    raw_b->wrapper_ = wrapper_b.get();
-
-    HELPER_EXPECT_SUCCESS(raw_b->handshake());
-    EXPECT_TRUE(raw_b == network->owner().get());
-    EXPECT_TRUE(io_b.get() == network->sendonly_skt_);
-
-    raw_b->skt_ = NULL;
-    raw_b->conn_manager_ = NULL;
-    raw_b->wrapper_ = NULL;
-    network->sendonly_skt_ = NULL;
-    network->set_owner(SrsSharedResource<ISrsRtcTcpConn>());
     session.tcp_network_ = NULL;
     conn_manager.session_to_return_ = NULL;
 }
@@ -6969,6 +6839,21 @@ VOID TEST(RtcTcpNetworkTest, OnStunWritesStunAndResponseToInjectedBlackhole)
     tcp_network.blackhole_ = NULL;
 }
 
+// The listener's socket, whose packet owns a real copy.
+class MockUdpMuxSocketForListener : public MockUdpMuxSocket
+{
+public:
+    MockUdpMuxSocketForListener(const MockUdpMuxSocket &skt) : MockUdpMuxSocket(skt)
+    {
+    }
+
+public:
+    virtual SrsUdpMuxSocket *copy_sendonly()
+    {
+        return new SrsUdpMuxSocket(NULL);
+    }
+};
+
 // A client that closed its socket without a DTLS alert leaves its session at its address until the session times out,
 // and a new client may get the same port. Its binding request goes to the session its username names, which binds and
 // takes the address, not to the old session, which would reject it for the other password.
@@ -6984,14 +6869,11 @@ VOID TEST(RtcSessionManagerTest, BindingRequestFromOldSessionAddressGoesToNamedS
     SrsRtcUdpNetwork old_network(&old_conn, &delta);
     old_network.blackhole_ = &blackhole;
     old_network.conn_manager_ = &manager;
-    old_conn.udp_network_ = &old_network;
-    old_conn.binding_request_error_ = srs_error_new(ERROR_RTC_STUN, "mock integrity mismatch");
 
     MockRtcConnectionForUdpNetwork conn;
     SrsRtcUdpNetwork network(&conn, &delta);
     network.blackhole_ = &blackhole;
     network.conn_manager_ = &manager;
-    conn.udp_network_ = &network;
 
     MockUdpMuxSocket socket;
     socket.peer_ip_ = "127.0.0.1";
@@ -7009,9 +6891,14 @@ VOID TEST(RtcSessionManagerTest, BindingRequestFromOldSessionAddressGoesToNamedS
 
     SrsRtcSessionManager session_manager;
     session_manager.conn_manager_ = &manager;
-    HELPER_EXPECT_SUCCESS(session_manager.on_udp_packet(&socket));
+    MockUdpMuxSocketForListener listener_socket(socket);
+    HELPER_EXPECT_SUCCESS(session_manager.on_udp_packet(&listener_socket));
+    EXPECT_EQ(0, (int)old_conn.packets_.size());
+    ASSERT_EQ(1, (int)conn.packets_.size());
 
-    EXPECT_EQ(0, old_conn.binding_requests_);
+    SrsStunPacket ping;
+    HELPER_ASSERT_SUCCESS(ping.decode(stun.data(), stun.size()));
+    HELPER_EXPECT_SUCCESS(network.on_stun(&socket, &ping, socket.data_, socket.size_));
     EXPECT_EQ(1, conn.binding_requests_);
     EXPECT_EQ(1, socket.sendto_called_count_);
     EXPECT_EQ((ISrsUdpMuxSocket *)&socket, network.sendonly_skt_);

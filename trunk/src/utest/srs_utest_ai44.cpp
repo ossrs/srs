@@ -3124,7 +3124,6 @@ public:
         conn_->config_ = &server->conf_;
         conn_->dtls_certificate_ = &server->dtls_certificate_;
         conn_->app_factory_ = &server->app_factory_;
-        conn_->assemble();
 
         SrsRtcPublisherNegotiator *pub_neg = dynamic_cast<SrsRtcPublisherNegotiator *>(conn_->publisher_negotiator_);
         pub_neg->config_ = &server->conf_;
@@ -4786,6 +4785,22 @@ static srs_error_t rtc_network_utest_start(RtcConnUtestClient &client, RtcNetwor
     return err;
 }
 
+// Handle the packets queued to the session, as its coroutine does, until one fails.
+static srs_error_t rtc_network_utest_handle(RtcConnUtestClient &client)
+{
+    srs_error_t err = srs_success;
+
+    SrsRtcConnection *conn = client.conn_;
+    while (err == srs_success && !conn->packets_.empty()) {
+        SrsRtcSessionPacket *pkt = conn->packets_.front();
+        conn->packets_.pop_front();
+        err = conn->on_packet(pkt);
+        srs_freep(pkt);
+    }
+
+    return err;
+}
+
 // The ICE check of the client, signed with the ICE password of the server's answer.
 static std::string rtc_network_utest_check(RtcConnUtestClient &client, bool nominate)
 {
@@ -4921,7 +4936,7 @@ public:
             return srs_error_wrap(err, "decode");
         }
 
-        SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(client.conn_->udp());
+        SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(client.conn_->networks_->udp());
         return network->on_stun(skt_, &ping, skt_->data(), skt_->size());
     }
 };
@@ -4951,7 +4966,7 @@ VOID TEST(AppRtcNetworkTest, BrowserFirstCheck_AnsweredAtItsAddressThenWaitsForD
     EXPECT_TRUE(conns.ids_[udp.peer_id(browser)] == publisher.conn_);
     EXPECT_EQ(1, (int)conns.fast_ids_.size());
 
-    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(publisher.conn_->udp());
+    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(publisher.conn_->networks_->udp());
     EXPECT_EQ(SrsRtcNetworkStateDtls, network->state_);
     EXPECT_FALSE(network->is_establelished());
     EXPECT_TRUE(udp.recv(browser, 50 * SRS_UTIME_MILLISECONDS).empty());
@@ -4985,7 +5000,7 @@ VOID TEST(AppRtcNetworkTest, ActiveDtlsRole_ClientHelloSentAfterFirstCheck)
     EXPECT_EQ(22, (uint8_t)hello[0]);
     EXPECT_EQ(1, (uint8_t)hello[13]);
 
-    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(publisher.conn_->udp());
+    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(publisher.conn_->networks_->udp());
     EXPECT_EQ(SrsRtcNetworkStateDtls, network->state_);
 }
 
@@ -5009,7 +5024,7 @@ VOID TEST(AppRtcNetworkTest, ClientAddressChangesAndBack_SessionFollowsIt)
     RtcConnUtestClient player(&server);
     HELPER_ASSERT_SUCCESS(player.play(rtc_conn_utest_offer("0 1", rtc_conn_utest_opus_player() + rtc_conn_utest_video_player("106", "H264"))));
     HELPER_ASSERT_SUCCESS(rtc_network_utest_start(player, conns, true, true));
-    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->udp());
+    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->networks_->udp());
 
     HELPER_ASSERT_SUCCESS(udp.check(wifi, player));
     HELPER_EXPECT_SUCCESS(rtc_network_utest_response(udp.recv(wifi), player));
@@ -5067,7 +5082,7 @@ VOID TEST(AppRtcNetworkTest, BrowserChecksOtherPairs_MediaStaysOnNominatedPair)
     RtcConnUtestClient player(&server);
     HELPER_ASSERT_SUCCESS(player.play(rtc_conn_utest_offer("0 1", rtc_conn_utest_opus_player() + rtc_conn_utest_video_player("106", "H264"))));
     HELPER_ASSERT_SUCCESS(rtc_network_utest_start(player, conns, true, true));
-    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->udp());
+    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->networks_->udp());
     char media[] = "media";
 
     HELPER_ASSERT_SUCCESS(udp.check(ethernet, player, true));
@@ -5117,7 +5132,7 @@ VOID TEST(AppRtcNetworkTest, KeepaliveWithoutNomination_SessionFollowsLaterRebin
         RtcConnUtestClient player(&server);
         HELPER_ASSERT_SUCCESS(player.play(rtc_conn_utest_offer("0 1", rtc_conn_utest_opus_player() + rtc_conn_utest_video_player("106", "H264"))));
         HELPER_ASSERT_SUCCESS(rtc_network_utest_start(player, conns, true, true));
-        SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->udp());
+        SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->networks_->udp());
         MockClockForPithyPrint clock;
         clock.now_ = srs_time_now_cached();
         network->clk_ = &clock;
@@ -5165,7 +5180,7 @@ VOID TEST(AppRtcNetworkTest, NominationTimesOut_SessionFollowsRebinding)
     RtcConnUtestClient player(&server);
     HELPER_ASSERT_SUCCESS(player.play(rtc_conn_utest_offer("0 1", rtc_conn_utest_opus_player() + rtc_conn_utest_video_player("106", "H264"))));
     HELPER_ASSERT_SUCCESS(rtc_network_utest_start(player, conns, true, true));
-    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->udp());
+    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->networks_->udp());
     MockClockForPithyPrint clock;
     clock.now_ = srs_time_now_cached();
     network->clk_ = &clock;
@@ -5212,7 +5227,7 @@ VOID TEST(AppRtcNetworkTest, BrowserChecksPairToOtherServerCandidate_MediaStaysO
         RtcConnUtestClient player(&server);
         HELPER_ASSERT_SUCCESS(player.play(rtc_conn_utest_offer("0 1", rtc_conn_utest_opus_player() + rtc_conn_utest_video_player("106", "H264"))));
         HELPER_ASSERT_SUCCESS(rtc_network_utest_start(player, conns, true, true));
-        SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->udp());
+        SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->networks_->udp());
         char media[] = "media";
 
         for (int i = 0; i < nn_starts[s]; i++) {
@@ -5253,7 +5268,7 @@ VOID TEST(AppRtcNetworkTest, ClockStepsBackAfterNomination_SessionFollowsRebindi
     RtcConnUtestClient player(&server);
     HELPER_ASSERT_SUCCESS(player.play(rtc_conn_utest_offer("0 1", rtc_conn_utest_opus_player() + rtc_conn_utest_video_player("106", "H264"))));
     HELPER_ASSERT_SUCCESS(rtc_network_utest_start(player, conns, true, true));
-    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->udp());
+    SrsRtcUdpNetwork *network = dynamic_cast<SrsRtcUdpNetwork *>(player.conn_->networks_->udp());
     MockClockForPithyPrint clock;
     clock.now_ = srs_time_now_cached();
     network->clk_ = &clock;
@@ -5291,7 +5306,7 @@ VOID TEST(AppRtcNetworkTest, PlainUdpPublisherPacketsRefusedBySession)
 
     HELPER_ASSERT_SUCCESS(udp.check(client, publisher));
     HELPER_EXPECT_SUCCESS(rtc_network_utest_response(udp.recv(client), publisher));
-    ISrsRtcNetwork *network = publisher.conn_->udp();
+    ISrsRtcNetwork *network = publisher.conn_->networks_->udp();
     EXPECT_TRUE(network->is_establelished());
     EXPECT_TRUE(publisher.publisher()->is_sender_started_);
 
@@ -5359,6 +5374,7 @@ public:
     // closes, and the socket stays the test's.
     ~RtcNetworkUtestTcp()
     {
+        conn_->on_executor_done(&coroutine_);
         if (conn_->session_) {
             ISrsRtcTcpNetwork *network = dynamic_cast<ISrsRtcTcpNetwork *>(conn_->session_->tcp());
             if (network->owner().get() == conn_) {
@@ -5374,7 +5390,7 @@ public:
 };
 
 // A WebRTC publisher with encryption off connects over TCP, is published at its ICE check, and its RTP reaches the
-// stream; then it sends the packet, and returns the error that ended the connection.
+// stream; then it sends the packet, and returns the error of the session, which ends with the connection.
 static srs_error_t rtc_network_utest_tcp_publisher_sends(const std::string &packet, int *nn_video, int *nn_written)
 {
     srs_error_t err = srs_success;
@@ -5397,12 +5413,13 @@ static srs_error_t rtc_network_utest_tcp_publisher_sends(const std::string &pack
     bytes += rtc_network_utest_frame(packet);
     RtcNetworkUtestTcp tcp(&conns, bytes);
 
-    err = tcp.conn_->do_cycle();
+    HELPER_EXPECT_SUCCESS(tcp.conn_->cycle());
+    err = rtc_network_utest_handle(publisher);
     *nn_video = server.source_->rtp_video_count_;
     *nn_written = (int)tcp.io_.written_data_.size();
-    if (!publisher.conn_->tcp()->is_establelished()) {
+    if (!publisher.conn_->is_disposing()) {
         srs_freep(err);
-        return srs_error_new(ERROR_RTC_TCP_PACKET, "not established");
+        return srs_error_new(ERROR_RTC_TCP_PACKET, "session not ended");
     }
     return err;
 }
@@ -5459,16 +5476,52 @@ VOID TEST(AppRtcNetworkTest, TcpCheckNotSignedWithAnswerPassword_RefusedThenClie
     std::string forged = stun_controlling_binding_request(publisher.conn_->username(), "not-the-answer-ice-password-123", true);
     RtcNetworkUtestTcp attacker(&conns, rtc_network_utest_frame(forged), "10.0.0.66", 40000);
     HELPER_EXPECT_SUCCESS(attacker.conn_->cycle());
+    HELPER_EXPECT_SUCCESS(rtc_network_utest_handle(publisher));
     EXPECT_TRUE(attacker.io_.written_data_.empty());
     EXPECT_TRUE(NULL == network->owner().get());
     EXPECT_FALSE(network->is_establelished());
 
     RtcNetworkUtestTcp client(&conns, rtc_network_utest_frame(rtc_network_utest_check(publisher, true)));
     HELPER_EXPECT_SUCCESS(client.conn_->handshake());
+    HELPER_EXPECT_SUCCESS(rtc_network_utest_handle(publisher));
     ASSERT_EQ(1, (int)client.io_.written_data_.size());
     HELPER_EXPECT_SUCCESS(rtc_network_utest_response(client.io_.written_data_[0].substr(2), publisher));
     EXPECT_TRUE(client.conn_ == network->owner().get());
     EXPECT_STREQ("10.0.0.1", dynamic_cast<SrsRtcTcpNetwork *>(network)->peer_ip_.c_str());
+}
+
+// A client closes its TCP connection after its ICE check, before DTLS is done, then connects over TCP again: the closed
+// connection lets go of the session's TCP network, so the new one is answered, and the session goes on.
+VOID TEST(AppRtcNetworkTest, TcpClosedBeforeDtls_ClientConnectsAgain)
+{
+    srs_error_t err;
+
+    RtcConnUtestServer server;
+    HELPER_ASSERT_SUCCESS(server.initialize());
+    RtcNetworkUtestConns conns;
+    RtcConnUtestClient publisher(&server);
+    HELPER_ASSERT_SUCCESS(publisher.publish(rtc_conn_utest_offer("0 1", rtc_conn_utest_opus_publisher() + rtc_conn_utest_h264_publisher())));
+    HELPER_ASSERT_SUCCESS(rtc_network_utest_start(publisher, conns, true, true));
+    SrsRtcTcpNetwork *network = dynamic_cast<SrsRtcTcpNetwork *>(publisher.conn_->tcp());
+
+    RtcNetworkUtestTcp first(&conns, rtc_network_utest_frame(rtc_network_utest_check(publisher, true)));
+    HELPER_EXPECT_SUCCESS(first.conn_->cycle());
+    HELPER_EXPECT_SUCCESS(rtc_network_utest_handle(publisher));
+    EXPECT_EQ(1, (int)first.io_.written_data_.size());
+    EXPECT_TRUE(NULL == network->owner().get());
+    EXPECT_TRUE(NULL == network->sendonly_skt_);
+    EXPECT_FALSE(publisher.conn_->is_disposing());
+
+    RtcNetworkUtestTcp second(&conns, rtc_network_utest_frame(rtc_network_utest_check(publisher, true)), "10.0.0.1", 50001);
+    HELPER_EXPECT_SUCCESS(second.conn_->handshake());
+    HELPER_EXPECT_SUCCESS(rtc_network_utest_handle(publisher));
+    EXPECT_EQ(1, (int)second.io_.written_data_.size());
+    EXPECT_TRUE(second.conn_ == network->owner().get());
+
+    // A close of the first connection that comes late does not touch the second.
+    publisher.conn_->enqueue(SrsRtcSessionPacket::create_tcp_closed(first.conn_));
+    HELPER_EXPECT_SUCCESS(rtc_network_utest_handle(publisher));
+    EXPECT_TRUE(second.conn_ == network->owner().get());
 }
 
 // A browser or a scanner sends an HTTP request to the WebRTC TCP port. Its first two bytes, "GE", read as a frame of

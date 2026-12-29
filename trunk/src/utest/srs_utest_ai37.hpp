@@ -59,6 +59,7 @@ extern void expect_srtp_round_trip(ISrsSRTP *sender, ISrsSRTP *receiver, uint16_
 class MockRtcConnectionForCreateSession : public MockRtcConnectionForUpdateSessions
 {
 public:
+    int cycles_;
     std::vector<std::string> calls_;
     srs_error_t add_publisher_error_;
     srs_error_t add_player_error_;
@@ -79,6 +80,7 @@ public:
     virtual ~MockRtcConnectionForCreateSession();
 
 public:
+    virtual srs_error_t cycle();
     virtual srs_error_t add_publisher(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual srs_error_t add_player(SrsRtcUserConfig *ruc, SrsSdp &local_sdp);
     virtual void set_all_tracks_status(std::string stream_uri, bool is_publish, bool status);
@@ -140,22 +142,6 @@ public:
 
 public:
     virtual void set_cid(const SrsContextId &cid);
-};
-
-// Mock ISrsRtcConnection whose TCP network is injected, and which counts its expiry.
-class MockRtcConnectionForTcpConnCycle : public MockRtcConnectionForUpdateSessions
-{
-public:
-    ISrsRtcNetwork *tcp_network_;
-    int expire_count_;
-
-public:
-    MockRtcConnectionForTcpConnCycle();
-    virtual ~MockRtcConnectionForTcpConnCycle();
-
-public:
-    virtual ISrsRtcNetwork *tcp();
-    virtual void expire();
 };
 
 // Mock ISrsSrtClientHandler that records the SRT clients the acceptor hands over.

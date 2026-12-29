@@ -55,38 +55,16 @@
 #include <string>
 using namespace std;
 
-// An RTC session in the server's connection manager: it subscribes to the manager as SrsRtcConnection::assemble does,
-// and marks itself disposing when the manager is about to free it, as SrsRtcConnection::on_before_dispose does.
+// An RTC session in the server's connection manager.
 class RtcServerUtestSession : public MockRtcConnectionForUpdateSessions
 {
 public:
-    ISrsResourceManager *manager_;
-    int switches_;
-
-public:
-    RtcServerUtestSession(ISrsResourceManager *manager, string username, bool alive)
+    RtcServerUtestSession(string username)
     {
-        manager_ = manager;
-        switches_ = 0;
         username_ = username;
-        is_alive_ = alive;
-        manager_->subscribe(this);
     }
     virtual ~RtcServerUtestSession()
     {
-        manager_->unsubscribe(this);
-    }
-
-public:
-    virtual void on_before_dispose(ISrsResource *c)
-    {
-        if (c == this) {
-            is_disposing_ = true;
-        }
-    }
-    virtual void switch_to_context()
-    {
-        switches_++;
     }
 };
 
@@ -136,51 +114,37 @@ public:
         }
         return found;
     }
-    bool is_zombie(ISrsResource *c)
-    {
-        return std::find(manager_.zombies_.begin(), manager_.zombies_.end(), c) != manager_.zombies_.end();
-    }
 };
 
 // The 5s check of RTC sessions on a server that also serves an RTMP client: the connection manager holds every
-// client, so the check skips the RTMP client. A session that timed out is removed once, and at the next check, before
-// the manager's coroutine frees it, it is disposing and not removed again. When the last session times out, the
-// server has no RTC session, so no stats line is printed.
-VOID TEST(AppRtcServerTest, SessionCheck_SkipsRtmpClientAndRemovedSession)
+// client, so the stats line counts neither the RTMP client nor a session that ends. The check removes no session,
+// because each ends by itself. When the last session ends, no stats line is printed.
+VOID TEST(AppRtcServerTest, SessionCheck_CountsLiveSessions)
 {
     RtcServerUtestSessions s;
 
     MockSrsResource *rtmp = new MockSrsResource();
     s.manager_.add(rtmp);
-    RtcServerUtestSession *alive = new RtcServerUtestSession(&s.manager_, "alive", true);
+    RtcServerUtestSession *alive = new RtcServerUtestSession("alive");
     s.manager_.add_with_name("alive", alive);
-    RtcServerUtestSession *gone = new RtcServerUtestSession(&s.manager_, "gone", false);
+    RtcServerUtestSession *gone = new RtcServerUtestSession("gone");
     s.manager_.add_with_name("gone", gone);
 
     s.sessions_.srs_update_rtc_sessions();
-    EXPECT_EQ(1, gone->switches_);
-    EXPECT_TRUE(gone->is_disposing_);
-    EXPECT_TRUE(s.is_zombie(gone));
-    EXPECT_EQ(1, (int)s.manager_.zombies_.size());
-    EXPECT_EQ(0, alive->switches_);
-    EXPECT_EQ(1, s.traces("session destroy by timeout, username=gone"));
+    EXPECT_EQ(1, s.traces("RTC: Server conns=2"));
+
+    gone->is_alive_ = false;
+    s.sessions_.srs_update_rtc_sessions();
     EXPECT_EQ(1, s.traces("RTC: Server conns=1"));
+    EXPECT_EQ(1, s.traces("RTC: session destroy by timeout, username=gone"));
 
-    // The manager has not freed the session yet, so it is still listed.
-    EXPECT_EQ(3, (int)s.manager_.size());
+    alive->is_disposing_ = true;
     s.sessions_.srs_update_rtc_sessions();
-    EXPECT_EQ(1, gone->switches_);
-    EXPECT_EQ(1, (int)s.manager_.zombies_.size());
-    EXPECT_EQ(1, s.traces("session destroy by timeout"));
-    EXPECT_EQ(2, s.traces("RTC: Server conns=1"));
-
-    alive->is_alive_ = false;
-    s.sessions_.srs_update_rtc_sessions();
-    EXPECT_EQ(1, alive->switches_);
-    EXPECT_TRUE(s.is_zombie(alive));
-    EXPECT_EQ(2, (int)s.manager_.zombies_.size());
-    EXPECT_FALSE(s.is_zombie(rtmp));
     EXPECT_EQ(2, s.traces("RTC: Server conns="));
+    EXPECT_EQ(1, s.traces("RTC: session destroy by timeout"));
+
+    EXPECT_TRUE(s.manager_.zombies_.empty());
+    EXPECT_EQ(3, (int)s.manager_.size());
 }
 
 // The server's UDP buffers overflowed since the last check, as /proc/net/snmp counts in RcvbufErrors and SndbufErrors:
@@ -191,7 +155,7 @@ VOID TEST(AppRtcServerTest, SessionCheck_StatsLineReportsUdpBufferLoss)
     SrsSnmpUdpStat saved = *udp;
 
     RtcServerUtestSessions s;
-    RtcServerUtestSession *session = new RtcServerUtestSession(&s.manager_, "player", true);
+    RtcServerUtestSession *session = new RtcServerUtestSession("player");
     s.manager_.add_with_name("player", session);
 
     udp->rcv_buf_errors_delta_ = 3;

@@ -338,15 +338,14 @@ void SrsResourceManager::do_clear()
         dispose(conn);
     }
 
-    // It points to a local object, and the context may switch during the frees below.
-    p_disposing_ = NULL;
-
     // Free only after all disposing callbacks, since a callback may switch the context, and a freed
     // address may then be reused.
     for (int i = 0; i < (int)copy.size(); i++) {
-        ISrsResource *conn = copy.at(i);
+        ISrsResource *&conn = copy.at(i);
         srs_freep(conn);
     }
+
+    p_disposing_ = NULL;
 }
 
 void SrsResourceManager::dispose(ISrsResource *c)

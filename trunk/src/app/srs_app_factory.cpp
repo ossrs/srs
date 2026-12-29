@@ -202,9 +202,7 @@ ISrsUdpMuxListener *SrsAppFactory::create_udp_mux_listener(ISrsUdpMuxHandler *ha
 
 ISrsRtcConnection *SrsAppFactory::create_rtc_connection(ISrsExecRtcAsyncTask *exec, const SrsContextId &cid)
 {
-    SrsRtcConnection *session = new SrsRtcConnection(exec, cid);
-    session->assemble();
-    return session;
+    return new SrsRtcConnection(exec, cid);
 }
 
 ISrsFFMPEG *SrsAppFactory::create_ffmpeg(std::string ffmpeg_bin)

@@ -1212,7 +1212,9 @@ void SrsServer::resample_kbps()
 
         SrsRtcConnection *rtc = dynamic_cast<SrsRtcConnection *>(c);
         if (rtc) {
-            stat_->kbps_add_delta(c->get_id().c_str(), rtc->delta());
+            if (!rtc->is_disposing()) {
+                stat_->kbps_add_delta(c->get_id().c_str(), rtc->delta());
+            }
             continue;
         }
 
