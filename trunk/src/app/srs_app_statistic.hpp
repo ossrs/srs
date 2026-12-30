@@ -161,10 +161,6 @@ public:
     std::string url_;
     SrsForwardState state_;
     srs_utime_t state_at_;
-    // The last error, kept after the forward recovers, or empty if it never failed.
-    std::string error_;
-    // The media sent since the forward started, over all its connections.
-    int64_t send_bytes_;
 
 public:
     SrsStatisticForward();
@@ -194,8 +190,6 @@ public:
     virtual srs_error_t on_audio_frames(ISrsRequest *req, int nb_frames) = 0;
     virtual void on_forward_start(std::string id, ISrsRequest *req, std::string url) = 0;
     virtual void on_forward_state(std::string id, SrsForwardState state) = 0;
-    virtual void on_forward_error(std::string id, std::string error) = 0;
-    virtual void on_forward_send(std::string id, int64_t bytes) = 0;
     virtual void on_forward_stop(std::string id) = 0;
 
 public:
@@ -292,8 +286,6 @@ public:
 public:
     virtual void on_forward_start(std::string id, ISrsRequest *req, std::string url);
     virtual void on_forward_state(std::string id, SrsForwardState state);
-    virtual void on_forward_error(std::string id, std::string error);
-    virtual void on_forward_send(std::string id, int64_t bytes);
     virtual void on_forward_stop(std::string id);
 
 // clang-format off

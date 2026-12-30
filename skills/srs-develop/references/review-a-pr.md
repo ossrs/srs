@@ -1,11 +1,31 @@
 # Review a PR
 
-**Prerequisite:** Use this workflow only after the Task Router in `skills/srs-develop/SKILL.md` selects **Review a PR**. Do not execute it directly.
+**Prerequisite:** Use this workflow only after the Task Router in `skills/srs-develop/SKILL.md` selects **Review a PR**, or when [Handle PRs](handle-prs.md) runs it for one pull request. Do not execute it directly.
 
 **Scope:** Walk pending changes in one selected SRS or Oryx repository, summarize them relative to the actual pull-request base, sync stale navigation docs, then apply that project's version and changelog rules once the user supplies the PR number.
 
 **Guiding rules**
 - **Docs are navigation, not tutorials.** When a code change makes an entry stale, *correct* it — don't expand it. Only *add* a new entry when a new file or module was introduced; never to describe a refactor inside an existing module.
+- **Approving a PR approves its idea, never its code.** When the user agrees with a PR, such as "makes sense" or "take it", only the problem or feature is agreed. The implementation is still untrusted:
+  - Design the change from the problem alone first, then compare the PR with that design.
+  - Question each design choice of the PR: where it hooks in, what it adds beyond the goal, and what it costs.
+  - An audit or a test that finds no bug does not approve the design.
+  - Keep the PR's code only after the user agrees with its implementation, and never patch on top of it before that.
+
+## Unattended run
+
+When [Handle PRs](handle-prs.md) runs this workflow, the maintainer is not in the loop:
+
+- Never ask or pause. Write each question in the report, and go on.
+- Never commit, push, or change anything on GitHub. The maintainer decides first.
+- Step 0: reuse the worktree and the branch `pr-<number>` when they exist at the pull request's head.
+- Step 1: save `audit.md`, the three auditors' reports and the proof diffs in `tasks/proofs/pr-<number>/`. Run no code of the pull request before the audit's check of the changed files finds it safe.
+- Step 2: only prove the problem, in a temporary worktree of the base in the scratchpad, not in the SRS checkout. Leave items 3 to 5.
+- Step 3: list the stale entries in the report, and change nothing.
+- Step 4: unset `SRS_TEST_WINDOWS_HOST` first. With it set, the Full tier can push the branch to the contributor's fork.
+- Skip Steps 5 and 6. Draft the comment, or the new title and description, in the report.
+
+Save the report in `tasks/pr-<number>.md`: the head commit, the goal, the explanation of Step 1, the audit's proven bug or none, the test results, the recommendation (take the idea, or close, never merge) with its reason, the draft, and the questions.
 
 ## Step 0: Select the repository and base
 
@@ -41,7 +61,7 @@ For a PR that fixes a bug, prove the problem exists before the fix is trusted. T
 
 1. In the SRS checkout on the base branch, without the PR's change, write a unit test that reproduces the problem, following the red phase in `references/testable-code.md`. It asserts the correct behavior, so it fails on the base.
 2. Run it and show the user the failure. Pause until the user confirms it fails for the problem the PR fixes.
-3. Fix the problem in the same checkout, run the test, and show the user that it passes. After the user reviews them, commit the test and the fix.
+3. Design the fix from the problem alone, as Independent Implementation from a Reference PR in `skills/srs-develop/SKILL.md` says, show the user the design with its options, and pause until the user agrees. Then fix the problem in the same checkout, run the test, and show the user that it passes. After the user reviews them, commit the test and the fix.
 4. Merge the base branch, at its commit before the fix, into the PR branch in the worktree, since the PR may be behind it. Resolve any conflicts, show the user each resolution, and commit the merge after the user reviews it.
 5. Cherry-pick that commit into the PR worktree, resolve conflicts with the PR's change, run the test there, and show that it passes. Then continue with the next step in the worktree.
 

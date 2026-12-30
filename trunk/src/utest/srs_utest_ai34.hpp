@@ -19,9 +19,12 @@
 #include <srs_kernel_packet.hpp>
 #include <srs_protocol_http_client.hpp>
 #include <srs_protocol_rtmp_conn.hpp>
+#include <srs_protocol_rtmp_stack.hpp>
 #include <srs_utest_manual_mock.hpp>
+#include <srs_utest_manual_protocol.hpp>
 
 #include <string>
+#include <map>
 #include <vector>
 
 class SrsOriginHub;
@@ -69,8 +72,11 @@ public:
     SrsRtmpFormat live_format_;
     std::vector<std::vector<SrsMediaPacket *> > live_;
     int live_errors_;
-    // The level of the onStatus the destination sends back, once, if not empty.
-    std::string status_level_;
+    // What the destination sends: the Nth recv_message() returns answers_[N], and times out when there is none.
+    std::map<int, SrsRtmpCommonMessage *> answers_;
+    // Decodes the answers, as the real client does.
+    MockBufferIO decoder_io_;
+    SrsProtocol decoder_;
 
 public:
     MockRtmpClientForForwarder();

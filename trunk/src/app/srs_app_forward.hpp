@@ -15,6 +15,7 @@
 
 class ISrsProtocolReadWriter;
 class SrsMediaPacket;
+class SrsRtmpCommonMessage;
 class SrsOnMetaDataPacket;
 class SrsMessageQueue;
 class SrsRtmpJitter;
@@ -23,7 +24,6 @@ class ISrsRequest;
 class SrsRtmpSource;
 class SrsOriginHub;
 class ISrsOriginHub;
-class SrsRtmpCommonMessage;
 class SrsKbps;
 class SrsSimpleRtmpClient;
 class ISrsBasicRtmpClient;
@@ -111,8 +111,7 @@ SRS_DECLARE_PRIVATE: // clang-format on
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     virtual srs_error_t forward();
-    // Fail if the destination rejects the publish.
-    virtual srs_error_t on_recv_message(SrsRtmpCommonMessage *msg);
+    virtual srs_error_t check_publish_refused(SrsRtmpCommonMessage *msg);
     virtual srs_error_t enqueue(SrsMediaPacket *msg);
 };
 
