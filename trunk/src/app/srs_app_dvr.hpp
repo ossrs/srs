@@ -318,7 +318,7 @@ public:
 
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
-    virtual srs_error_t update_duration(SrsMediaPacket *msg);
+    virtual srs_error_t update_duration(SrsMediaPacket *msg, bool is_media);
 };
 
 // The DVR interface.

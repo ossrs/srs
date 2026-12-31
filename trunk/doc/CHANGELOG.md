@@ -7,6 +7,7 @@ The changelog for SRS.
 <a name="v7-changes"></a>
 
 ## SRS 7.0 Changelog
+* v7.0, 2026-12-31, Merge [#4861](https://github.com/ossrs/srs/pull/4861): DVR: Fix early cuts by sequence headers. v7.0.225 (#4861)
 * v7.0, 2026-12-26, Merge [#4842](https://github.com/ossrs/srs/pull/4842): Proxy: Fix SRT handshake crash. v7.0.224 (#4842)
 * v7.0, 2026-12-26, Merge [#4840](https://github.com/ossrs/srs/pull/4840): Proxy: Fix SRT port stall on repeated handshake. v7.0.223 (#4840)
 * v7.0, 2026-12-24, Merge [#4834](https://github.com/ossrs/srs/pull/4834): HLS: Fix predictable session ids. v7.0.222 (#4834)
