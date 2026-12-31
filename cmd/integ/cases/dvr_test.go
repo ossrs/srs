@@ -386,6 +386,33 @@ func TestDvr_Segment(t *testing.T) {
 		c.CheckEqual(audio, publishedOf(c, tags).Audio.Frames, "audio frames of the files, as published")
 	})
 
+	// Some IP cameras send the video sequence header again before each
+	// keyframe, at time 0.
+	check.Case(t, "RepeatedHeadersAtZero", check.Normal, func(c *check.C) {
+		stream := streamName(c)
+		tags := repeatVideoHeaders(c, readTags(c, media.H264HighAAC, 0, 7*time.Second))
+		publishDvr(c, srs, "live/"+stream, tags)
+		files := dvrAllFiles(c, srs, stream)
+		video, audio := 0, 0
+		for i, file := range files {
+			r, _ := analyzeDvrFLV(c, file)
+			name := fmt.Sprintf("file %d of %d", i+1, len(files))
+			if !c.Check(r.Video != nil && r.Audio != nil, "%s has no video or audio: %v", name, r) {
+				continue
+			}
+			c.CheckEqual(r.Video.LeadingFrames, 0, name+" frames before its first keyframe")
+			if i < len(files)-1 {
+				d, least, most := r.Video.Duration(), dvrSegment-100*time.Millisecond, dvrSegment+1100*time.Millisecond
+				c.Check(d >= least && d <= most, "%s spans %v, want %v to %v", name, d, least, most)
+			}
+			video += r.Video.Frames
+			audio += r.Audio.Frames
+		}
+		want := publishedOf(c, tags)
+		c.CheckEqual(video, want.Video.Frames, "video frames of the files, as published")
+		c.CheckEqual(audio, want.Audio.Frames, "audio frames of the files, as published")
+	})
+
 	// A publisher that starts mid-GOP: the first file starts at the first
 	// keyframe, as with the session plan.
 	check.Case(t, "WaitKeyframeDropsLeading", check.Normal, func(c *check.C) {
@@ -429,6 +456,95 @@ func TestDvr_SegmentNoWait(t *testing.T) {
 	})
 }
 
+// TestDvr_SegmentNoWaitMp4 is the segment plan to MP4 files with
+// dvr_wait_keyframe off.
+func TestDvr_SegmentNoWaitMp4(t *testing.T) {
+	t.Parallel()
+	srs := server.Group(t, dvrConfig(server.DVR{
+		Plan:           "segment",
+		Path:           "./dvr/[app]/[stream].[timestamp].mp4",
+		Duration:       dvrSegment,
+		NoWaitKeyframe: true,
+	}))
+
+	// An MP4 file holds one video sequence header, so a new one that comes at
+	// dvr_duration must start the next file.
+	for _, tc := range []struct {
+		name      string
+		at, pause time.Duration
+	}{
+		{"HeaderChangeAtDuration", dvrSegment, 0},
+		{"HeaderChangeAfterPause", time.Second, 3 * time.Second},
+	} {
+		check.Case(t, tc.name, check.Normal, func(c *check.C) {
+			stream := streamName(c)
+			tags := readTags(c, media.H264HighAAC, 0, tc.at)
+			for _, tag := range midGOPTags(c, media.H264BaselineAAC, tc.at, tc.at+5*time.Second) {
+				if tag.Type == media.TagScript || tag.Type == media.TagAudio && isHeader(tag) {
+					continue
+				}
+				moved := *tag
+				if isHeader(tag) {
+					moved.Timestamp = uint32(tc.at.Milliseconds())
+				}
+				moved.Timestamp += uint32(tc.pause.Milliseconds())
+				tags = append(tags, &moved)
+			}
+			publishDvr(c, srs, "live/"+stream, tags)
+			video := 0
+			for _, file := range dvrAllFiles(c, srs, stream) {
+				r, err := mp4.AnalyzeFile(file, report.Until{})
+				c.Must(err, "analyze "+file)
+				if r.Video != nil {
+					video += r.Video.Frames
+				}
+			}
+			c.CheckEqual(video, publishedOf(c, tags).Video.Frames, "video frames of the files, as published")
+		})
+	}
+}
+
+// TestDvr_Off is the segment plan with DVR off: nothing is recorded.
+func TestDvr_Off(t *testing.T) {
+	t.Parallel()
+	cfg := dvrConfig(server.DVR{
+		Plan:     "segment",
+		Path:     "./dvr/[app]/[stream].[timestamp].flv",
+		Duration: dvrSegment,
+	})
+	cfg.Env["SRS_VHOST_DVR_ENABLED"] = "off"
+	srs := server.Group(t, cfg)
+
+	// The second publish reuses the source of the first, on a clock 10s later.
+	for _, tc := range []struct {
+		name        string
+		headersLate bool
+	}{
+		{"RepublishLater", true},
+		{"RepublishLaterHeadersAtZero", false},
+	} {
+		check.Case(t, tc.name, check.Normal, func(c *check.C) {
+			stream := streamName(c)
+			tags := readTags(c, media.H264HighAAC, 0, time.Second)
+			publishDvr(c, srs, "live/"+stream, tags)
+			waitHookCount(c, srs, mock.Match{Action: "on_unpublish", Stream: stream}, 1)
+
+			later := startMediaAt(c, tags, 10*time.Second)
+			for _, tag := range later {
+				if tc.headersLate && isHeader(tag) {
+					tag.Timestamp += 10000
+				}
+			}
+			publishDvr(c, srs, "live/"+stream, later)
+			waitHookCount(c, srs, mock.Match{Action: "on_unpublish", Stream: stream}, 2)
+			time.Sleep(50 * time.Millisecond)
+			c.CheckEqual(len(srs.Hooks.Requests(mock.Match{Action: "on_dvr", Stream: stream})), 0, "on_dvr with DVR off")
+			files, _ := filepath.Glob(filepath.Join(srs.Dir, "dvr", "live", stream+"*"))
+			c.CheckEqual(len(files), 0, "files with DVR off")
+		})
+	}
+}
+
 // TestDvr_Apply records only the streams of dvr_apply, to MP4 files of the
 // segment plan. Each applied case publishes a stream named for it, which
 // the server's dvr_apply lists before it starts, for each copy of the case.
@@ -437,7 +553,7 @@ func TestDvr_Apply(t *testing.T) {
 	b := make([]byte, 3)
 	rand.Read(b)
 	suffix := "-" + hex.EncodeToString(b)
-	applied := []string{"AppliedMp4Segments", "SecondApplied"}
+	applied := []string{"AppliedMp4Segments", "SecondApplied", "LateStartMp4Segments", "InfoFrameBeforeLateStart"}
 	var apply []string
 	for _, name := range applied {
 		for _, n := range check.CopyNames(name, check.Normal) {
@@ -470,6 +586,38 @@ func TestDvr_Apply(t *testing.T) {
 		r, err := mp4.AnalyzeFile(dvrFiles(c, srs, stream, 1)[0], report.Until{})
 		c.Must(err, "analyze the file")
 		checkDvrMedia(c, r, publishedOf(c, tags), "h264", "aac")
+	})
+
+	// A relay that joins a running stream may send the sequence headers at
+	// time 0 and the media at its own time, hours later.
+	check.Case(t, "LateStartMp4Segments", check.Normal, func(c *check.C) {
+		stream := appliedName(c)
+		tags := startMediaAt(c, readTags(c, media.H264HighAAC, 0, 7*time.Second), 10000*time.Second)
+		publishDvr(c, srs, "live/"+stream, tags)
+		files := dvrFiles(c, srs, stream, 4)
+		checkSegments(c, files, publishedOf(c, tags), true)
+	})
+
+	// An info frame holds no picture, so it is not in an MP4 file.
+	check.Case(t, "InfoFrameBeforeLateStart", check.Normal, func(c *check.C) {
+		stream := appliedName(c)
+		var tags []*media.FLVTag
+		for _, tag := range startMediaAt(c, readTags(c, media.H264Only, 0, 7*time.Second), 10000*time.Second) {
+			tags = append(tags, tag)
+			if isHeader(tag) {
+				tags = append(tags, &media.FLVTag{Type: media.TagVideo, Data: []byte{0x57, 0x01, 0, 0, 0, 0}})
+			}
+		}
+		publishDvr(c, srs, "live/"+stream, tags)
+		keyframes := 0
+		for _, file := range dvrFiles(c, srs, stream, 4) {
+			r, err := mp4.AnalyzeFile(file, report.Until{})
+			c.Must(err, "analyze "+file)
+			if c.Check(r.Video != nil, "no video in %v", file) {
+				keyframes += r.Video.Keyframes
+			}
+		}
+		c.CheckEqual(keyframes, 7, "keyframes of the files, one a second")
 	})
 
 	// A stream not in the list: no file and no on_dvr.
@@ -541,6 +689,40 @@ func midGOPTags(c *check.C, file string, from, to time.Duration) []*media.FLVTag
 		}
 	}
 	return append(tags, readTags(c, file, from, to)...)
+}
+
+func repeatVideoHeaders(c *check.C, tags []*media.FLVTag) []*media.FLVTag {
+	c.Helper()
+	var out []*media.FLVTag
+	var header *media.FLVTag
+	keyframes := 0
+	for _, tag := range tags {
+		if tag.Type == media.TagVideo {
+			if isHeader(tag) {
+				header = tag
+			} else if v, err := media.ParseVideo(tag.Data); err == nil && v.Key {
+				if keyframes++; keyframes > 1 {
+					out = append(out, &media.FLVTag{Type: media.TagVideo, Data: header.Data})
+				}
+			}
+		}
+		out = append(out, tag)
+	}
+	c.Check(keyframes > 1, "%d keyframes, want a header repeated", keyframes)
+	return out
+}
+
+func startMediaAt(c *check.C, tags []*media.FLVTag, at time.Duration) []*media.FLVTag {
+	c.Helper()
+	var out []*media.FLVTag
+	for _, tag := range tags {
+		moved := *tag
+		if tag.Type != media.TagScript && !isHeader(tag) {
+			moved.Timestamp += uint32(at.Milliseconds())
+		}
+		out = append(out, &moved)
+	}
+	return out
 }
 
 // audTag is an H.264 video message at ts with only an access unit

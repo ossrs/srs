@@ -450,7 +450,7 @@ checks are in the test files under `cases/`.
 | ProxyEdge | Rtmp, Flv, Cluster, Linger, Failover | The Go proxy's edge (`PROXY_EDGE=on`, see [Proxy edge](#proxy-edge)): one pull per stream over RTMP and HTTP-FLV for RTMP and HTTP-FLV viewers, the GOP cache, play before publish, publish through the edge, two origins, the linger of a pull, origin failover |
 | ProxyHooks | (main), HlsSession | The Go proxy's own HTTP hooks (`PROXY_HOOKS_ON_*`, see [Proxy hooks](#proxy-hooks)) for every protocol: the start hook and its fields, a refused client of each protocol, the end hook, the end of an HLS session |
 | Proxy | LoadBalanced | Two proxies that share Redis, each request to either: an HLS viewer, a stream published on one and played on the other, WHIP and WHEP media and a WHIP DELETE on the other, a WHIP publisher on the other for longer than `PROXY_RTC_SESSION_TTL` (see [Proxy hooks](#proxy-hooks)) |
-| Dvr | Session, SessionMp4, Segment, SegmentNoWait, Apply | DVR to FLV and MP4, session and segment plans, `dvr_apply`, `on_dvr` |
+| Dvr | Session, SessionMp4, Segment, SegmentNoWait, SegmentNoWaitMp4, Off, Apply | DVR to FLV and MP4, session and segment plans, DVR off, `dvr_apply`, `on_dvr` |
 | HttpStatic | Common, RemuxOff, CtxOff | Static files, ranges, traversal, MIME types, VOD of FLV, MP4 and HLS |
 | Signal | Quit, LogFile, Console | Quit signals, log reopen by SIGUSR1 and by the RAW API |
 | Process | Cli | The binary's command line, config test and exit codes |

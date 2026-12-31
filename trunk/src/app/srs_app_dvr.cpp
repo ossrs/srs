@@ -187,7 +187,9 @@ srs_error_t SrsDvrSegmenter::write_video(SrsMediaPacket *shared_video, SrsFormat
 
     // The sequence header is not media. A new segment gets the cached one, which keeps its old timestamp, so counting
     // it would span the segment from that time.
-    if (!format->is_avc_sequence_header() && (err = on_update_duration(video.get())) != srs_success) {
+    bool is_info_frame = format->video_ && format->video_->frame_type_ == SrsVideoAvcFrameTypeVideoInfoFrame;
+    bool is_media = !format->is_avc_sequence_header() && !is_info_frame;
+    if (is_media && (err = on_update_duration(video.get())) != srs_success) {
         return srs_error_wrap(err, "update duration");
     }
 
@@ -873,7 +875,8 @@ srs_error_t SrsDvrSegmentPlan::on_audio(SrsMediaPacket *shared_audio, SrsFormat 
 {
     srs_error_t err = srs_success;
 
-    if ((err = update_duration(shared_audio)) != srs_success) {
+    bool is_sequence_header = format->is_aac_sequence_header() || format->is_mp3_sequence_header();
+    if ((err = update_duration(shared_audio, !is_sequence_header)) != srs_success) {
         return srs_error_wrap(err, "update duration");
     }
 
@@ -890,7 +893,9 @@ srs_error_t SrsDvrSegmentPlan::on_video(SrsMediaPacket *shared_video, SrsFormat 
 
     has_video_ = true;
 
-    if ((err = update_duration(shared_video)) != srs_success) {
+    bool is_info_frame = format->video_ && format->video_->frame_type_ == SrsVideoAvcFrameTypeVideoInfoFrame;
+    bool is_media = !format->is_avc_sequence_header() && !is_info_frame;
+    if ((err = update_duration(shared_video, is_media)) != srs_success) {
         return srs_error_wrap(err, "update duration");
     }
 
@@ -901,9 +906,13 @@ srs_error_t SrsDvrSegmentPlan::on_video(SrsMediaPacket *shared_video, SrsFormat 
     return err;
 }
 
-srs_error_t SrsDvrSegmentPlan::update_duration(SrsMediaPacket *msg)
+srs_error_t SrsDvrSegmentPlan::update_duration(SrsMediaPacket *msg, bool is_media)
 {
     srs_error_t err = srs_success;
+
+    if (!dvr_enabled_) {
+        return err;
+    }
 
     // When reopening the segment, never update the duration, because there is actually no media data.
     // @see https://github.com/ossrs/srs/issues/2717
@@ -920,7 +929,10 @@ srs_error_t SrsDvrSegmentPlan::update_duration(SrsMediaPacket *msg)
     if (last_timestamp_ >= 0 && msg->timestamp_ > last_timestamp_) {
         duration += (msg->timestamp_ - last_timestamp_) * SRS_UTIME_MILLISECONDS;
     }
-    last_timestamp_ = msg->timestamp_;
+
+    if (is_media) {
+        last_timestamp_ = msg->timestamp_;
+    }
 
     if (cduration_ <= 0 || duration < cduration_) {
         return err;
@@ -951,6 +963,10 @@ srs_error_t SrsDvrSegmentPlan::update_duration(SrsMediaPacket *msg)
 
     if ((err = segment_->open()) != srs_success) {
         return srs_error_wrap(err, "segment open");
+    }
+
+    if (!is_media) {
+        last_timestamp_ = -1;
     }
 
     // The hub sends the sequence headers back through on_audio and on_video, which would call this again.
