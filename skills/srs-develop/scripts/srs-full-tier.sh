@@ -81,7 +81,7 @@ summary() {
         pass=$(echo "$clean" | grep -cE -e '--- PASS|^\[       OK \]')
         pass=$(( pass + $(echo "$clean" | integ_passes) ))
         fail=$(echo "$clean" | grep -cE -e '--- FAIL|^\[  FAILED  \] [A-Za-z]')
-        if [[ $name == obs-* || $name == chrome-* ]]; then
+        if [[ $name == obs-* || $name == chrome-* || $name == forward-refused-test ]]; then
             pass=$(( pass + $(echo "$clean" | grep -c '^PASS ') ))
             fail=$(( fail + $(echo "$clean" | grep -c '^FAIL ') ))
             UNVERIFIED="$UNVERIFIED
@@ -180,6 +180,9 @@ FEATURE_SH="gb28181-api-timeout-test.sh gb28181-tcp-disconnect-test.sh srs-reloa
     srs-env-list-test.sh"
 if [[ -f $SCRIPTS/forward-status-test.sh ]]; then
     FEATURE_SH="$FEATURE_SH forward-status-test.sh"
+fi
+if [[ -f $SCRIPTS/forward-refused-test.sh ]]; then
+    FEATURE_SH="$FEATURE_SH forward-refused-test.sh"
 fi
 
 BB="./objs/srs_blackbox_test -test.v -srs-ffmpeg $(command -v ffmpeg) -srs-ffprobe $(command -v ffprobe)"
