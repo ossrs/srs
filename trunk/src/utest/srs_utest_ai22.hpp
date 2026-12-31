@@ -566,6 +566,7 @@ public:
     bool on_publish_called_;
     bool on_unpublish_called_;
     srs_error_t on_publish_error_;
+    int on_video_count_;
 
 public:
     MockDvrPlan();
