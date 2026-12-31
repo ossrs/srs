@@ -242,7 +242,8 @@ func (v *rtmpConnection) serve(ctx context.Context, conn net.Conn) error {
 	}
 	if true {
 		chunk := rtmp.NewSetChunkSize()
-		chunk.ChunkSize = 128
+		// FFmpeg publishers also send in the size the server announces.
+		chunk.ChunkSize = 60000
 		if err := client.WritePacket(ctx, chunk, 0); err != nil {
 			return errors.Wrapf(err, "write set chunk size")
 		}

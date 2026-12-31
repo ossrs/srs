@@ -813,6 +813,49 @@ func TestRtmpConnection_Serve_WriteConnectResError(t *testing.T) {
 	}
 }
 
+func TestRtmpConnection_Serve_AnnouncesChunkSize(t *testing.T) {
+	local, remote := net.Pipe()
+	defer remote.Close()
+
+	rc := newRTMPConnection(func(c *rtmpConnection) {
+		c.newHandshake = func() rtmp.Handshake { return &rtmpfakes.FakeHandshake{} }
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = rc.serve(context.Background(), local)
+	}()
+
+	if err := remote.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatalf("SetDeadline: %v", err)
+	}
+	ctx := context.Background()
+	client := rtmp.NewProtocol(remote)
+	if err := client.WritePacket(ctx, connectReqPacket("rtmp://1.2.3.4/live"), 0); err != nil {
+		t.Fatalf("write connect: %v", err)
+	}
+
+	var chunk *rtmp.SetChunkSize
+	if _, err := rtmp.ExpectPacket(ctx, client, &chunk); err != nil {
+		t.Fatalf("expect set chunk size: %v", err)
+	}
+	if chunk.ChunkSize != 60000 {
+		t.Fatalf("chunk size %v, want 60000", chunk.ChunkSize)
+	}
+
+	var res *rtmp.ConnectAppResPacket
+	m, err := rtmp.ExpectPacket(ctx, client, &res)
+	if err != nil {
+		t.Fatalf("expect connect res: %v", err)
+	}
+	if len(m.Payload()) <= 128 {
+		t.Fatalf("connect res is %vB, too small to cover chunking", len(m.Payload()))
+	}
+
+	remote.Close()
+	<-done
+}
+
 func TestRtmpConnection_Serve_ExpectIdentifyReqError(t *testing.T) {
 	f := newConnFixture()
 	// Connect req decodes fine, then the next ReadMessage fails.
