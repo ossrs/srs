@@ -3026,6 +3026,7 @@ MockDvrPlan::MockDvrPlan()
     on_publish_called_ = false;
     on_unpublish_called_ = false;
     on_publish_error_ = srs_success;
+    on_video_count_ = 0;
 }
 
 MockDvrPlan::~MockDvrPlan()
@@ -3060,6 +3061,7 @@ srs_error_t MockDvrPlan::on_audio(SrsMediaPacket *shared_audio, SrsFormat *forma
 
 srs_error_t MockDvrPlan::on_video(SrsMediaPacket *shared_video, SrsFormat *format)
 {
+    on_video_count_++;
     return srs_success;
 }
 
@@ -3850,7 +3852,7 @@ VOID TEST(DvrMp4SegmenterTest, EncodeAudioVideoTypicalScenario)
 // Test: a video info frame, such as the colorInfo metadata of enhanced RTMP, holds no
 // picture and doesn't set the sample, so it is not written to the MP4; the keyframe
 // after it is.
-VOID TEST(DvrMp4SegmenterTest, EncodeVideoSkipsInfoFrame)
+VOID TEST(DvrMp4SegmenterTest, InfoFrameIsNotSample)
 {
     srs_error_t err;
 
@@ -3868,6 +3870,19 @@ VOID TEST(DvrMp4SegmenterTest, EncodeVideoSkipsInfoFrame)
     EXPECT_TRUE(mock_enc != NULL);
     mock_enc->reset();
 
+    segmenter->jitter_ = new SrsRtmpJitter();
+    segmenter->jitter_algorithm_ = SrsRtmpJitterAlgorithmOFF;
+    segmenter->wait_keyframe_ = true;
+
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<SrsDvrSessionPlan> session(new SrsDvrSessionPlan());
+    session->segment_ = segmenter.get();
+    session->dvr_enabled_ = true;
+    SrsUniquePtr<SrsDvr> dvr(new SrsDvr());
+    dvr->config_ = mock_config.get();
+    dvr->plan_ = session.get();
+    dvr->actived_ = true;
+
     SrsUniquePtr<SrsFormat> format(new SrsFormat());
     format->vcodec_ = new SrsVideoCodecConfig();
     format->vcodec_->id_ = SrsVideoCodecIdHEVC;
@@ -3883,7 +3898,7 @@ VOID TEST(DvrMp4SegmenterTest, EncodeVideoSkipsInfoFrame)
 
     SrsUniquePtr<SrsMediaPacket> info(new SrsMediaPacket());
     info->timestamp_ = 1000;
-    HELPER_EXPECT_SUCCESS(segmenter->encode_video(info.get(), format.get()));
+    HELPER_EXPECT_SUCCESS(dvr->on_video(info.get(), format.get()));
     EXPECT_FALSE(mock_enc->write_sample_called_);
 
     // The keyframe after it is written, at its own time.
@@ -3894,7 +3909,7 @@ VOID TEST(DvrMp4SegmenterTest, EncodeVideoSkipsInfoFrame)
 
     SrsUniquePtr<SrsMediaPacket> keyframe(new SrsMediaPacket());
     keyframe->timestamp_ = 1040;
-    HELPER_EXPECT_SUCCESS(segmenter->encode_video(keyframe.get(), format.get()));
+    HELPER_EXPECT_SUCCESS(dvr->on_video(keyframe.get(), format.get()));
     EXPECT_TRUE(mock_enc->write_sample_called_);
     EXPECT_EQ(SrsVideoAvcFrameTypeKeyFrame, (int)mock_enc->last_frame_type_);
     EXPECT_EQ(1040, (int)mock_enc->last_dts_);
@@ -3902,6 +3917,8 @@ VOID TEST(DvrMp4SegmenterTest, EncodeVideoSkipsInfoFrame)
 
     format->raw_ = NULL;
     format->nb_raw_ = 0;
+    dvr->plan_ = NULL;
+    session->segment_ = NULL;
     segmenter->fs_ = NULL;
     segmenter->app_factory_ = NULL;
     srs_freep(mock_fs);
@@ -4572,6 +4589,7 @@ VOID TEST(DvrSegmentPlanTest, OnVideoReapSegmentWhenDurationExceeds)
 
     // Create video format with H.264 codec
     SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
 
     // Simulate fragment duration exceeding the configured limit
     // Append frames to build up duration to 31 seconds (exceeds 30 second limit)
@@ -4640,6 +4658,7 @@ VOID TEST(DvrSegmentPlanTest, KeyframeAtDurationCutsSegment)
     plan->wait_keyframe_ = true;
 
     SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
 
     // The frames from 0 to 1.96s are written, each 40ms after the one before.
     for (int64_t ts = 0; ts <= 1960; ts += 40) {
@@ -4681,6 +4700,7 @@ VOID TEST(DvrSegmentPlanTest, KeyframeBeforeDurationKeepsSegment)
     plan->wait_keyframe_ = true;
 
     SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
 
     // A keyframe at 1.99s, 30ms after the last frame at 1.96s, is before 2s.
     for (int64_t ts = 0; ts <= 1960; ts += 40) {
@@ -4753,6 +4773,7 @@ VOID TEST(DvrSegmentPlanTest, AudioOnlyStreamCutsAtDuration)
     plan->wait_keyframe_ = true;
 
     SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    format->audio_->aac_packet_type_ = SrsAudioAacFrameTraitRawData;
 
     // The audio frames from 0 to 1.98s are written, each 20ms after the one before.
     for (int64_t ts = 0; ts <= 1980; ts += 20) {
@@ -4792,6 +4813,8 @@ VOID TEST(DvrSegmentPlanTest, AudioOfVideoStreamWaitsForKeyframe)
     plan->wait_keyframe_ = true;
 
     SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+    format->audio_->aac_packet_type_ = SrsAudioAacFrameTraitRawData;
 
     // A keyframe at 0, then audio to 2.5s: no keyframe at the duration.
     if (true) {
@@ -4818,6 +4841,331 @@ VOID TEST(DvrSegmentPlanTest, AudioOfVideoStreamWaitsForKeyframe)
         fragment->append(ts);
     }
     EXPECT_EQ(1, mock_hub->on_dvr_request_sh_count_);
+
+    plan->config_ = NULL;
+}
+
+static SrsMediaPacket *mock_dvr_sequence_header(SrsFrameType type)
+{
+    SrsMediaPacket *msg = new SrsMediaPacket();
+    char *data = new char[10];
+    memset(data, 0, 10);
+    data[0] = type == SrsFrameTypeVideo ? 0x17 : (char)0xaf;
+    msg->wrap(data, 10);
+    msg->message_type_ = type;
+    msg->timestamp_ = 0;
+    return msg;
+}
+
+// Some IP cameras send the video sequence header again before each keyframe, at time 0.
+VOID TEST(DvrSegmentPlanTest, RepeatedVideoHeaderAtZeroKeepsSegment)
+{
+    srs_error_t err;
+
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
+    MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
+    mock_segmenter->assemble();
+    SrsFragment *fragment = new SrsFragment();
+    mock_segmenter->fragment_ = fragment;
+    SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
+
+    SrsUniquePtr<SrsDvrSegmentPlan> plan(new SrsDvrSegmentPlan());
+    plan->config_ = mock_config.get();
+    HELPER_EXPECT_SUCCESS(plan->initialize(mock_hub.get(), mock_segmenter, req.get()));
+    HELPER_EXPECT_SUCCESS(plan->on_publish(req.get()));
+    plan->cduration_ = 2 * SRS_UTIME_SECONDS;
+    plan->wait_keyframe_ = true;
+
+    SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+
+    for (int64_t ts = 10000; ts <= 13000; ts += 40) {
+        bool keyframe = ts % 1000 == 0;
+        if (keyframe) {
+            SrsUniquePtr<SrsMediaPacket> header(mock_dvr_sequence_header(SrsFrameTypeVideo));
+            format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitSequenceHeader;
+            HELPER_EXPECT_SUCCESS(plan->on_video(header.get(), format.get()));
+        }
+
+        SrsUniquePtr<SrsMediaPacket> frame(mock_dvr_h264_frame(ts, keyframe));
+        format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+        HELPER_EXPECT_SUCCESS(plan->on_video(frame.get(), format.get()));
+        fragment->append(ts);
+
+        EXPECT_EQ(ts < 12000 ? 0 : 1, mock_hub->on_dvr_request_sh_count_) << "frame at " << ts;
+        if (ts == 12000) {
+            srs_freep(fragment);
+            fragment = new SrsFragment();
+            mock_segmenter->fragment_ = fragment;
+            fragment->append(ts);
+        }
+    }
+
+    plan->config_ = NULL;
+}
+
+// A relay that joins a running stream may send the sequence headers at time 0 and the media at its own time.
+VOID TEST(DvrSegmentPlanTest, VideoHeaderAtZeroKeepsEmptySegment)
+{
+    srs_error_t err;
+
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
+    MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
+    mock_segmenter->assemble();
+    mock_segmenter->fragment_ = new SrsFragment();
+    SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
+
+    SrsUniquePtr<SrsDvrSegmentPlan> plan(new SrsDvrSegmentPlan());
+    plan->config_ = mock_config.get();
+    HELPER_EXPECT_SUCCESS(plan->initialize(mock_hub.get(), mock_segmenter, req.get()));
+    HELPER_EXPECT_SUCCESS(plan->on_publish(req.get()));
+    plan->cduration_ = 2 * SRS_UTIME_SECONDS;
+    plan->wait_keyframe_ = true;
+
+    SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+
+    SrsUniquePtr<SrsMediaPacket> header(mock_dvr_sequence_header(SrsFrameTypeVideo));
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitSequenceHeader;
+    HELPER_EXPECT_SUCCESS(plan->on_video(header.get(), format.get()));
+
+    SrsUniquePtr<SrsMediaPacket> keyframe(mock_dvr_h264_frame(5000, true));
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+    HELPER_EXPECT_SUCCESS(plan->on_video(keyframe.get(), format.get()));
+    EXPECT_EQ(0, mock_hub->on_dvr_request_sh_count_);
+
+    plan->config_ = NULL;
+}
+
+VOID TEST(DvrSegmentPlanTest, InfoFrameAtZeroKeepsEmptySegment)
+{
+    srs_error_t err;
+
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
+    MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
+    mock_segmenter->assemble();
+    mock_segmenter->fragment_ = new SrsFragment();
+    SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
+
+    SrsUniquePtr<SrsDvrSegmentPlan> plan(new SrsDvrSegmentPlan());
+    plan->config_ = mock_config.get();
+    HELPER_EXPECT_SUCCESS(plan->initialize(mock_hub.get(), mock_segmenter, req.get()));
+    HELPER_EXPECT_SUCCESS(plan->on_publish(req.get()));
+    plan->cduration_ = 2 * SRS_UTIME_SECONDS;
+    plan->wait_keyframe_ = true;
+
+    SrsUniquePtr<SrsDvr> dvr(new SrsDvr());
+    dvr->config_ = mock_config.get();
+    dvr->plan_ = plan.get();
+    dvr->actived_ = true;
+
+    SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+
+    SrsUniquePtr<SrsMediaPacket> info(mock_dvr_h264_frame(0, false));
+    format->video_->frame_type_ = SrsVideoAvcFrameTypeVideoInfoFrame;
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+    HELPER_EXPECT_SUCCESS(dvr->on_video(info.get(), format.get()));
+
+    SrsUniquePtr<SrsMediaPacket> keyframe(mock_dvr_h264_frame(5000, true));
+    format->video_->frame_type_ = SrsVideoAvcFrameTypeKeyFrame;
+    HELPER_EXPECT_SUCCESS(dvr->on_video(keyframe.get(), format.get()));
+    EXPECT_EQ(0, mock_hub->on_dvr_request_sh_count_);
+
+    dvr->plan_ = NULL;
+    plan->config_ = NULL;
+}
+
+VOID TEST(DvrSegmentPlanTest, InfoFrameBeforeKeyframeKeepsDuration)
+{
+    srs_error_t err;
+
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
+    SrsDvrFlvSegmenter *segmenter = new SrsDvrFlvSegmenter();
+    segmenter->assemble();
+    srs_freep(segmenter->fs_);
+    SrsUniquePtr<MockSrsFileWriter> mock_fs(new MockSrsFileWriter());
+    segmenter->fs_ = mock_fs.get();
+    SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
+
+    SrsUniquePtr<SrsDvrSegmentPlan> plan(new SrsDvrSegmentPlan());
+    plan->config_ = mock_config.get();
+    HELPER_EXPECT_SUCCESS(plan->initialize(mock_hub.get(), segmenter, req.get()));
+    HELPER_EXPECT_SUCCESS(plan->on_publish(req.get()));
+    segmenter->jitter_algorithm_ = SrsRtmpJitterAlgorithmOFF;
+    plan->cduration_ = 3 * SRS_UTIME_SECONDS;
+    plan->wait_keyframe_ = true;
+
+    SrsUniquePtr<SrsDvr> dvr(new SrsDvr());
+    dvr->config_ = mock_config.get();
+    dvr->plan_ = plan.get();
+    dvr->actived_ = true;
+
+    SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+
+    for (int64_t ts = 0; ts <= 2000; ts += 1000) {
+        SrsUniquePtr<SrsMediaPacket> info(mock_dvr_h264_frame(ts, false));
+        format->video_->frame_type_ = SrsVideoAvcFrameTypeVideoInfoFrame;
+        HELPER_EXPECT_SUCCESS(dvr->on_video(info.get(), format.get()));
+
+        SrsUniquePtr<SrsMediaPacket> keyframe(mock_dvr_h264_frame(ts, true));
+        format->video_->frame_type_ = SrsVideoAvcFrameTypeKeyFrame;
+        HELPER_EXPECT_SUCCESS(dvr->on_video(keyframe.get(), format.get()));
+    }
+    EXPECT_EQ(2 * SRS_UTIME_SECONDS, segmenter->fragment_->duration());
+    EXPECT_EQ(0, mock_hub->on_dvr_request_sh_count_);
+
+    segmenter->fs_ = NULL;
+    dvr->plan_ = NULL;
+    plan->config_ = NULL;
+}
+
+VOID TEST(DvrSegmentPlanTest, AudioHeaderAtZeroKeepsEmptySegment)
+{
+    srs_error_t err;
+
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
+    MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
+    mock_segmenter->assemble();
+    mock_segmenter->fragment_ = new SrsFragment();
+    SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
+
+    SrsUniquePtr<SrsDvrSegmentPlan> plan(new SrsDvrSegmentPlan());
+    plan->config_ = mock_config.get();
+    HELPER_EXPECT_SUCCESS(plan->initialize(mock_hub.get(), mock_segmenter, req.get()));
+    HELPER_EXPECT_SUCCESS(plan->on_publish(req.get()));
+    plan->cduration_ = 2 * SRS_UTIME_SECONDS;
+    plan->wait_keyframe_ = true;
+
+    SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+
+    SrsUniquePtr<SrsMediaPacket> header(mock_dvr_sequence_header(SrsFrameTypeAudio));
+    format->audio_->aac_packet_type_ = SrsAudioAacFrameTraitSequenceHeader;
+    HELPER_EXPECT_SUCCESS(plan->on_audio(header.get(), format.get()));
+
+    SrsUniquePtr<SrsMediaPacket> frame(mock_dvr_aac_frame(5000));
+    format->audio_->aac_packet_type_ = SrsAudioAacFrameTraitRawData;
+    HELPER_EXPECT_SUCCESS(plan->on_audio(frame.get(), format.get()));
+    EXPECT_EQ(0, mock_hub->on_dvr_request_sh_count_);
+
+    plan->config_ = NULL;
+}
+
+// An MP4 file holds one video sequence header, so a new one can't go to the full file.
+VOID TEST(DvrSegmentPlanTest, HeaderAtDurationCutsSegmentWithoutWaitKeyframe)
+{
+    srs_error_t err;
+
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
+    MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
+    mock_segmenter->assemble();
+    SrsFragment *fragment = new SrsFragment();
+    mock_segmenter->fragment_ = fragment;
+    SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
+
+    SrsUniquePtr<SrsDvrSegmentPlan> plan(new SrsDvrSegmentPlan());
+    plan->config_ = mock_config.get();
+    HELPER_EXPECT_SUCCESS(plan->initialize(mock_hub.get(), mock_segmenter, req.get()));
+    HELPER_EXPECT_SUCCESS(plan->on_publish(req.get()));
+    plan->cduration_ = 2 * SRS_UTIME_SECONDS;
+    plan->wait_keyframe_ = false;
+
+    SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+
+    for (int64_t ts = 0; ts <= 1960; ts += 40) {
+        SrsUniquePtr<SrsMediaPacket> frame(mock_dvr_h264_frame(ts, ts % 1000 == 0));
+        HELPER_EXPECT_SUCCESS(plan->on_video(frame.get(), format.get()));
+        fragment->append(ts);
+    }
+    EXPECT_EQ(0, mock_hub->on_dvr_request_sh_count_);
+
+    SrsUniquePtr<SrsMediaPacket> header(mock_dvr_sequence_header(SrsFrameTypeVideo));
+    header->timestamp_ = 2000;
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitSequenceHeader;
+    HELPER_EXPECT_SUCCESS(plan->on_video(header.get(), format.get()));
+    EXPECT_EQ(1, mock_hub->on_dvr_request_sh_count_);
+
+    plan->config_ = NULL;
+}
+
+VOID TEST(DvrSegmentPlanTest, KeyframeAfterHeaderAtDurationCutsSegment)
+{
+    srs_error_t err;
+
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
+    MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
+    mock_segmenter->assemble();
+    SrsFragment *fragment = new SrsFragment();
+    mock_segmenter->fragment_ = fragment;
+    SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
+
+    SrsUniquePtr<SrsDvrSegmentPlan> plan(new SrsDvrSegmentPlan());
+    plan->config_ = mock_config.get();
+    HELPER_EXPECT_SUCCESS(plan->initialize(mock_hub.get(), mock_segmenter, req.get()));
+    HELPER_EXPECT_SUCCESS(plan->on_publish(req.get()));
+    plan->cduration_ = 2 * SRS_UTIME_SECONDS;
+    plan->wait_keyframe_ = true;
+
+    SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+
+    for (int64_t ts = 0; ts <= 1960; ts += 40) {
+        SrsUniquePtr<SrsMediaPacket> frame(mock_dvr_h264_frame(ts, ts % 1000 == 0));
+        HELPER_EXPECT_SUCCESS(plan->on_video(frame.get(), format.get()));
+        fragment->append(ts);
+    }
+
+    SrsUniquePtr<SrsMediaPacket> header(mock_dvr_sequence_header(SrsFrameTypeVideo));
+    header->timestamp_ = 2000;
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitSequenceHeader;
+    HELPER_EXPECT_SUCCESS(plan->on_video(header.get(), format.get()));
+    EXPECT_EQ(0, mock_hub->on_dvr_request_sh_count_);
+
+    SrsUniquePtr<SrsMediaPacket> keyframe(mock_dvr_h264_frame(2000, true));
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+    HELPER_EXPECT_SUCCESS(plan->on_video(keyframe.get(), format.get()));
+    EXPECT_EQ(1, mock_hub->on_dvr_request_sh_count_);
+
+    plan->config_ = NULL;
+}
+
+VOID TEST(DvrSegmentPlanTest, DisabledDvrNeverCutsSegment)
+{
+    srs_error_t err;
+
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockStreamRequest> req(new MockStreamRequest("test.vhost", "live", "stream1"));
+    MockDvrSegmenter *mock_segmenter = new MockDvrSegmenter();
+    mock_segmenter->assemble();
+    SrsFragment *fragment = new SrsFragment();
+    mock_segmenter->fragment_ = fragment;
+    SrsUniquePtr<MockOriginHub> mock_hub(new MockOriginHub());
+
+    SrsUniquePtr<SrsDvrSegmentPlan> plan(new SrsDvrSegmentPlan());
+    plan->config_ = mock_config.get();
+    HELPER_EXPECT_SUCCESS(plan->initialize(mock_hub.get(), mock_segmenter, req.get()));
+    plan->cduration_ = 2 * SRS_UTIME_SECONDS;
+    plan->wait_keyframe_ = true;
+
+    SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+
+    for (int64_t ts = 0; ts <= 1960; ts += 40) {
+        SrsUniquePtr<SrsMediaPacket> frame(mock_dvr_h264_frame(ts, ts % 1000 == 0));
+        HELPER_EXPECT_SUCCESS(plan->on_video(frame.get(), format.get()));
+        fragment->append(ts);
+    }
+
+    SrsUniquePtr<SrsMediaPacket> keyframe(mock_dvr_h264_frame(2000, true));
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+    HELPER_EXPECT_SUCCESS(plan->on_video(keyframe.get(), format.get()));
+    EXPECT_EQ(0, mock_hub->on_dvr_request_sh_count_);
 
     plan->config_ = NULL;
 }
@@ -5007,6 +5355,37 @@ VOID TEST(DvrTest, OnMediaPacketsTypicalScenario)
     // Note: Keep config_ set so destructor can call unsubscribe
 }
 
+VOID TEST(DvrTest, OnVideoDropsInfoFrame)
+{
+    srs_error_t err;
+
+    SrsUniquePtr<MockStreamConfig> mock_config(new MockStreamConfig());
+    SrsUniquePtr<MockDvrPlan> plan(new MockDvrPlan());
+    SrsUniquePtr<SrsDvr> dvr(new SrsDvr());
+    dvr->config_ = mock_config.get();
+    dvr->plan_ = plan.get();
+    dvr->actived_ = true;
+
+    SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    SrsUniquePtr<SrsMediaPacket> video(new SrsMediaPacket());
+
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitSequenceHeader;
+    format->video_->frame_type_ = SrsVideoAvcFrameTypeKeyFrame;
+    HELPER_EXPECT_SUCCESS(dvr->on_video(video.get(), format.get()));
+    EXPECT_EQ(1, plan->on_video_count_);
+
+    format->video_->avc_packet_type_ = SrsVideoAvcFrameTraitNALU;
+    format->video_->frame_type_ = SrsVideoAvcFrameTypeVideoInfoFrame;
+    HELPER_EXPECT_SUCCESS(dvr->on_video(video.get(), format.get()));
+    EXPECT_EQ(1, plan->on_video_count_);
+
+    format->video_->frame_type_ = SrsVideoAvcFrameTypeKeyFrame;
+    HELPER_EXPECT_SUCCESS(dvr->on_video(video.get(), format.get()));
+    EXPECT_EQ(2, plan->on_video_count_);
+
+    dvr->plan_ = NULL;
+}
+
 // Test SrsDvrSegmentPlan::on_audio - major use scenario
 // This test covers the typical scenario where DVR segment plan handles audio packets.
 // The on_audio method:
@@ -5050,6 +5429,7 @@ VOID TEST(DvrSegmentPlanTest, OnAudioTypicalScenario)
 
     // Create audio format
     SrsUniquePtr<MockSrsFormat> format(new MockSrsFormat());
+    format->audio_->aac_packet_type_ = SrsAudioAacFrameTraitRawData;
 
     // Create AAC audio packet
     // AAC audio format: 0xAF = (10 << 4) | 15 = AAC + 44kHz + 16bit + stereo

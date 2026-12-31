@@ -504,13 +504,6 @@ srs_error_t SrsDvrMp4Segmenter::encode_video(SrsMediaPacket *video, SrsFormat *f
     SrsVideoAvcFrameType frame_type = format->video_->frame_type_;
     SrsVideoCodecId codec_id = format->vcodec_->id_;
 
-    // Ignore the info frame, such as the colorInfo metadata of enhanced RTMP: it holds no
-    // picture and does not set the sample, so writing it writes stale bytes. HLS and DASH
-    // skip it too, while FLV keeps it as a tag.
-    if (frame_type == SrsVideoAvcFrameTypeVideoInfoFrame) {
-        return err;
-    }
-
     SrsVideoAvcFrameTrait ct = format->video_->avc_packet_type_;
     uint32_t cts = (uint32_t)format->video_->cts_;
 
@@ -873,7 +866,8 @@ srs_error_t SrsDvrSegmentPlan::on_audio(SrsMediaPacket *shared_audio, SrsFormat 
 {
     srs_error_t err = srs_success;
 
-    if ((err = update_duration(shared_audio)) != srs_success) {
+    bool is_sequence_header = format->is_aac_sequence_header() || format->is_mp3_sequence_header();
+    if ((err = update_duration(shared_audio, !is_sequence_header)) != srs_success) {
         return srs_error_wrap(err, "update duration");
     }
 
@@ -890,7 +884,7 @@ srs_error_t SrsDvrSegmentPlan::on_video(SrsMediaPacket *shared_video, SrsFormat 
 
     has_video_ = true;
 
-    if ((err = update_duration(shared_video)) != srs_success) {
+    if ((err = update_duration(shared_video, !format->is_avc_sequence_header())) != srs_success) {
         return srs_error_wrap(err, "update duration");
     }
 
@@ -901,9 +895,13 @@ srs_error_t SrsDvrSegmentPlan::on_video(SrsMediaPacket *shared_video, SrsFormat 
     return err;
 }
 
-srs_error_t SrsDvrSegmentPlan::update_duration(SrsMediaPacket *msg)
+srs_error_t SrsDvrSegmentPlan::update_duration(SrsMediaPacket *msg, bool is_media)
 {
     srs_error_t err = srs_success;
+
+    if (!dvr_enabled_) {
+        return err;
+    }
 
     // When reopening the segment, never update the duration, because there is actually no media data.
     // @see https://github.com/ossrs/srs/issues/2717
@@ -920,7 +918,10 @@ srs_error_t SrsDvrSegmentPlan::update_duration(SrsMediaPacket *msg)
     if (last_timestamp_ >= 0 && msg->timestamp_ > last_timestamp_) {
         duration += (msg->timestamp_ - last_timestamp_) * SRS_UTIME_MILLISECONDS;
     }
-    last_timestamp_ = msg->timestamp_;
+
+    if (is_media) {
+        last_timestamp_ = msg->timestamp_;
+    }
 
     if (cduration_ <= 0 || duration < cduration_) {
         return err;
@@ -951,6 +952,10 @@ srs_error_t SrsDvrSegmentPlan::update_duration(SrsMediaPacket *msg)
 
     if ((err = segment_->open()) != srs_success) {
         return srs_error_wrap(err, "segment open");
+    }
+
+    if (!is_media) {
+        last_timestamp_ = -1;
     }
 
     // The hub sends the sequence headers back through on_audio and on_video, which would call this again.
@@ -1082,6 +1087,12 @@ srs_error_t SrsDvr::on_audio(SrsMediaPacket *shared_audio, SrsFormat *format)
 srs_error_t SrsDvr::on_video(SrsMediaPacket *shared_video, SrsFormat *format)
 {
     if (!actived_) {
+        return srs_success;
+    }
+
+    // Drop the info frame, such as the colorInfo metadata of enhanced RTMP: it holds no picture.
+    // HLS and DASH skip it too.
+    if (format->video_ && format->video_->frame_type_ == SrsVideoAvcFrameTypeVideoInfoFrame) {
         return srs_success;
     }
 
