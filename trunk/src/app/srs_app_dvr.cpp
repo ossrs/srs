@@ -187,9 +187,7 @@ srs_error_t SrsDvrSegmenter::write_video(SrsMediaPacket *shared_video, SrsFormat
 
     // The sequence header is not media. A new segment gets the cached one, which keeps its old timestamp, so counting
     // it would span the segment from that time.
-    bool is_info_frame = format->video_ && format->video_->frame_type_ == SrsVideoAvcFrameTypeVideoInfoFrame;
-    bool is_media = !format->is_avc_sequence_header() && !is_info_frame;
-    if (is_media && (err = on_update_duration(video.get())) != srs_success) {
+    if (!format->is_avc_sequence_header() && (err = on_update_duration(video.get())) != srs_success) {
         return srs_error_wrap(err, "update duration");
     }
 
@@ -505,13 +503,6 @@ srs_error_t SrsDvrMp4Segmenter::encode_video(SrsMediaPacket *video, SrsFormat *f
 
     SrsVideoAvcFrameType frame_type = format->video_->frame_type_;
     SrsVideoCodecId codec_id = format->vcodec_->id_;
-
-    // Ignore the info frame, such as the colorInfo metadata of enhanced RTMP: it holds no
-    // picture and does not set the sample, so writing it writes stale bytes. HLS and DASH
-    // skip it too, while FLV keeps it as a tag.
-    if (frame_type == SrsVideoAvcFrameTypeVideoInfoFrame) {
-        return err;
-    }
 
     SrsVideoAvcFrameTrait ct = format->video_->avc_packet_type_;
     uint32_t cts = (uint32_t)format->video_->cts_;
@@ -893,9 +884,7 @@ srs_error_t SrsDvrSegmentPlan::on_video(SrsMediaPacket *shared_video, SrsFormat 
 
     has_video_ = true;
 
-    bool is_info_frame = format->video_ && format->video_->frame_type_ == SrsVideoAvcFrameTypeVideoInfoFrame;
-    bool is_media = !format->is_avc_sequence_header() && !is_info_frame;
-    if ((err = update_duration(shared_video, is_media)) != srs_success) {
+    if ((err = update_duration(shared_video, !format->is_avc_sequence_header())) != srs_success) {
         return srs_error_wrap(err, "update duration");
     }
 
@@ -1098,6 +1087,12 @@ srs_error_t SrsDvr::on_audio(SrsMediaPacket *shared_audio, SrsFormat *format)
 srs_error_t SrsDvr::on_video(SrsMediaPacket *shared_video, SrsFormat *format)
 {
     if (!actived_) {
+        return srs_success;
+    }
+
+    // Drop the info frame, such as the colorInfo metadata of enhanced RTMP: it holds no picture.
+    // HLS and DASH skip it too.
+    if (format->video_ && format->video_->frame_type_ == SrsVideoAvcFrameTypeVideoInfoFrame) {
         return srs_success;
     }
 

@@ -83,6 +83,44 @@ func TestDvr_Session(t *testing.T) {
 		})
 	}
 
+	// An info frame before each keyframe holds no picture, so the file has
+	// only the pictures.
+	check.Case(t, "FlvInfoFrame", check.Normal, func(c *check.C) {
+		stream := streamName(c)
+		var tags []*media.FLVTag
+		sent := 0
+		for _, tag := range readTags(c, media.H264HighAAC, 0, 5*time.Second) {
+			if v, err := media.ParseVideo(tag.Data); tag.Type == media.TagVideo && err == nil && v.Key && !isHeader(tag) {
+				tags = append(tags, &media.FLVTag{Type: media.TagVideo, Timestamp: tag.Timestamp, Data: []byte{0x57, 0x01, 0, 0, 0, 0}})
+				sent++
+			}
+			tags = append(tags, tag)
+		}
+		c.Check(sent > 1, "%d info frames, want more than the one before the first keyframe", sent)
+		publishDvr(c, srs, "live/"+stream, tags)
+
+		f, err := os.Open(dvrFiles(c, srs, stream, 1)[0])
+		c.Must(err, "open the file")
+		defer f.Close()
+		r, err := media.NewFLVReader(f)
+		c.Must(err, "read the file")
+		info, keyframes := 0, 0
+		for {
+			tag, err := r.ReadTag()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			c.Must(err, "read the file")
+			if isInfoFrame(tag) {
+				info++
+			} else if v, err := media.ParseVideo(tag.Data); tag.Type == media.TagVideo && err == nil && v.Key && !isHeader(tag) {
+				keyframes++
+			}
+		}
+		c.CheckEqual(info, 0, "info frames of the file")
+		c.CheckEqual(keyframes, sent, "keyframes of the file, as published")
+	})
+
 	// The onMetaData of the file has its duration and size, which SRS
 	// writes once the publish ends.
 	check.Case(t, "MetadataDuration", check.Normal, func(c *check.C) {
