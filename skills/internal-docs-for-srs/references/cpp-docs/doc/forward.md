@@ -148,8 +148,8 @@ For more details about dynamic forwarding, please read [#1342](https://github.co
 
 ## Keyframe Restart
 
-Each forwarder is an RTMP client that publishes to its destination. When the destination is down, the forwarder
-retries every 3 seconds, while the stream keeps coming from the encoder.
+Each forwarder is an RTMP client that publishes to its destination. When the destination is down or refuses the publish,
+the forwarder closes the connection and retries every 3 seconds, while the stream keeps coming from the encoder.
 
 After each successful publish to the destination, the first one and every reconnect, the forwarder starts fresh from live:
 
@@ -203,6 +203,11 @@ The fields of each forward:
 * `url`: The RTMP url the forwarder publishes to, with the stream key and query. For `destination`, it is the destination with the app, stream and query of the publisher; for `backend`, it is the url the backend returned. SRS may append a `vhost` param, for example, `?vhost=localhost` when the publisher used `rtmp://localhost/live/livestream`, or the IP of a backend url without a `vhost` param.
 * `state`: `connecting` until the publish to the destination succeeds, `forwarding` while sending, or `retrying` during the 3 seconds wait after an error.
 * `state_at`: When the forward entered this state, in Unix milliseconds.
+
+If a forward keeps going back to `retrying`, search the log of SRS for `Forwarder: Ignore error`, which has the reason.
+For example, `PublishRefused` with the code and description of the destination, such as `NetStream.Publish.BadName` when
+the stream name is in use. SRS sees a refusal only when the destination closes the connection, or sends an `onStatus` of
+level `error` with a `NetStream.Publish.*` code.
 
 A forwarder exists only while its stream is publishing; it is removed when the stream unpublishes. To query the forwards
 of one stream, use `?stream=<stream id>`; to query one forward, use its id:

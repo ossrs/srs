@@ -149,7 +149,7 @@ DVR:
 - `app_dvr` — DVR recording (FLV/MP4 to disk)
 
 Forward/Bridge:
-- `app_forward` — Forward: push stream to another RTMP server; restarts from live at a keyframe after each connect or queue overflow, and reports its state to `app_statistic`
+- `app_forward` — Forward: push stream to another RTMP server; restarts from live at a keyframe after each connect or queue overflow, retries when the destination refuses the publish, and reports its state to `app_statistic`
 - `app_stream_bridge` — Bridges between sources (RTMP↔RTC↔SRT, RTMP→RTSP) and their switches `SrsBridgeSwitches`
 
 Ingest/Transcode:

@@ -7,6 +7,7 @@
 #include <srs_app_forward.hpp>
 
 #include <stdlib.h>
+#include <string.h>
 
 using namespace std;
 
@@ -236,6 +237,7 @@ srs_error_t SrsForwarder::cycle()
             srs_warn("Forwarder: Ignore error, %s", srs_error_desc(err).c_str());
             srs_freep(err);
         }
+        sdk_->close();
 
         stat_->on_forward_state(id_, SrsForwardStateRetrying);
 
@@ -338,15 +340,18 @@ srs_error_t SrsForwarder::forward()
         pprint->elapse();
 
         if (true) {
-            SrsRtmpCommonMessage *msg = NULL;
-            err = sdk_->recv_message(&msg);
+            SrsRtmpCommonMessage *msg_raw = NULL;
+            err = sdk_->recv_message(&msg_raw);
+            SrsUniquePtr<SrsRtmpCommonMessage> msg(msg_raw);
 
             if (err != srs_success && srs_error_code(err) != ERROR_SOCKET_TIMEOUT) {
                 return srs_error_wrap(err, "receive control message");
             }
             srs_freep(err);
 
-            srs_freep(msg);
+            if (msg.get() && (err = check_publish_refused(msg.get())) != srs_success) {
+                return srs_error_wrap(err, "check publish");
+            }
         }
 
         // SrsMessageArray does not free its messages; send_and_free_messages() does.
@@ -369,4 +374,51 @@ srs_error_t SrsForwarder::forward()
     }
 
     return err;
+}
+
+// The codes of a refused publish start with it, such as NetStream.Publish.BadName of nginx-rtmp, or
+// NetStream.publish.Unauthorized of Node-Media-Server.
+#define SRS_FORWARD_PUBLISH_CODES "NetStream.Publish."
+
+srs_error_t SrsForwarder::check_publish_refused(SrsRtmpCommonMessage *msg)
+{
+    srs_error_t err = srs_success;
+
+    if (!msg->header_.is_amf0_command() && !msg->header_.is_amf3_command()) {
+        return err;
+    }
+
+    SrsRtmpCommand *packet_raw = NULL;
+    err = sdk_->decode_message(msg, &packet_raw);
+    SrsUniquePtr<SrsRtmpCommand> packet(packet_raw);
+    if (err != srs_success) {
+        srs_freep(err);
+        return err;
+    }
+
+    SrsCallPacket *call = dynamic_cast<SrsCallPacket *>(packet.get());
+    if (!call || call->command_name_ != RTMP_AMF0_COMMAND_ON_STATUS) {
+        return err;
+    }
+    if (!call->arguments_ || !call->arguments_->is_object()) {
+        return err;
+    }
+
+    SrsAmf0Object *status = call->arguments_->to_object();
+    SrsAmf0Any *level = status->ensure_property_string(StatusLevel);
+    SrsAmf0Any *code = status->ensure_property_string(StatusCode);
+    SrsAmf0Any *description = status->ensure_property_string(StatusDescription);
+
+    // An error with another code is not about the publish, such as NetStream.Record.Failed of nginx-rtmp, which still
+    // serves the stream.
+    if (!level || level->to_str() != StatusLevelError || !code) {
+        return err;
+    }
+    string prefix = code->to_str().substr(0, strlen(SRS_FORWARD_PUBLISH_CODES));
+    if (strcasecmp(prefix.c_str(), SRS_FORWARD_PUBLISH_CODES) != 0) {
+        return err;
+    }
+
+    return srs_error_new(ERROR_RTMP_PUBLISH_REFUSED, "refused, code=%s, description=%s", code->to_str().c_str(),
+                         description ? description->to_str().c_str() : "");
 }

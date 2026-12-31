@@ -148,6 +148,10 @@ Other tests:
   - An origin forwards to two destination SRS, and each forward is listed with its url and `forwarding`.
   - `{id}` returns one, an unknown id fails and `DELETE` is 405.
   - A stopped destination shows `retrying`, and after its restart it is `forwarding` again with the same id.
+- `forward-refused-test.sh` — a forward whose destination refuses the publish, against a real nginx-rtmp in Docker, built from `tools/nginx-rtmp`.
+  - The stream name is in use at nginx: the forward is `retrying`, and `forwarding` again with the same id once the name is free, and the stream plays from nginx.
+  - nginx can't write a recording and says so by an error status: the forward stays `forwarding` on one connection.
+  - `SRS_TEST_BINARY` tests another SRS binary. Without a running Docker it prints `SKIP nginx-rtmp: unverified: Docker not available`.
 
 WebRTC retransmission tests:
 
@@ -259,7 +263,7 @@ Two variables control it:
 
 There it needs only `go`, `ffmpeg` and `curl`, and does not read `SRS_TEST_WINDOWS_HOST`. From macOS or Linux, run it on the host with `windows-host-run.sh [--wip] <checkout> srs-windows-runner.sh full`. On macOS and Linux the Full tier never runs lane W, even with `SRS_TEST_WINDOWS_HOST` set.
 
-Check each layer's exit code separately, and strip ANSI codes before counting `--- PASS`. The OBS and Chrome layers count their `PASS` and `FAIL` lines, and the `windows-*` rows the runner's `CHECK` and `START` lines and the gtest `PASSED` count. Each OBS or Chrome `SKIP` or `KNOWN` line is listed below the summary as unverified, never counted as passed.
+Check each layer's exit code separately, and strip ANSI codes before counting `--- PASS`. The OBS and Chrome layers count their `PASS` and `FAIL` lines, and the `windows-*` rows the runner's `CHECK` and `START` lines and the gtest `PASSED` count. Each `SKIP` or `KNOWN` line of the OBS and Chrome layers and of `forward-refused-test` is listed below the summary as unverified, never counted as passed.
 
 `srs-full-tier-test.sh` tests the runner itself: the step order, lanes G and I, lane W with a fake `uname`, the `SRS_TEST_OBS`, `SRS_TEST_CHROME` and `SRS_TEST_WINDOWS_HOST` gates and the summary, with fake layers.
 
@@ -271,7 +275,7 @@ The sub-agent runs the tier as in [Parallel Runs](#parallel-runs), keeps every l
 
 - The two lock lines.
 - One row per layer or script: exit code, pass and fail counts, and duration.
-- The unverified OBS and Chrome lines, or that lane G or I was skipped.
+- The unverified lines, or that lane G or I was skipped.
 - For each failure: the failing check, the few log lines that show its cause, and the log path.
 
 To look into a failure, ask that sub-agent, or start a new one, rather than reading the logs. If the tool has no sub-agents, run the tier directly and report the same result.
@@ -400,7 +404,8 @@ Each test process binds ports only from its own range, so the parallel lanes nev
 | 16600–16699 | `proxy-e2e-srt-impair-test.sh` at `SRS_TEST_PORT_BASE`: the `srs-integ` allocator's range (`SRS_INTEG_PORTS`) for its cases, which take two origins, six proxies and their mock from the first 80 ports | 100 | Allocated per server | 0, owned by the allocator |
 | 16700–17099 | Reserved for new test layers | 400 | 0 | 400 |
 | 17100–17199 | `srs-env-list-test.sh` at `SRS_TEST_PORT_BASE`: eight SRS, 10 ports apart, six with RTMP, API and RTC UDP on +0..+2, and two with two ports each for RTMP, API, HTTP and RTC UDP on +0..+7 | 100 | 34 | 66, inside the existing slot |
-| 17200–20999 | Reserved for new test layers, except the proxy defaults 18000, 18080 and 20080 | 3,800 | 0 | 3,797 |
+| 17200–17299 | `forward-refused-test.sh` at `SRS_TEST_PORT_BASE`: SRS with RTMP +0 and API +1, and nginx-rtmp +2, published from its container on `127.0.0.1` | 100 | 3 | 97, inside the existing slot |
+| 17300–20999 | Reserved for new test layers, except the proxy defaults 18000, 18080 and 20080 | 3,700 | 0 | 3,697 |
 | 21000–25999 | Black-box SRS servers, from `SRSPortAllocator` in `trunk/3rdparty/srs-bench/blackbox`, moved by `SRS_BLACKBOX_PORTS` | 5,000 | Random, per test | 0, owned by the allocator |
 | 26000–29999 | C++ unit tests, from `srs_utest_random_port()`, `_srs_tmp_port` and `_srs_tmp_srt_port`, moved by `SRS_UTEST_PORTS` | 4,000 | Random, per test | 0, owned by the allocator |
 | 30000–32767 | Reserved for new test layers | 2,768 | 0 | 2,768 |

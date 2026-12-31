@@ -227,7 +227,7 @@ bin/srs-integ prepare -h             # Make the test media; its flags.
 | `internal/report/` | The stream report every analyzer fills, and `Until` |
 | `internal/mock/` | The HTTP server for hooks, heartbeat and forward backend |
 | `internal/metrics/` | A strict Prometheus text parser |
-| `internal/rtmp/` | RTMP and RTMPS client |
+| `internal/rtmp/` | RTMP and RTMPS client, and a server that answers publishes by script |
 | `internal/httpplay/` | The HTTP stream player the FLV, TS and audio players share |
 | `internal/flv/`, `internal/ts/`, `internal/audio/`, `internal/mp4/` | Demuxers, analyzers and players of FLV, TS, AAC/MP3 and MP4 |
 | `internal/hls/`, `internal/dash/` | HLS and DASH parsers and players |
@@ -445,7 +445,7 @@ checks are in the test files under `cases/`.
 | Convert | Common, RtcToRtmp, GbSegments, TsMount, Mp3Mount, AacMount, Fmp4, Reports | The conversion matrix (see Conversion matrix), a republish to a WHEP player that stays, and WebRTC Sender Reports |
 | Hooks | Common, TsMount, Mp3Mount, AacMount, Down, Several, SlowPlay, SlowSrtPublish, HlsSession | Every HTTP hook's payload, the client's type in the publish and play hooks, refusals, a hook that is down, several hook URLs, an `on_play` or an SRT `on_publish` slower than the source cleanup, HLS sessions |
 | Security | DenyPublish, DenyPlay, AllowOthers, NoRules, Common | Allow and deny rules for each protocol, a second publisher over another protocol |
-| Forward | Destination, OneDestination, Off, Backend, Retry | Forward to destinations, by a backend, and its retry |
+| Forward | Destination, OneDestination, Off, Backend, Retry, Refused | Forward to destinations, by a backend, its retry, and a destination that refuses the publish |
 | Cluster | Origins | The origin cluster |
 | ProxyEdge | Rtmp, Flv, Cluster, Linger, Failover | The Go proxy's edge (`PROXY_EDGE=on`, see [Proxy edge](#proxy-edge)): one pull per stream over RTMP and HTTP-FLV for RTMP and HTTP-FLV viewers, the GOP cache, play before publish, publish through the edge, two origins, the linger of a pull, origin failover |
 | ProxyHooks | (main), HlsSession | The Go proxy's own HTTP hooks (`PROXY_HOOKS_ON_*`, see [Proxy hooks](#proxy-hooks)) for every protocol: the start hook and its fields, a refused client of each protocol, the end hook, the end of an HLS session |

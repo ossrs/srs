@@ -161,6 +161,7 @@
     XX(ERROR_RTMP_CREATE_STREAM_DEPTH, 2055, "RtmpIdentify", "Failed to identify RTMP client")                         \
     XX(ERROR_KICKOFF_FOR_IDLE, 2056, "KickoffForIdle", "Kickoff for publisher is idle")                                \
     XX(ERROR_RTMP_FORWARD_NOT_FOUND, 2057, "ForwardNotFound", "Request forward is not found")                          \
+    XX(ERROR_RTMP_PUBLISH_REFUSED, 2058, "PublishRefused", "Publish is refused by the RTMP server")                    \
     XX(ERROR_CONTROL_REDIRECT, 2997, "RtmpRedirect", "RTMP 302 redirection")                                           \
     XX(ERROR_CONTROL_RTMP_CLOSE, 2998, "RtmpClose", "RTMP connection is closed")                                       \
     XX(ERROR_CONTROL_REPUBLISH, 2999, "RtmpRepublish", "RTMP stream is republished")

@@ -46,6 +46,7 @@ setup() {
         fake $FAKE_SCRIPTS/$s.sh
     done
     touch $FAKE_SCRIPTS/browser-page-url-test.js
+    fake $FAKE_SCRIPTS/forward-refused-test.sh 'echo "SKIP nginx-rtmp: unverified: Docker not available"'
     # Lane A's first layer overlaps lane G.
     fake $FAKE_SCRIPTS/proxy-utest.sh 'sleep 2'
     fake $FAKE_SCRIPTS/obs-lane-test.sh 'sleep 1; printf "%s\n" "PASS API H264 AAC 640x360" "PASS http-flv video audio" "KNOWN F2 API frames 0" "LANE obs passed=3"'
@@ -118,6 +119,8 @@ check row '^obs-linux +0 +0 +0 '
 check row '^obs-linux-build +0 +0 +0 '
 check says 'unverified obs-lane: KNOWN F2 API frames 0'
 check says 'unverified obs-linux: SKIP linux: unverified: Docker not available'
+check row '^forward-refused-test +0 +0 +0 '
+check says 'unverified forward-refused-test: SKIP nginx-rtmp: unverified: Docker not available'
 check says 'step 2: lanes A-G, I'
 check not_called 'srs-windows-runner.sh'
 # Lane I runs in Step 2 beside lanes A-G, before lane H; its SKIP and KNOWN lines are unverified.

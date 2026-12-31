@@ -13,6 +13,7 @@
 #include <srs_core_autofree.hpp>
 #include <srs_kernel_codec.hpp>
 #include <srs_kernel_error.hpp>
+#include <srs_protocol_amf0.hpp>
 #include <srs_protocol_json.hpp>
 #include <srs_protocol_rtc_stun.hpp>
 #include <srs_protocol_rtmp_stack.hpp>
@@ -29,7 +30,7 @@
 
 using namespace std;
 
-MockRtmpClientForForwarder::MockRtmpClientForForwarder()
+MockRtmpClientForForwarder::MockRtmpClientForForwarder() : decoder_(&decoder_io_)
 {
     connect_count_ = 0;
     publish_count_ = 0;
@@ -59,6 +60,11 @@ MockRtmpClientForForwarder::~MockRtmpClientForForwarder()
         for (int j = 0; j < (int)live_[i].size(); j++) {
             srs_freep(live_[i][j]);
         }
+    }
+
+    for (std::map<int, SrsRtmpCommonMessage *>::iterator it = answers_.begin(); it != answers_.end(); ++it) {
+        SrsRtmpCommonMessage *answer = it->second;
+        srs_freep(answer);
     }
 }
 
@@ -107,13 +113,21 @@ srs_error_t MockRtmpClientForForwarder::recv_message(SrsRtmpCommonMessage **pmsg
     if (recv_error_ != srs_success) {
         return srs_error_copy(recv_error_);
     }
+
+    std::map<int, SrsRtmpCommonMessage *>::iterator it = answers_.find(recv_count_);
+    if (it != answers_.end()) {
+        *pmsg = it->second;
+        answers_.erase(it);
+        return srs_success;
+    }
+
     // A destination that sends nothing back: the forwarder reads with a short timeout.
     return srs_error_new(ERROR_SOCKET_TIMEOUT, "mock recv timeout");
 }
 
 srs_error_t MockRtmpClientForForwarder::decode_message(SrsRtmpCommonMessage *msg, SrsRtmpCommand **ppacket)
 {
-    return srs_success;
+    return decoder_.decode_message(msg, ppacket);
 }
 
 srs_error_t MockRtmpClientForForwarder::send_and_free_messages(SrsMediaPacket **msgs, int nb_msgs)
@@ -1510,6 +1524,239 @@ VOID TEST(ForwarderTest, VideoOnlyOverflowWaitsForNextKeyframe)
     EXPECT_STREQ("VKpNt", utest_forward_markers(sdk->sent_).c_str());
     EXPECT_STREQ("0,100,200,1400,1500", utest_forward_join(utest_forward_timestamps(sdk)).c_str());
     EXPECT_EQ(0, sdk->live_errors_);
+}
+
+// A message from the destination with the payload as is, such as a broken command.
+static SrsRtmpCommonMessage *utest_forward_answer(int8_t type, const std::string &payload)
+{
+    SrsMessageHeader header;
+    header.message_type_ = type;
+    header.payload_length_ = (int)payload.size();
+    header.stream_id_ = 1;
+
+    char *body = new char[payload.size()];
+    memcpy(body, payload.data(), payload.size());
+
+    SrsRtmpCommonMessage *msg = new SrsRtmpCommonMessage();
+    srs_error_t err = msg->create(&header, body, (int)payload.size());
+    EXPECT_TRUE(err == srs_success);
+    srs_freep(err);
+    return msg;
+}
+
+// An onStatus from the destination; an empty level or code is left out.
+static SrsRtmpCommonMessage *utest_forward_on_status(std::string level, std::string code, std::string description)
+{
+    SrsOnStatusCallPacket pkt;
+    if (!level.empty()) {
+        pkt.data_->set(StatusLevel, SrsAmf0Any::str(level.c_str()));
+    }
+    if (!code.empty()) {
+        pkt.data_->set(StatusCode, SrsAmf0Any::str(code.c_str()));
+    }
+    pkt.data_->set(StatusDescription, SrsAmf0Any::str(description.c_str()));
+
+    SrsRtmpCommonMessage *msg = new SrsRtmpCommonMessage();
+    srs_error_t err = pkt.to_msg(msg, 1);
+    EXPECT_TRUE(err == srs_success);
+    srs_freep(err);
+    return msg;
+}
+
+// The same command as AMF3, which has one more byte before the AMF0 values.
+static SrsRtmpCommonMessage *utest_forward_as_amf3(SrsRtmpCommonMessage *amf0)
+{
+    std::string payload = std::string(1, 0x00) + std::string(amf0->payload(), amf0->size());
+    srs_freep(amf0);
+    return utest_forward_answer(RTMP_MSG_AMF3CommandMessage, payload);
+}
+
+// The destination refuses the publish at once and keeps the connection open: the forward ends with the reason, and the
+// queued media is not sent.
+VOID TEST(ForwarderTest, RefusedPublishEndsForward)
+{
+    srs_error_t err;
+
+    struct Case {
+        std::string code_;
+        std::string description_;
+        bool amf3_;
+    };
+    Case cases[] = {
+        // By nginx-rtmp when the stream name is in use.
+        {"NetStream.Publish.BadName", "Already publishing", false},
+        // By Node-Media-Server when the sign is wrong.
+        {"NetStream.publish.Unauthorized", "Authorization required.", false},
+        {"NETSTREAM.PUBLISH.DENIED", "Upper case", false},
+        {"NetStream.Publish.BadName", "Sent as AMF3", true},
+    };
+
+    for (int i = 0; i < (int)(sizeof(cases) / sizeof(Case)); i++) {
+        Case &c = cases[i];
+
+        SrsUniquePtr<MockOriginHub> hub(new MockOriginHub());
+        SrsUniquePtr<MockRequest> req(new MockRequest());
+        SrsUniquePtr<SrsForwarder> forwarder(new SrsForwarder(hub.get(), req.get()));
+        HELPER_EXPECT_SUCCESS(utest_forward_feed(forwarder.get(), utest_forward_audio_sh(0, 'A')));
+        HELPER_EXPECT_SUCCESS(utest_forward_feed(forwarder.get(), utest_forward_audio_raw(10, 'a')));
+
+        MockRtmpClientForForwarder *sdk = new MockRtmpClientForForwarder();
+        SrsRtmpCommonMessage *answer = utest_forward_on_status(StatusLevelError, c.code_, c.description_);
+        sdk->answers_[1] = c.amf3_ ? utest_forward_as_amf3(answer) : answer;
+        forwarder->sdk_ = sdk;
+        srs_freep(forwarder->trd_);
+        forwarder->trd_ = new MockCoroutineForForwarder(5);
+
+        err = forwarder->forward();
+        EXPECT_EQ(ERROR_RTMP_PUBLISH_REFUSED, srs_error_code(err)) << c.description_;
+        std::string desc = srs_error_desc(err);
+        srs_freep(err);
+
+        EXPECT_TRUE(desc.find(c.code_) != std::string::npos) << desc;
+        EXPECT_TRUE(desc.find(c.description_) != std::string::npos) << desc;
+        EXPECT_EQ(1, sdk->recv_count_) << c.description_;
+        EXPECT_STREQ("A", utest_forward_markers(sdk->sent_).c_str()) << c.description_;
+    }
+}
+
+// The login check of the destination is slow, or it ends a stream it accepted: the refusal comes while media flows, and
+// ends the forward then.
+VOID TEST(ForwarderTest, RefusedPublishAfterMediaEndsForward)
+{
+    srs_error_t err;
+
+    for (int accepted = 0; accepted < 2; accepted++) {
+        SrsUniquePtr<MockOriginHub> hub(new MockOriginHub());
+        SrsUniquePtr<MockRequest> req(new MockRequest());
+        SrsUniquePtr<SrsForwarder> forwarder(new SrsForwarder(hub.get(), req.get()));
+
+        MockRtmpClientForForwarder *sdk = new MockRtmpClientForForwarder();
+        sdk->live_forwarder_ = forwarder.get();
+        for (int i = 0; i < 6; i++) {
+            sdk->live_.push_back(utest_forward_batch(utest_forward_audio_raw(10 * i, 'a' + i)));
+        }
+        if (accepted) {
+            sdk->answers_[1] = utest_forward_on_status(StatusLevelStatus, StatusCodePublishStart, "Started");
+        }
+        sdk->answers_[5] = utest_forward_on_status(StatusLevelError, "NetStream.Publish.BadName", "Already publishing");
+        forwarder->sdk_ = sdk;
+        srs_freep(forwarder->trd_);
+        forwarder->trd_ = new MockCoroutineForForwarder(6);
+
+        err = forwarder->forward();
+        EXPECT_EQ(ERROR_RTMP_PUBLISH_REFUSED, srs_error_code(err)) << "accepted " << accepted;
+        srs_freep(err);
+
+        EXPECT_EQ(5, sdk->recv_count_) << "accepted " << accepted;
+        EXPECT_STREQ("abcd", utest_forward_markers(sdk->sent_).c_str()) << "accepted " << accepted;
+    }
+}
+
+// Nothing but a refused publish ends the forward: a status about something else, a notice, a command the forwarder does
+// not know or cannot decode. The media goes on.
+VOID TEST(ForwarderTest, OtherAnswersKeepForward)
+{
+    srs_error_t err;
+
+    std::string on_status = std::string("\x02\x00\x08", 3) + "onStatus";
+    std::string tid = std::string("\x00\x00\x00\x00\x00\x00\x00\x00\x00", 9);
+
+    std::vector<SrsRtmpCommonMessage *> answers;
+    answers.push_back(utest_forward_on_status(StatusLevelStatus, StatusCodePublishStart, "Started"));
+    // By nginx-rtmp when it cannot open the recording; it still serves the stream.
+    answers.push_back(utest_forward_on_status(StatusLevelError, "NetStream.Record.Failed", "Record failed"));
+    answers.push_back(utest_forward_on_status(StatusLevelStatus, "NetStream.Publish.Idle", "Idle"));
+    answers.push_back(utest_forward_on_status("warning", "NetStream.Publish.Slow", "Slow"));
+    answers.push_back(utest_forward_on_status(StatusLevelError, "NetStream.Publishing", "Not the prefix"));
+    answers.push_back(utest_forward_on_status(StatusLevelError, "", "No code"));
+    answers.push_back(utest_forward_on_status("", "NetStream.Publish.BadName", "No level"));
+    // The level is a number.
+    if (true) {
+        SrsOnStatusCallPacket pkt;
+        pkt.data_->set(StatusLevel, SrsAmf0Any::number(1));
+        pkt.data_->set(StatusCode, SrsAmf0Any::str("NetStream.Publish.BadName"));
+        SrsRtmpCommonMessage *msg = new SrsRtmpCommonMessage();
+        HELPER_EXPECT_SUCCESS(pkt.to_msg(msg, 1));
+        answers.push_back(msg);
+    }
+    // The same object, by another command.
+    if (true) {
+        SrsOnStatusCallPacket pkt;
+        pkt.command_name_ = "onOther";
+        pkt.data_->set(StatusLevel, SrsAmf0Any::str(StatusLevelError));
+        pkt.data_->set(StatusCode, SrsAmf0Any::str("NetStream.Publish.BadName"));
+        SrsRtmpCommonMessage *msg = new SrsRtmpCommonMessage();
+        HELPER_EXPECT_SUCCESS(pkt.to_msg(msg, 1));
+        answers.push_back(msg);
+    }
+    // An onStatus with a null instead of the status, and without it.
+    answers.push_back(utest_forward_answer(RTMP_MSG_AMF0CommandMessage, on_status + tid + "\x05\x05"));
+    answers.push_back(utest_forward_answer(RTMP_MSG_AMF0CommandMessage, on_status + tid + "\x05"));
+    // An onStatus cut after its name.
+    answers.push_back(utest_forward_answer(RTMP_MSG_AMF0CommandMessage, on_status));
+    // An answer to a request the forwarder never made.
+    answers.push_back(utest_forward_answer(RTMP_MSG_AMF0CommandMessage, std::string("\x02\x00\x07", 3) + "_result" + tid + "\x05"));
+    // Not AMF0, and a FFmpeg timecode, which decodes to no packet.
+    answers.push_back(utest_forward_answer(RTMP_MSG_AMF0CommandMessage, "\xff\xff\xff"));
+    answers.push_back(utest_forward_answer(RTMP_MSG_AMF0CommandMessage, std::string("\x00\x01\x02\x03", 4)));
+    answers.push_back(utest_forward_answer(RTMP_MSG_AMF3CommandMessage, std::string(1, 0x00)));
+    // Not a command.
+    answers.push_back(utest_forward_answer(RTMP_MSG_AudioMessage, "\xaf\x01"));
+
+    int count = (int)answers.size();
+
+    SrsUniquePtr<MockOriginHub> hub(new MockOriginHub());
+    SrsUniquePtr<MockRequest> req(new MockRequest());
+    SrsUniquePtr<SrsForwarder> forwarder(new SrsForwarder(hub.get(), req.get()));
+
+    std::string markers;
+    MockRtmpClientForForwarder *sdk = new MockRtmpClientForForwarder();
+    sdk->live_forwarder_ = forwarder.get();
+    for (int i = 0; i < count; i++) {
+        sdk->answers_[i + 1] = answers.at(i);
+        sdk->live_.push_back(utest_forward_batch(utest_forward_audio_raw(10 * i, 'a' + i)));
+        markers += (char)('a' + i);
+    }
+    forwarder->sdk_ = sdk;
+    srs_freep(forwarder->trd_);
+    forwarder->trd_ = new MockCoroutineForForwarder(count);
+
+    err = forwarder->forward();
+    EXPECT_EQ(ERROR_THREAD_DUMMY, srs_error_code(err)) << srs_error_desc(err);
+    srs_freep(err);
+
+    EXPECT_EQ(count, sdk->recv_count_);
+    EXPECT_STREQ(markers.c_str(), utest_forward_markers(sdk->sent_).c_str());
+}
+
+// The destination sends many errors about something else, then refuses: the media flows until the refusal.
+VOID TEST(ForwarderTest, RefusedPublishAfterManyErrorsEndsForward)
+{
+    srs_error_t err;
+
+    const int count = 300;
+
+    SrsUniquePtr<MockOriginHub> hub(new MockOriginHub());
+    SrsUniquePtr<MockRequest> req(new MockRequest());
+    SrsUniquePtr<SrsForwarder> forwarder(new SrsForwarder(hub.get(), req.get()));
+
+    MockRtmpClientForForwarder *sdk = new MockRtmpClientForForwarder();
+    sdk->live_forwarder_ = forwarder.get();
+    for (int i = 0; i < count; i++) {
+        sdk->answers_[i + 1] = utest_forward_on_status(StatusLevelError, "NetStream.Record.Failed", "Record failed");
+        sdk->live_.push_back(utest_forward_batch(utest_forward_audio_raw(10 * i, 'a')));
+    }
+    sdk->answers_[count + 1] = utest_forward_on_status(StatusLevelError, "NetStream.Publish.BadName", "Already publishing");
+    forwarder->sdk_ = sdk;
+    srs_freep(forwarder->trd_);
+    forwarder->trd_ = new MockCoroutineForForwarder(count + 10);
+
+    err = forwarder->forward();
+    EXPECT_EQ(ERROR_RTMP_PUBLISH_REFUSED, srs_error_code(err));
+    srs_freep(err);
+
+    EXPECT_EQ(count + 1, sdk->recv_count_);
+    EXPECT_EQ(count, (int)sdk->sent_.size());
 }
 
 // on_unpublish() stops the coroutine and closes the client; with no client yet it only stops.
@@ -2930,6 +3177,7 @@ VOID TEST(ForwarderStatusTest, StatesFollowConnectPublishAndRetry)
 
         HELPER_EXPECT_FAILED(forwarder->cycle());
         EXPECT_EQ(1, sdk->connect_count_);
+        EXPECT_EQ(1, sdk->close_count_);
         utest_forward_expect_state(&stat, id, SrsForwardStateRetrying, 1002 * SRS_UTIME_SECONDS, "cycle retry wait");
     }
 
@@ -2956,7 +3204,22 @@ VOID TEST(ForwarderStatusTest, StatesFollowConnectPublishAndRetry)
         HELPER_EXPECT_FAILED(forwarder->cycle());
         EXPECT_EQ(1, sdk->publish_count_);
         EXPECT_EQ(1, sdk->recv_count_);
+        EXPECT_EQ(1, sdk->close_count_);
         utest_forward_expect_state(&stat, id, SrsForwardStateRetrying, 1009 * SRS_UTIME_SECONDS, "lost while forwarding");
+    }
+
+    // The destination refuses the publish and keeps the connection open: the cycle closes it before the wait.
+    if (true) {
+        clock.now_ = 1010 * SRS_UTIME_SECONDS;
+        MockRtmpClientForForwarder *sdk = new MockRtmpClientForForwarder();
+        sdk->answers_[1] = utest_forward_on_status(StatusLevelError, "NetStream.Publish.BadName", "Already publishing");
+        factory->next_ = sdk;
+        utest_forward_wire(forwarder.get(), factory.get(), config.get(), 2);
+
+        HELPER_EXPECT_FAILED(forwarder->cycle());
+        EXPECT_EQ(1, sdk->publish_count_);
+        EXPECT_EQ(1, sdk->close_count_);
+        utest_forward_expect_state(&stat, id, SrsForwardStateRetrying, 1010 * SRS_UTIME_SECONDS, "refused");
     }
 
     // The publish fails on the next retry: connecting.

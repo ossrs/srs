@@ -183,6 +183,7 @@ Choose exactly one supported task:
 - **Handle Issues** — Use when the user asks to handle, fix, or work through several SRS or Oryx issues, or all of them, such as overnight. → [Handle Issues workflow](references/handle-issues.md)
 - **Learn Code** — Use when the user wants an explanation of existing SRS or Oryx implementation, architecture, control flow, or behavior without project changes. → [Learn Code workflow](references/learn-code.md)
 - **Review a PR** — Use for the maintainer's integration workflow after SRS or Oryx changes are already present locally. → [Review a PR workflow](references/review-a-pr.md)
+- **Handle PRs** — Use when the user asks to handle, review, or work through several SRS or Oryx pull requests, or all of them. → [Handle PRs workflow](references/handle-prs.md)
 - **Performance** — Use for an SRS or Go proxy performance, benchmark, load test or profile task: measure SRS or the proxy under many simulated clients, profile it, rank the bottlenecks, fix the top one, or write a performance report. → [internal-perf-for-srs](../internal-perf-for-srs/SKILL.md)
 
 For every task, identify SRS or Oryx before loading a workflow. If the product is ambiguous and the choice changes the repository, issue tracker, code map, or verification, ask the user to clarify. Do not merge SRS and Oryx work unless evidence shows one task crosses the product boundary.
