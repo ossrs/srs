@@ -23,6 +23,12 @@ GTEST_DIR=../3rdparty/gtest/googletest
 # For linux, always use C++11 for gtest required, see https://github.com/google/googletest
 SRS_CPP_VERSION="-std=c++11"
 
+# Clang-specific warning options; GCC reports notes for unknown -Wno-* flags.
+UTEST_WARN_FLAGS=""
+if echo "${SRS_TOOL_CXX}" | grep -qi clang; then
+    UTEST_WARN_FLAGS="-Wno-unused-private-field -Wno-unused-command-line-argument"
+fi
+
 cat << END > ${FILE}
 # user must run make the ${SRS_OBJS}/utest dir
 # at the same dir of Makefile.
@@ -56,7 +62,7 @@ CPPFLAGS += -I\$(GTEST_DIR)/include
 
 # Flags passed to the C++ compiler.
 CXXFLAGS += ${CXXFLAGS} ${UTEST_EXTRA_DEFINES}
-CXXFLAGS += -Wno-unused-private-field -Wno-unused-command-line-argument
+CXXFLAGS += ${UTEST_WARN_FLAGS}
 CXXFLAGS += ${SRS_CPP_VERSION}
 
 # All tests produced by this Makefile.  Remember to add new tests you
