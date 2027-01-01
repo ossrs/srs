@@ -3995,7 +3995,7 @@ VOID TEST(AppHttpStaticTest, HlsChosenSessionIdLikeMediaName_WrittenAsIs)
     }
 }
 
-VOID TEST(AppHttpStaticTest, HlsChosenSessionIdTooLong_NewSessionId)
+VOID TEST(AppHttpStaticTest, HlsChosenSessionIdTooLong_BadRequest)
 {
     srs_error_t err;
 
@@ -4003,24 +4003,26 @@ VOID TEST(AppHttpStaticTest, HlsChosenSessionIdTooLong_NewSessionId)
     HELPER_ASSERT_SUCCESS(vod.initialize("hls { enabled on; }"));
     vod.write("/live/livestream.m3u8", static_utest_m3u8);
 
-    string longest(64, 'a');
-    MockBufferIO kept;
-    HELPER_ASSERT_SUCCESS(vod.get("/live/livestream.m3u8?hls_ctx=" + longest, &kept));
-    EXPECT_STREQ(longest.c_str(), static_utest_ctx(http_api_utest_body(kept)).c_str());
-    EXPECT_TRUE(vod.session(longest) != NULL);
-
     string too_long(65, 'a');
-    MockBufferIO master;
-    HELPER_ASSERT_SUCCESS(vod.get("/live/livestream.m3u8?hls_ctx=" + too_long, &master));
-    string ctx = static_utest_ctx(http_api_utest_body(master));
-    EXPECT_EQ(16, (int)ctx.length()) << ctx;
-    EXPECT_TRUE(vod.session(ctx) != NULL);
-    EXPECT_TRUE(vod.session(too_long) == NULL);
-    EXPECT_EQ(2, (int)vod.stream_->hls_.map_ctx_info_.size());
+    for (int i = 0; i < 2; i++) {
+        MockBufferIO io;
+        err = vod.get("/live/livestream.m3u8?hls_ctx=" + too_long, &io);
+        EXPECT_EQ(ERROR_HLS_CTX_TOO_LONG, srs_error_code(err));
+        srs_freep(err);
 
-    MockBufferIO media;
-    HELPER_ASSERT_SUCCESS(vod.get("/live/livestream.m3u8?hls_ctx=" + ctx, &media));
-    EXPECT_NE(string::npos, http_api_utest_body(media).find("\nlivestream-0.ts?hls_ctx=" + ctx + "\n")) << http_api_utest_body(media);
+        string reply(io.out_buffer.bytes(), io.out_buffer.length());
+        EXPECT_EQ(0, (int)reply.find("HTTP/1.1 400 ")) << reply;
+        EXPECT_STREQ("3104: HlsCtxTooLong", http_api_utest_body(io).c_str());
+
+        EXPECT_TRUE(vod.stream_->hls_.map_ctx_info_.empty());
+        EXPECT_TRUE(vod.api_.stat_.clients_.empty());
+    }
+
+    string longest(64, 'a');
+    MockBufferIO master;
+    HELPER_ASSERT_SUCCESS(vod.get("/live/livestream.m3u8?hls_ctx=" + longest, &master));
+    EXPECT_STREQ(longest.c_str(), static_utest_ctx(http_api_utest_body(master)).c_str());
+    EXPECT_TRUE(vod.session(longest) != NULL);
 }
 
 // A player seeks in an FLV recording that has no audio or video tag, such as a DVR file of a publish that sent only

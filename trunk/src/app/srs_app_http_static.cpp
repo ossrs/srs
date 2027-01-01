@@ -163,7 +163,9 @@ srs_error_t SrsHlsStream::serve_m3u8_ctx(ISrsHttpResponseWriter *w, ISrsHttpMess
     *served = true;
 
     if (ctx.length() > SRS_HLS_CTX_MAX_LENGTH) {
-        ctx = "";
+        err = srs_error_new(ERROR_HLS_CTX_TOO_LONG, "hls_ctx length=%d, max=%d", (int)ctx.length(), SRS_HLS_CTX_MAX_LENGTH);
+        srs_http_stream_serve_error(w, err);
+        return err;
     }
 
     // A ctx names the session of one stream. The ctx of a session of another stream starts a new session

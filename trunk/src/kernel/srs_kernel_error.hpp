@@ -264,7 +264,8 @@
     XX(ERROR_MP4_HVCC_CHANGE, 3100, "Mp4HvcCChange", "MP4 does not support video HvcC change")              \
     XX(ERROR_HEVC_API_NO_PREFIXED, 3101, "HevcAnnexbPrefix", "No annexb prefix for HEVC decoder")           \
     XX(ERROR_NALU_EMPTY, 3102, "NaluEmpty", "NALU is empty")                                                \
-    XX(ERROR_AUDIO_CODEC_UNSUPPORTED, 3103, "AudioCodecUnsupported", "Unsupported audio codec")
+    XX(ERROR_AUDIO_CODEC_UNSUPPORTED, 3103, "AudioCodecUnsupported", "Unsupported audio codec")             \
+    XX(ERROR_HLS_CTX_TOO_LONG, 3104, "HlsCtxTooLong", "The hls_ctx is too long")
 
 #define SRS_ERRNO_MAP_HTTP(XX)                                                                                               \
     XX(ERROR_HTTP_PATTERN_EMPTY, 4000, "HttpPatternEmpty", "Failed to handle HTTP request for no pattern")                   \

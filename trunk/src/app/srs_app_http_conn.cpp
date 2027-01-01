@@ -60,6 +60,8 @@ void srs_http_stream_serve_error(ISrsHttpResponseWriter *w, srs_error_t err)
     } else if (code == ERROR_SYSTEM_SECURITY_DENY || code == ERROR_SYSTEM_SECURITY_ALLOW || code == ERROR_SYSTEM_SECURITY) {
         // Refused by the security rules of the vhost, as RTSP answers its DESCRIBE.
         status = SRS_CONSTS_HTTP_Forbidden;
+    } else if (code == ERROR_HLS_CTX_TOO_LONG) {
+        status = SRS_CONSTS_HTTP_BadRequest;
     }
 
     // SRS has always closed the connection on an error, so it still does for an error with no status
