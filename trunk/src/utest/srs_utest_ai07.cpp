@@ -576,7 +576,7 @@ VOID TEST(AppTest2, AacRawAppendAdtsHeaderValidSingleSample)
     EXPECT_EQ((unsigned char)0xFC, (unsigned char)buf[6]); // Buffer fullness + frame count
 
     // Verify sample data is copied correctly
-    for (int i = 0; i < sizeof(sample_data); i++) {
+    for (size_t i = 0; i < sizeof(sample_data); i++) {
         EXPECT_EQ(sample_data[i], buf[7 + i]);
     }
 }

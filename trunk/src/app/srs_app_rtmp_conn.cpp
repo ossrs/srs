@@ -998,8 +998,6 @@ srs_error_t SrsRtmpConn::do_publishing(SrsSharedPtr<SrsRtmpSource> source, SrsPu
 
 srs_error_t SrsRtmpConn::acquire_publish(SrsSharedPtr<SrsRtmpSource> source)
 {
-    srs_error_t err = srs_success;
-
     ISrsRequest *req = info_->req_;
 
     if (!source->can_publish()) {

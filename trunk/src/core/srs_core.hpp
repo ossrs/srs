@@ -47,13 +47,15 @@
 #include <srs_core_performance.hpp>
 
 #define srs_freep(p) \
-    delete p;        \
-    p = NULL;        \
-    (void)0
+    do {             \
+        delete p;    \
+        p = NULL;    \
+    } while (0)
 #define srs_freepa(pa) \
-    delete[] pa;       \
-    pa = NULL;         \
-    (void)0
+    do {               \
+        delete[] pa;   \
+        pa = NULL;     \
+    } while (0)
 
 // State Threads supports only these CPUs, see https://github.com/ossrs/state-threads/issues/22
 #if !defined(__amd64__) && !defined(__x86_64__) && !defined(_M_X64) && !defined(__i386__) && !defined(__arm__) && !defined(__aarch64__) && !defined(__mips__) && !defined(__mips64) && !defined(__loongarch64) && !defined(__riscv)

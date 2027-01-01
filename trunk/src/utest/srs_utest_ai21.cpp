@@ -2007,8 +2007,8 @@ VOID TEST(SrsRtspConsumerTest, EnqueueAndUpdateSourceId)
     // Create a mock RTSP source on heap
     MockRtspSource *mock_source = new MockRtspSource();
 
-    // Create RTSP consumer - use raw pointer to avoid destructor issues with mock
-    SrsRtspConsumer *consumer = new SrsRtspConsumer((SrsRtspSource *)mock_source);
+    // Create RTSP consumer
+    SrsRtspConsumer *consumer = new SrsRtspConsumer(mock_source);
 
     // Test 1: update_source_id() - should set should_update_source_id_ flag
     consumer->update_source_id();
@@ -2044,21 +2044,8 @@ VOID TEST(SrsRtspConsumerTest, EnqueueAndUpdateSourceId)
     // Free the dumped packet (it was removed from queue)
     srs_freep(dumped_pkt);
 
-    // Manual cleanup to avoid calling destructor with invalid mock source cast
-    // Note: The packets in the queue are still owned by the consumer and will be freed
-    // when we manually clean up. We need to free them before freeing the consumer struct.
-    for (int i = 0; i < (int)consumer->queue_.size(); i++) {
-        srs_freep(consumer->queue_[i]);
-    }
-    consumer->queue_.clear();
-
-    // Destroy condition variable
-    srs_cond_destroy(consumer->mw_wait_);
-
-    // Free consumer memory without calling destructor (to avoid mock source issues)
-    free(consumer);
-
-    // Clean up mock source
+    // Clean up consumer and mock source.
+    srs_freep(consumer);
     srs_freep(mock_source);
 }
 
@@ -2071,8 +2058,8 @@ VOID TEST(SrsRtspConsumerTest, DumpPacketAndWait)
     // Create a mock RTSP source on heap
     MockRtspSource *mock_source = new MockRtspSource();
 
-    // Create RTSP consumer - use raw pointer to avoid destructor issues with mock
-    SrsRtspConsumer *consumer = new SrsRtspConsumer((SrsRtspSource *)mock_source);
+    // Create RTSP consumer
+    SrsRtspConsumer *consumer = new SrsRtspConsumer(mock_source);
 
     // Test 1: dump_packet() on empty queue - should return NULL
     SrsRtpPacket *dumped_pkt = NULL;
@@ -2125,19 +2112,8 @@ VOID TEST(SrsRtspConsumerTest, DumpPacketAndWait)
     HELPER_EXPECT_SUCCESS(consumer->dump_packet(&dumped_pkt));
     EXPECT_TRUE(dumped_pkt == NULL);
 
-    // Manual cleanup to avoid calling destructor with invalid mock source cast
-    for (int i = 0; i < (int)consumer->queue_.size(); i++) {
-        srs_freep(consumer->queue_[i]);
-    }
-    consumer->queue_.clear();
-
-    // Destroy condition variable
-    srs_cond_destroy(consumer->mw_wait_);
-
-    // Free consumer memory without calling destructor (to avoid mock source issues)
-    free(consumer);
-
-    // Clean up mock source
+    // Clean up consumer and mock source.
+    srs_freep(consumer);
     srs_freep(mock_source);
 }
 
@@ -2335,12 +2311,9 @@ VOID TEST(SrsRtspConsumerTest, PublisherTimestampsJump_PlayerLosesNothing)
 // properly forwards the event to its registered handler callback
 VOID TEST(SrsRtspConsumerTest, OnStreamChangeWithHandler)
 {
-    // Create a mock RTSP source (cast to SrsRtspSource* for constructor)
+    // Create a mock RTSP source and consumer.
     MockRtspSource *mock_source = new MockRtspSource();
-    SrsRtspSource *source_ptr = (SrsRtspSource *)mock_source;
-
-    // Create RTSP consumer with mock source
-    SrsRtspConsumer *consumer = new SrsRtspConsumer(source_ptr);
+    SrsRtspConsumer *consumer = new SrsRtspConsumer(mock_source);
 
     // Create mock handler to receive stream change events
     MockRtcSourceChangeCallback mock_handler;
@@ -2371,19 +2344,8 @@ VOID TEST(SrsRtspConsumerTest, OnStreamChangeWithHandler)
     EXPECT_EQ(&desc2, mock_handler.last_stream_desc_);
     EXPECT_EQ("another-stream-id", mock_handler.last_stream_desc_->id_);
 
-    // Manual cleanup to avoid calling destructor with invalid mock source cast
-    for (int i = 0; i < (int)consumer->queue_.size(); i++) {
-        srs_freep(consumer->queue_[i]);
-    }
-    consumer->queue_.clear();
-
-    // Destroy condition variable
-    srs_cond_destroy(consumer->mw_wait_);
-
-    // Free consumer memory without calling destructor (to avoid mock source issues)
-    free(consumer);
-
-    // Clean up mock source
+    // Clean up consumer and mock source.
+    srs_freep(consumer);
     srs_freep(mock_source);
 }
 

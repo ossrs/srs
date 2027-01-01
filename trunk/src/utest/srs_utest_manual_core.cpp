@@ -105,6 +105,13 @@ VOID TEST(CoreMacroseTest, Check)
 #endif
 }
 
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wformat-truncation"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-truncation"
+#endif
 VOID TEST(CoreLogger, CheckVsnprintf)
 {
     if (true) {
@@ -136,17 +143,19 @@ VOID TEST(CoreLogger, CheckVsnprintf)
         EXPECT_EQ(4, snprintf(buf, sizeof(buf), "Hell"));
         EXPECT_STREQ("Hell", buf);
 
-        // Test intentional truncation - suppress warning as this is expected behavior
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wformat-truncation"
+        // Test intentional truncation - suppressed above as this is expected behavior.
         EXPECT_EQ(5, snprintf(buf, sizeof(buf), "Hello"));
         EXPECT_STREQ("Hell", buf);
 
         EXPECT_EQ(10, snprintf(buf, sizeof(buf), "HelloWorld"));
         EXPECT_STREQ("Hell", buf);
-#pragma clang diagnostic pop
     }
 }
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 VOID TEST(CoreSmartPtr, SharedPtrTypical)
 {
@@ -437,10 +446,14 @@ VOID TEST(CoreSmartPtr, SharedPtrSelfAssignment)
         int *original_ptr = p.get();
 
         // Test self assignment - suppress warning as this is intentional
+#if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wself-assign-overloaded"
+#endif
         p = p; // Self assignment
+#if defined(__clang__)
 #pragma clang diagnostic pop
+#endif
         EXPECT_EQ(original_ptr, p.get());
         EXPECT_EQ(100, *p);
     }
@@ -620,10 +633,14 @@ VOID TEST(CoreSmartPtr, SharedResourceSelfAssignment)
         MockIntResource *original_ptr = p.get();
 
         // Test self assignment - suppress warning as this is intentional
+#if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wself-assign-overloaded"
+#endif
         p = p; // Self assignment
+#if defined(__clang__)
 #pragma clang diagnostic pop
+#endif
         EXPECT_EQ(original_ptr, p.get());
         EXPECT_EQ(100, p->value_);
     }

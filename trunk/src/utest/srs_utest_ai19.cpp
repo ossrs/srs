@@ -951,8 +951,6 @@ static void mock_queued_sequence_headers(SrsMpegtsQueue *queue, int64_t start, i
 // queued for the closed publish.
 VOID TEST(MpegtsOverUdpTest, ClosedOutputSendsSequenceHeadersAgain)
 {
-    srs_error_t err;
-
     SrsUniquePtr<SrsMpegtsOverUdp> udp_handler(new SrsMpegtsOverUdp());
     udp_handler->assemble();
 
