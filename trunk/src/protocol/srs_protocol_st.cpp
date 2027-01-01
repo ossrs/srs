@@ -10,6 +10,8 @@
 #ifdef SRS_SANITIZER
 #include <sys/resource.h>
 #endif
+
+#include <map>
 using namespace std;
 
 #include <srs_core_autofree.hpp>
@@ -185,8 +187,146 @@ void srs_thread_yield()
 
 _ST_THREAD_CREATE_PFN _pfn_st_thread_create = (_ST_THREAD_CREATE_PFN)st_thread_create;
 
+SRS_GETADDRINFO_PFN _pfn_srs_getaddrinfo = (SRS_GETADDRINFO_PFN)getaddrinfo;
+
+// glibc gives up on a server that does not answer after 2 attempts of 5s.
+srs_utime_t _srs_dns_timeout = 10 * SRS_UTIME_SECONDS;
+
+// A lookup can't be cancelled, so this limits the threads left by a DNS server that does not answer.
+#define SRS_DNS_MAX_LOOKUPS 64
+
+// A lookup of a host in an OS thread, shared by the coroutines that connect to the host. The thread writes
+// the result, then sets done_, and never uses the object after it.
+struct SrsDnsLookup {
+    string host_;
+    SRS_GETADDRINFO_PFN pfn_;
+    int waiters_;
+
+    int r0_;
+    sockaddr_storage addr_;
+    int addrlen_;
+    int done_;
+};
+
+// Never freed, because a lookup may still run when SRS quits.
+static map<string, SrsDnsLookup *> *_srs_dns_lookups = new map<string, SrsDnsLookup *>();
+
+static int srs_dns_getaddrinfo(SRS_GETADDRINFO_PFN pfn, const char *host, int flags, sockaddr_storage *addr, int *addrlen)
+{
+    addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = flags;
+
+    addrinfo *r = NULL;
+    int r0 = pfn(host, NULL, &hints, &r);
+    if (r0 != 0) {
+        return r0;
+    }
+
+    memcpy(addr, r->ai_addr, r->ai_addrlen);
+    *addrlen = (int)r->ai_addrlen;
+    freeaddrinfo(r);
+    return 0;
+}
+
+static void srs_dns_lookup_cycle(void *arg)
+{
+    SrsDnsLookup *lookup = (SrsDnsLookup *)arg;
+    lookup->r0_ = srs_dns_getaddrinfo(lookup->pfn_, lookup->host_.c_str(), 0, &lookup->addr_, &lookup->addrlen_);
+    srs_atomic_store(&lookup->done_, 1);
+}
+
+static void srs_dns_cleanup_lookups()
+{
+    map<string, SrsDnsLookup *>::iterator it;
+    for (it = _srs_dns_lookups->begin(); it != _srs_dns_lookups->end();) {
+        SrsDnsLookup *lookup = it->second;
+        if (lookup->waiters_ > 0 || !srs_atomic_load(&lookup->done_)) {
+            ++it;
+            continue;
+        }
+
+        _srs_dns_lookups->erase(it++);
+        srs_freep(lookup);
+    }
+}
+
+static srs_error_t srs_dns_start_lookup(string host, SrsDnsLookup **plookup)
+{
+    map<string, SrsDnsLookup *>::iterator it = _srs_dns_lookups->find(host);
+    if (it != _srs_dns_lookups->end()) {
+        *plookup = it->second;
+        return srs_success;
+    }
+
+    if (_srs_dns_lookups->size() >= SRS_DNS_MAX_LOOKUPS) {
+        return srs_error_new(ERROR_SYSTEM_IP_INVALID, "too many lookups, max=%d", SRS_DNS_MAX_LOOKUPS);
+    }
+
+    SrsDnsLookup *lookup = new SrsDnsLookup();
+    lookup->host_ = host;
+    lookup->pfn_ = _pfn_srs_getaddrinfo;
+    if (srs_os_thread_start(srs_dns_lookup_cycle, lookup) != 0) {
+        srs_freep(lookup);
+        return srs_error_new(ERROR_SYSTEM_IP_INVALID, "start lookup thread");
+    }
+
+    (*_srs_dns_lookups)[host] = lookup;
+    *plookup = lookup;
+    return srs_success;
+}
+
+// Resolve the host without blocking the other coroutines.
+static srs_error_t srs_dns_resolve_host(string host, sockaddr_storage *addr, int *addrlen)
+{
+    srs_error_t err = srs_success;
+
+    // An IP needs no lookup, so it needs no thread.
+    if (srs_dns_getaddrinfo(_pfn_srs_getaddrinfo, host.c_str(), AI_NUMERICHOST, addr, addrlen) == 0) {
+        return err;
+    }
+
+    srs_dns_cleanup_lookups(); // void
+
+    SrsDnsLookup *lookup = NULL;
+    if ((err = srs_dns_start_lookup(host, &lookup)) != srs_success) {
+        return srs_error_wrap(err, "start lookup");
+    }
+
+    int r0 = 0;
+    srs_utime_t interval = 1 * SRS_UTIME_MILLISECONDS;
+    srs_utime_t deadline = srs_time_now_realtime() + _srs_dns_timeout;
+
+    lookup->waiters_++;
+    while (r0 == 0 && !srs_atomic_load(&lookup->done_) && srs_time_now_realtime() < deadline) {
+        r0 = srs_usleep(interval);
+        interval = srs_min(interval * 2, 20 * SRS_UTIME_MILLISECONDS);
+    }
+    lookup->waiters_--;
+
+    if (r0 != 0) {
+        return srs_error_new(ERROR_SYSTEM_IP_INVALID, "lookup interrupted");
+    }
+
+    if (!srs_atomic_load(&lookup->done_)) {
+        return srs_error_new(ERROR_SYSTEM_IP_INVALID, "lookup timeout %dms", srsu2msi(_srs_dns_timeout));
+    }
+
+    if (lookup->r0_ != 0) {
+        return srs_error_new(ERROR_SYSTEM_IP_INVALID, "get address info, r0=%d", lookup->r0_);
+    }
+
+    *addr = lookup->addr_;
+    *addrlen = lookup->addrlen_;
+    return err;
+}
+
 srs_error_t srs_tcp_connect(string server, int port, srs_utime_t tm, srs_netfd_t *pstfd)
 {
+    srs_error_t err = srs_success;
+
     st_utime_t timeout = ST_UTIME_NO_TIMEOUT;
     if (tm != SRS_UTIME_NO_TIMEOUT) {
         timeout = tm;
@@ -200,27 +340,25 @@ srs_error_t srs_tcp_connect(string server, int port, srs_utime_t tm, srs_netfd_t
         return srs_error_new(ERROR_SYSTEM_PORT_INVALID, "invalid port=%d", port);
     }
 
-    char sport[8];
-    int r0 = snprintf(sport, sizeof(sport), "%d", port);
-    srs_assert(r0 > 0 && r0 < (int)sizeof(sport));
-
-    addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-
-    addrinfo *r_raw = NULL;
-    if (getaddrinfo(server.c_str(), sport, (const addrinfo *)&hints, &r_raw)) {
-        return srs_error_new(ERROR_SYSTEM_IP_INVALID, "get address info");
+    int addrlen = 0;
+    sockaddr_storage addr;
+    memset(&addr, 0, sizeof(addr));
+    if ((err = srs_dns_resolve_host(server, &addr, &addrlen)) != srs_success) {
+        return srs_error_wrap(err, "resolve %s", server.c_str());
     }
-    SrsUniquePtr<addrinfo> r(r_raw, freeaddrinfo);
 
-    int sock = (int)socket(r->ai_family, r->ai_socktype, r->ai_protocol);
+    if (addr.ss_family == AF_INET6) {
+        ((sockaddr_in6 *)&addr)->sin6_port = htons((uint16_t)port);
+    } else {
+        ((sockaddr_in *)&addr)->sin_port = htons((uint16_t)port);
+    }
+
+    int sock = (int)socket(addr.ss_family, SOCK_STREAM, IPPROTO_TCP);
     if (sock == -1) {
         return srs_error_new(ERROR_SOCKET_CREATE, "create socket");
     }
 
-    if (srs_socket_refuse_fast(sock, r->ai_addr) == -1) {
+    if (srs_socket_refuse_fast(sock, (sockaddr *)&addr) == -1) {
         srs_close_socket(sock);
         return srs_error_new(ERROR_SOCKET_CONNECT, "refuse fast for %s:%d", server.c_str(), port);
     }
@@ -232,13 +370,13 @@ srs_error_t srs_tcp_connect(string server, int port, srs_utime_t tm, srs_netfd_t
         return srs_error_new(ERROR_ST_OPEN_SOCKET, "open socket");
     }
 
-    if (st_connect((st_netfd_t)stfd, r->ai_addr, r->ai_addrlen, timeout) == -1) {
+    if (st_connect((st_netfd_t)stfd, (sockaddr *)&addr, addrlen, timeout) == -1) {
         srs_close_stfd(stfd);
         return srs_error_new(ERROR_ST_CONNECT, "connect to %s:%d", server.c_str(), port);
     }
 
     *pstfd = stfd;
-    return srs_success;
+    return err;
 }
 
 srs_error_t do_srs_tcp_listen(int fd, addrinfo *r, srs_netfd_t *pfd)

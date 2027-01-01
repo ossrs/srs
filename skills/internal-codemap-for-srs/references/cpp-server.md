@@ -15,7 +15,7 @@ The C++ media server (`trunk/src/`) serves as the origin server; the edge is the
 - `core_autofree` — SrsUniquePtr smart pointer (RAII)
 - `core_deprecated` — Deprecated SrsAutoFree, kept for compat
 - `core_performance` — Performance tuning constants (merge-read, etc.)
-- `core_platform` — Platform shims, the one place where Linux, macOS and Windows differ: the per-OS headers, `srs_socket_t`, `srs_off_t`, and `srs_`-prefixed calls for sockets, file IO, time, random, interfaces, uname, resource usage, the pid file lock, signals and the self-pipe, and child processes (`srs_process_spawn`, `srs_kill`, `srs_waitpid`). Each is the POSIX call on Unix and Win32 code under `_WIN32`; also the 32/64-bit and `PRId64` checks
+- `core_platform` — Platform shims, the one place where Linux, macOS and Windows differ: the per-OS headers, `srs_socket_t`, `srs_off_t`, and `srs_`-prefixed calls for sockets, file IO, time, random, interfaces, uname, resource usage, the pid file lock, signals and the self-pipe, OS threads, and child processes (`srs_process_spawn`, `srs_kill`, `srs_waitpid`). Each is the POSIX call on Unix and Win32 code under `_WIN32`; also the 32/64-bit and `PRId64` checks
 - `core_time` — Time types and conversions (srs_utime_t, ms/us)
 
 `kernel/` — Low-level building blocks, no network, no protocol logic:
@@ -87,7 +87,7 @@ Media:
 
 Infrastructure:
 - `protocol_io` — Protocol-level I/O interfaces (ISrsProtocolReader/Writer)
-- `protocol_st` — ST initialization, socket helpers, TCP/UDP wrappers
+- `protocol_st` — ST initialization, socket helpers, TCP/UDP wrappers, and the DNS lookup in an OS thread that `srs_tcp_connect` uses
 - `protocol_stream` — SrsFastStream: merge-read buffered stream
 - `protocol_conn` — Base connection interface (ISrsConnection)
 - `protocol_log` — Thread context for logging (SrsThreadContext)

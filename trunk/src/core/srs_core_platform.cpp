@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 #else
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -1107,6 +1108,46 @@ static BOOL WINAPI srs_console_ctrl(DWORD type)
     return TRUE;
 }
 
+struct SrsOsThreadStart {
+    void (*pfn_)(void *arg);
+    void *arg_;
+};
+
+static unsigned __stdcall srs_os_thread_cycle(void *arg)
+{
+    SrsOsThreadStart start = *(SrsOsThreadStart *)arg;
+    delete (SrsOsThreadStart *)arg;
+
+    start.pfn_(start.arg_);
+    return 0;
+}
+
+int srs_os_thread_start(void (*pfn)(void *arg), void *arg)
+{
+    SrsOsThreadStart *start = new SrsOsThreadStart();
+    start->pfn_ = pfn;
+    start->arg_ = arg;
+
+    uintptr_t trd = ::_beginthreadex(NULL, 0, srs_os_thread_cycle, start, 0, NULL);
+    if (!trd) {
+        delete start;
+        return -1;
+    }
+
+    ::CloseHandle((HANDLE)trd);
+    return 0;
+}
+
+void srs_atomic_store(int *flag, int value)
+{
+    ::InterlockedExchange((volatile LONG *)flag, value);
+}
+
+int srs_atomic_load(int *flag)
+{
+    return ::InterlockedCompareExchange((volatile LONG *)flag, 0, 0);
+}
+
 int srs_signal_install(int signo, void (*handler)(int))
 {
     if (signo == SIGINT) {
@@ -1497,6 +1538,48 @@ ssize_t srs_self_pipe_write(int fd, const void *buf, size_t count)
 int srs_self_pipe_close(int fd)
 {
     return ::close(fd);
+}
+
+struct SrsOsThreadStart {
+    void (*pfn_)(void *arg);
+    void *arg_;
+};
+
+static void *srs_os_thread_cycle(void *arg)
+{
+    SrsOsThreadStart start = *(SrsOsThreadStart *)arg;
+    delete (SrsOsThreadStart *)arg;
+
+    start.pfn_(start.arg_);
+    return NULL;
+}
+
+int srs_os_thread_start(void (*pfn)(void *arg), void *arg)
+{
+    SrsOsThreadStart *start = new SrsOsThreadStart();
+    start->pfn_ = pfn;
+    start->arg_ = arg;
+
+    pthread_t trd;
+    int r0 = ::pthread_create(&trd, NULL, srs_os_thread_cycle, start);
+    if (r0 != 0) {
+        delete start;
+        errno = r0;
+        return -1;
+    }
+
+    ::pthread_detach(trd);
+    return 0;
+}
+
+void srs_atomic_store(int *flag, int value)
+{
+    __atomic_store_n(flag, value, __ATOMIC_RELEASE);
+}
+
+int srs_atomic_load(int *flag)
+{
+    return __atomic_load_n(flag, __ATOMIC_ACQUIRE);
 }
 
 int srs_signal_install(int signo, void (*handler)(int))

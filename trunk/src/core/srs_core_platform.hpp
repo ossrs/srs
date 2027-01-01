@@ -259,6 +259,17 @@ extern int srs_redirect_output(const char *file, int to_fd);
 #endif
 
 ///////////////////////////////////////////////////////////
+// 3. Calls: threads
+///////////////////////////////////////////////////////////
+
+// Run the function in a detached OS thread, for a system call that blocks. It must not use ST, the log or
+// srs_error_t, which belong to the main thread.
+extern int srs_os_thread_start(void (*pfn)(void *arg), void *arg);
+// Publish data to another OS thread, which loads the flag before it reads the data.
+extern void srs_atomic_store(int *flag, int value);
+extern int srs_atomic_load(int *flag);
+
+///////////////////////////////////////////////////////////
 // 3. Calls: signals
 ///////////////////////////////////////////////////////////
 
