@@ -249,6 +249,17 @@ func TestHls_Sessions(t *testing.T) {
 		c.Check(!pl.Master && len(pl.Segments) > 0, "playlist %+v, want the media playlist", pl)
 	})
 
+	check.Case(t, "ChosenCtxTooLong", check.Normal, func(c *check.C) {
+		name, u := publish(c)
+		before := len(hlsPlays(srs, name))
+		for range 2 {
+			res, body := httpGet(c, httpClient, u+"?hls_ctx="+strings.Repeat("init.mp4", 500))
+			c.CheckEqual(res.StatusCode, 400, "status of an hls_ctx of 4000 characters")
+			c.Check(!strings.Contains(string(body), "#EXTM3U"), "body %.100q, want no playlist", body)
+		}
+		c.CheckEqual(len(hlsPlays(srs, name))-before, 0, "on_play of a refused hls_ctx")
+	})
+
 	// Each session is an hls-play client of its stream in the HTTP API, by
 	// its hls_ctx.
 	check.Case(t, "ClientPerSession", check.Normal, func(c *check.C) {

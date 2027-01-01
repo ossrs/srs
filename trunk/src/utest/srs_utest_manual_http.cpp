@@ -1993,6 +1993,31 @@ VOID TEST(ProtocolHTTPTest, VodStreamHandlers)
         HELPER_ASSERT_SUCCESS(h.serve_http(&w2, &r));
         __MOCK_HTTP_EXPECT_STREQ(200, "init.mp4?hls_ctx=123456", w2);
     }
+
+    // fmp4 playlist containing both init.mp4 and .m4s with hls_ctx test
+    if (true) {
+        SrsHttpMuxEntry e;
+        e.pattern = "/";
+
+        string m3u8 = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:5.000,\nlivestream-13.m4s\n";
+        string expected = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI=\"init.mp4?hls_ctx=123456\"\n#EXTINF:5.000,\nlivestream-13.m4s?hls_ctx=123456\n";
+
+        SrsVodStream h("/tmp");
+        h.set_fs_factory(new MockFileReaderFactory(m3u8));
+        h.set_path(new MockSrsPathAlwaysExists());
+        h.entry_ = &e;
+
+        MockResponseWriter w;
+        SrsHttpMessage r(NULL, NULL);
+        HELPER_ASSERT_SUCCESS(r.set_url("/index.m3u8?hls_ctx=123456", false));
+
+        HELPER_ASSERT_SUCCESS(h.serve_http(&w, &r));
+        __MOCK_HTTP_EXPECT_STREQ4(200, "/index.m3u8?hls_ctx=123456\n", w);
+
+        MockResponseWriter w2;
+        HELPER_ASSERT_SUCCESS(h.serve_http(&w2, &r));
+        __MOCK_HTTP_EXPECT_STREQ(200, expected.c_str(), w2);
+    }
 }
 
 VOID TEST(ProtocolHTTPTest, BasicHandlers)

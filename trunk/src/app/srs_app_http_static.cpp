@@ -8,6 +8,7 @@
 
 #include <fcntl.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -39,6 +40,53 @@ using namespace std;
 #include <srs_protocol_utility.hpp>
 
 #define SRS_CONTEXT_IN_HLS "hls_ctx"
+#define SRS_HLS_CTX_MAX_LENGTH 64
+
+static string srs_hls_url_with_ctx(const string &url, const string &ctx)
+{
+    string param = string(SRS_CONTEXT_IN_HLS) + "=" + ctx;
+
+    size_t pos = url.find("?");
+    if (pos == string::npos) {
+        return url + "?" + param;
+    }
+
+    return url.substr(0, pos) + "?" + param + "&" + url.substr(pos + 1);
+}
+
+static string srs_hls_playlist_with_ctx(const string &content, const string &ctx)
+{
+    vector<string> lines = srs_strings_split(content, "\n");
+
+    for (int i = 0; i < (int)lines.size(); i++) {
+        string line = lines.at(i);
+
+        size_t begin = 0;
+        size_t end = line.find_last_not_of(" \t\r") + 1;
+        if (srs_strings_starts_with(line, "#")) {
+            begin = line.find("URI=\"");
+            if (begin == string::npos) {
+                continue;
+            }
+
+            begin += strlen("URI=\"");
+            end = line.find("\"", begin);
+            if (end == string::npos) {
+                continue;
+            }
+        }
+
+        string url = line.substr(begin, end - begin);
+        string path = url.substr(0, url.find("?"));
+        if (!srs_strings_ends_with(path, ".ts", ".m4s", "init.mp4")) {
+            continue;
+        }
+
+        lines[i] = line.substr(0, begin) + srs_hls_url_with_ctx(url, ctx) + line.substr(end);
+    }
+
+    return srs_strings_join(lines, "\n");
+}
 
 SrsHlsVirtualConn::SrsHlsVirtualConn()
 {
@@ -113,6 +161,12 @@ srs_error_t SrsHlsStream::serve_m3u8_ctx(ISrsHttpResponseWriter *w, ISrsHttpMess
     // and the API name the stream of an HLS session as they do for every other player.
 
     *served = true;
+
+    if (ctx.length() > SRS_HLS_CTX_MAX_LENGTH) {
+        err = srs_error_new(ERROR_HLS_CTX_TOO_LONG, "hls_ctx length=%d, max=%d", (int)ctx.length(), SRS_HLS_CTX_MAX_LENGTH);
+        srs_http_stream_serve_error(w, err);
+        return err;
+    }
 
     // A ctx names the session of one stream. The ctx of a session of another stream starts a new session
     // of this stream with a new ctx, as a request with no ctx does, so the security check and on_play of
@@ -265,44 +319,7 @@ srs_error_t SrsHlsStream::serve_exists_session(ISrsHttpResponseWriter *w, ISrsHt
         return srs_error_wrap(err, "read %s", fullpath.c_str());
     }
 
-    static string QUERY_PREFIX = string(".ts?") + string(SRS_CONTEXT_IN_HLS) + string("=");
-    static string M4S_QUERY_PREFIX = string(".m4s?") + string(SRS_CONTEXT_IN_HLS) + string("=");
-    static string INIT_MP4_QUERY_PREFIX = string("init.mp4?") + string(SRS_CONTEXT_IN_HLS) + string("=");
-
-    if (content.find(".ts") != string::npos) {
-        string ctx = r->query_get(SRS_CONTEXT_IN_HLS);
-        string query = QUERY_PREFIX + ctx;
-
-        size_t pos_query = content.find(".ts?");
-        if (pos_query != string::npos) {
-            query += "&";
-            content = srs_strings_replace(content, ".ts?", query);
-        } else {
-            content = srs_strings_replace(content, ".ts", query);
-        }
-    } else if (content.find(".m4s") != string::npos) {
-        string ctx = r->query_get(SRS_CONTEXT_IN_HLS);
-        string query = M4S_QUERY_PREFIX + ctx;
-
-        size_t pos_query = content.find(".m4s?");
-        if (pos_query != string::npos) {
-            query += "&";
-            content = srs_strings_replace(content, ".m4s?", query);
-        } else {
-            content = srs_strings_replace(content, ".m4s", query);
-        }
-    } else if (content.find("init.mp4") != string::npos) {
-        string ctx = r->query_get(SRS_CONTEXT_IN_HLS);
-        string query = INIT_MP4_QUERY_PREFIX + ctx;
-
-        size_t pos_query = content.find("init.mp4?");
-        if (pos_query != string::npos) {
-            query += "&";
-            content = srs_strings_replace(content, "init.mp4?", query);
-        } else {
-            content = srs_strings_replace(content, "init.mp4", query);
-        }
-    }
+    content = srs_hls_playlist_with_ctx(content, r->query_get(SRS_CONTEXT_IN_HLS));
 
     w->header()->set_content_type("application/vnd.apple.mpegurl");
     w->header()->set_content_length(content.length());

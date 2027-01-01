@@ -3910,6 +3910,121 @@ VOID TEST(AppHttpStaticTest, HlsPlaylistWithSegmentQuery_SessionIdBeforeQuery)
     EXPECT_NE(movie, show);
 }
 
+static srs_error_t static_utest_hls_play(string m3u8, string ctx, string &media)
+{
+    srs_error_t err = srs_success;
+
+    StaticUtestVod vod;
+    if ((err = vod.initialize("hls { enabled on; }")) != srs_success) {
+        return srs_error_wrap(err, "initialize");
+    }
+    vod.write("/live/livestream.m3u8", m3u8);
+
+    string url = "/live/livestream.m3u8?hls_ctx=" + ctx;
+    MockBufferIO master_io;
+    if ((err = vod.get(url, &master_io)) != srs_success) {
+        return srs_error_wrap(err, "master");
+    }
+
+    MockBufferIO media_io;
+    if ((err = vod.get(url, &media_io)) != srs_success) {
+        return srs_error_wrap(err, "media");
+    }
+
+    media = http_api_utest_body(media_io);
+    return err;
+}
+
+VOID TEST(AppHttpStaticTest, HlsPlaylist_EachMediaUrlCarriesSessionIdOnce)
+{
+    srs_error_t err;
+
+    struct {
+        string m3u8;
+        string expect;
+    } cases[] = {
+        {"#EXTM3U\n#EXT-X-MAP:URI=\"cam/init.mp4\"\n#EXTINF:2.000, no desc\ncam-0.m4s\n",
+         "#EXTM3U\n#EXT-X-MAP:URI=\"cam/init.mp4?hls_ctx=s1\"\n#EXTINF:2.000, no desc\ncam-0.m4s?hls_ctx=s1\n"},
+        {"#EXT-X-MAP:URI=\"cam-init.mp4\"\ncam-0.m4s\ncam-1.m4s\n",
+         "#EXT-X-MAP:URI=\"cam-init.mp4?hls_ctx=s1\"\ncam-0.m4s?hls_ctx=s1\ncam-1.m4s?hls_ctx=s1\n"},
+
+        {"#EXT-X-MAP:URI=\"init.mp4?v=2\",BYTERANGE=\"718@0\"\ncam-0.m4s?v=2\ncam-1.m4s\n",
+         "#EXT-X-MAP:URI=\"init.mp4?hls_ctx=s1&v=2\",BYTERANGE=\"718@0\"\ncam-0.m4s?hls_ctx=s1&v=2\ncam-1.m4s?hls_ctx=s1\n"},
+
+        {"#EXT-X-MAP:URI=\"cam-init.mp4-hd/init.mp4\"\ncam-init.mp4-hd-0.m4s\n",
+         "#EXT-X-MAP:URI=\"cam-init.mp4-hd/init.mp4?hls_ctx=s1\"\ncam-init.mp4-hd-0.m4s?hls_ctx=s1\n"},
+        {"#EXT-X-MAP:URI=\"http://cdn.tsmedia.com/cam.m4s1/init.mp4\"\nhttp://cdn.tsmedia.com/cam.m4s1-0.m4s\n",
+         "#EXT-X-MAP:URI=\"http://cdn.tsmedia.com/cam.m4s1/init.mp4?hls_ctx=s1\"\nhttp://cdn.tsmedia.com/cam.m4s1-0.m4s?hls_ctx=s1\n"},
+        {"#EXTM3U\ncam.ts1-0.ts\n", "#EXTM3U\ncam.ts1-0.ts?hls_ctx=s1\n"},
+
+        {"#EXT-X-KEY:METHOD=AES-128,URI=\"cam-0.key\",IV=0x01\r\ncam-0.ts\r\ncam-1.ts",
+         "#EXT-X-KEY:METHOD=AES-128,URI=\"cam-0.key\",IV=0x01\r\ncam-0.ts?hls_ctx=s1\r\ncam-1.ts?hls_ctx=s1"},
+
+        {"#EXT-X-MAP:URI=\"data:video/mp4;base64,AAAA\"\ncam-0.m4s\n", "#EXT-X-MAP:URI=\"data:video/mp4;base64,AAAA\"\ncam-0.m4s?hls_ctx=s1\n"},
+        {"#EXT-X-MAP:URI=\"http://cdn/h.mp4?sign=1\"\nhttp://cdn/0.mp4?sign=2\n", "#EXT-X-MAP:URI=\"http://cdn/h.mp4?sign=1\"\nhttp://cdn/0.mp4?sign=2\n"},
+
+        {"", ""},
+        {"#EXTM3U\n\n#EXT-X-MAP:URI=\"\"\n#EXT-X-MAP:URI=\"init.mp4\n#EXT-X-MAP:BYTERANGE=\"1@0\"\nlow.m3u8\n",
+         "#EXTM3U\n\n#EXT-X-MAP:URI=\"\"\n#EXT-X-MAP:URI=\"init.mp4\n#EXT-X-MAP:BYTERANGE=\"1@0\"\nlow.m3u8\n"},
+    };
+
+    for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++) {
+        string m3u8 = cases[i].m3u8;
+        string expect = cases[i].expect;
+
+        string media;
+        HELPER_ASSERT_SUCCESS(static_utest_hls_play(m3u8, "s1", media));
+        EXPECT_STREQ(expect.c_str(), media.c_str()) << i;
+    }
+}
+
+VOID TEST(AppHttpStaticTest, HlsChosenSessionIdLikeMediaName_WrittenAsIs)
+{
+    srs_error_t err;
+
+    string names[] = {"init.mp4", ".m4s", ".ts"};
+    for (int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) {
+        string ctx;
+        while (ctx.length() + names[i].length() <= 64) {
+            ctx += names[i];
+        }
+
+        string media;
+        HELPER_ASSERT_SUCCESS(static_utest_hls_play("#EXT-X-MAP:URI=\"cam/init.mp4\"\ncam-0.m4s\ncam-1.ts\n", ctx, media));
+        EXPECT_STREQ(("#EXT-X-MAP:URI=\"cam/init.mp4?hls_ctx=" + ctx + "\"\ncam-0.m4s?hls_ctx=" + ctx + "\ncam-1.ts?hls_ctx=" + ctx + "\n").c_str(), media.c_str());
+    }
+}
+
+VOID TEST(AppHttpStaticTest, HlsChosenSessionIdTooLong_BadRequest)
+{
+    srs_error_t err;
+
+    StaticUtestVod vod;
+    HELPER_ASSERT_SUCCESS(vod.initialize("hls { enabled on; }"));
+    vod.write("/live/livestream.m3u8", static_utest_m3u8);
+
+    string too_long(65, 'a');
+    for (int i = 0; i < 2; i++) {
+        MockBufferIO io;
+        err = vod.get("/live/livestream.m3u8?hls_ctx=" + too_long, &io);
+        EXPECT_EQ(ERROR_HLS_CTX_TOO_LONG, srs_error_code(err));
+        srs_freep(err);
+
+        string reply(io.out_buffer.bytes(), io.out_buffer.length());
+        EXPECT_EQ(0, (int)reply.find("HTTP/1.1 400 ")) << reply;
+        EXPECT_STREQ("3104: HlsCtxTooLong", http_api_utest_body(io).c_str());
+
+        EXPECT_TRUE(vod.stream_->hls_.map_ctx_info_.empty());
+        EXPECT_TRUE(vod.api_.stat_.clients_.empty());
+    }
+
+    string longest(64, 'a');
+    MockBufferIO master;
+    HELPER_ASSERT_SUCCESS(vod.get("/live/livestream.m3u8?hls_ctx=" + longest, &master));
+    EXPECT_STREQ(longest.c_str(), static_utest_ctx(http_api_utest_body(master)).c_str());
+    EXPECT_TRUE(vod.session(longest) != NULL);
+}
+
 // A player seeks in an FLV recording that has no audio or video tag, such as a DVR file of a publish that sent only
 // metadata: there is no sequence header to send first, so the request fails at the tags and nothing is sent.
 VOID TEST(AppHttpStaticTest, FlvWithoutMediaSeeked_NothingServed)

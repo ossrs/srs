@@ -166,6 +166,7 @@ func TestHls_Fmp4(t *testing.T) {
 			if c.Check(s.Map != nil, "segment %v has no #EXT-X-MAP", i) {
 				u, _ := url.Parse(s.Map.URI)
 				c.CheckEqual(u.Path, "/"+stream+"-init.mp4", "init path")
+				c.CheckEqual(u.Query().Get("hls_ctx"), ctx, "init hls_ctx")
 			}
 		}
 		checkDurations(c, pl, fmp4Segment-100*time.Millisecond, fmp4Segment+100*time.Millisecond)

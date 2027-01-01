@@ -7,6 +7,7 @@ The changelog for SRS.
 <a name="v8-changes"></a>
 
 ## SRS 8.0 Changelog
+* v8.0, 2027-01-01, Merge [#4856](https://github.com/ossrs/srs/pull/4856): HLS: Fix fMP4 init file not counted. v8.0.99 (#4856)
 * v8.0, 2026-12-30, Merge [#4860](https://github.com/ossrs/srs/pull/4860): DVR: Fix early cuts by sequence headers. v8.0.98 (#4860)
 * v8.0, 2026-12-30, Merge [#4847](https://github.com/ossrs/srs/pull/4847): Forward: Retry when publish is refused. v8.0.97 (#4847)
 * v8.0, 2026-12-28, Merge [#4855](https://github.com/ossrs/srs/pull/4855): RTC: Run the session in an executor. v8.0.96 (#4855)
