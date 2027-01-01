@@ -249,6 +249,16 @@ func TestHls_Sessions(t *testing.T) {
 		c.Check(!pl.Master && len(pl.Segments) > 0, "playlist %+v, want the media playlist", pl)
 	})
 
+	check.Case(t, "ChosenCtxTooLong", check.Normal, func(c *check.C) {
+		_, u := publish(c)
+		long := strings.Repeat("init.mp4", 500)
+		master := sessionMaster(c, u+"?hls_ctx="+long)
+		ctx := query(c, master.Variants[0].URI).Get("hls_ctx")
+		c.Check(ctx != "" && len(ctx) <= 64, "hls_ctx of %v characters, want a new one", len(ctx))
+		pl := fetchPlaylist(c, u+"?hls_ctx="+ctx)
+		c.Check(!pl.Master && len(pl.Segments) > 0, "playlist %+v, want the media playlist", pl)
+	})
+
 	// Each session is an hls-play client of its stream in the HTTP API, by
 	// its hls_ctx.
 	check.Case(t, "ClientPerSession", check.Normal, func(c *check.C) {
