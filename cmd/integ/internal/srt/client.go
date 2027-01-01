@@ -50,6 +50,29 @@ func ClientNamed(name string) (Client, error) {
 	return nil, fmt.Errorf("no SRT client %q, only %v", name, strings.Join(names, ", "))
 }
 
+// A GroupMode is how a socket group sends over its links, by libsrt's names.
+type GroupMode string
+
+const (
+	// GroupBroadcast sends each packet over every link; the receiver drops
+	// the copies.
+	GroupBroadcast GroupMode = "broadcast"
+	// GroupBackup sends over one link at a time, and moves to another when it
+	// fails.
+	GroupBackup GroupMode = "backup"
+)
+
+// A GroupClient is a Client that also calls as a socket group, bonding: one
+// connection over several links, one to each address of links, which goes on
+// while any link works.
+type GroupClient interface {
+	Client
+	DialGroup(ctx context.Context, mode GroupMode, links []string, opts Options) (*Conn, error)
+}
+
+// GroupClients are the clients that call as a socket group.
+func GroupClients() []GroupClient { return []GroupClient{zsiecClient{}, libsrtClient{}} }
+
 // A link is one library's connection: Read and Write move one message, and
 // Close ends a Read that waits.
 type link interface {
