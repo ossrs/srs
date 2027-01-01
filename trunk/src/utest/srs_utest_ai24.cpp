@@ -537,8 +537,12 @@ void encode_aac_adts_frames(int n, std::vector<std::string> &frames)
     AVCodecContext *enc = avcodec_alloc_context3(codec);
     ASSERT_TRUE(enc != NULL);
     enc->sample_rate = 44100;
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    av_channel_layout_default(&enc->ch_layout, 2);
+#else
     enc->channels = 2;
     enc->channel_layout = av_get_default_channel_layout(2);
+#endif
     enc->sample_fmt = AV_SAMPLE_FMT_FLTP;
     enc->bit_rate = 64000;
     enc->time_base.num = 1;
@@ -548,7 +552,11 @@ void encode_aac_adts_frames(int n, std::vector<std::string> &frames)
     AVFrame *frame = av_frame_alloc();
     frame->format = enc->sample_fmt;
     frame->nb_samples = enc->frame_size;
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    ASSERT_GE(av_channel_layout_copy(&frame->ch_layout, &enc->ch_layout), 0);
+#else
     frame->channel_layout = enc->channel_layout;
+#endif
     ASSERT_GE(av_frame_get_buffer(frame, 0), 0);
     AVPacket *pkt = av_packet_alloc();
 

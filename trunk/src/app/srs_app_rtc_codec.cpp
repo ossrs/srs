@@ -6,6 +6,8 @@
 
 #include <srs_app_rtc_codec.hpp>
 
+#include <string.h>
+
 #include <srs_kernel_codec.hpp>
 #include <srs_kernel_error.hpp>
 #include <srs_kernel_log.hpp>
@@ -111,7 +113,11 @@ SrsAudioTranscoder::SrsAudioTranscoder()
     enc_frame_ = NULL;
     enc_packet_ = NULL;
     swr_ = NULL;
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    memset(&swr_in_layout_, 0, sizeof(swr_in_layout_));
+#else
     swr_in_layout_ = 0;
+#endif
     swr_in_format_ = 0;
     swr_in_rate_ = 0;
     swr_data_ = NULL;
@@ -137,6 +143,9 @@ SrsAudioTranscoder::~SrsAudioTranscoder()
     if (swr_) {
         swr_free(&swr_);
     }
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    av_channel_layout_uninit(&swr_in_layout_);
+#endif
 
     free_swr_samples();
 
@@ -230,7 +239,13 @@ srs_error_t SrsAudioTranscoder::init_dec(SrsAudioCodecId src_codec)
         return srs_error_new(ERROR_RTC_RTP_MUXER, "Could not open codec");
     }
 
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    if (dec_->ch_layout.nb_channels <= 0) {
+        av_channel_layout_default(&dec_->ch_layout, 2);
+    }
+#else
     dec_->channel_layout = av_get_default_channel_layout(dec_->channels);
+#endif
 
     dec_frame_ = av_frame_alloc();
     if (!dec_frame_) {
@@ -259,10 +274,25 @@ srs_error_t SrsAudioTranscoder::init_enc(SrsAudioCodecId dst_codec, int dst_chan
     }
 
     enc_->sample_rate = dst_samplerate;
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    av_channel_layout_default(&enc_->ch_layout, dst_channels);
+#else
     enc_->channels = dst_channels;
     enc_->channel_layout = av_get_default_channel_layout(dst_channels);
+#endif
     enc_->bit_rate = dst_bit_rate;
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+    const void *supported_sample_fmts = NULL;
+    int nb_supported_sample_fmts = 0;
+    if (avcodec_get_supported_config(enc_, codec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0,
+                                     &supported_sample_fmts, &nb_supported_sample_fmts) < 0 ||
+        !supported_sample_fmts || nb_supported_sample_fmts <= 0) {
+        return srs_error_new(ERROR_RTC_RTP_MUXER, "Could not get supported sample format");
+    }
+    enc_->sample_fmt = ((const enum AVSampleFormat *)supported_sample_fmts)[0];
+#else
     enc_->sample_fmt = codec->sample_fmts[0];
+#endif
     enc_->time_base.num = 1;
     enc_->time_base.den = dst_samplerate;
     if (dst_codec == SrsAudioCodecIdOpus) {
@@ -288,7 +318,13 @@ srs_error_t SrsAudioTranscoder::init_enc(SrsAudioCodecId dst_codec, int dst_chan
     }
     enc_frame_->format = enc_->sample_fmt;
     enc_frame_->nb_samples = enc_->frame_size;
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    if (av_channel_layout_copy(&enc_frame_->ch_layout, &enc_->ch_layout) < 0) {
+        return srs_error_new(ERROR_RTC_RTP_MUXER, "Could not copy channel layout");
+    }
+#else
     enc_frame_->channel_layout = enc_->channel_layout;
+#endif
 
     if (av_frame_get_buffer(enc_frame_, 0) < 0) {
         return srs_error_new(ERROR_RTC_RTP_MUXER, "Could not get audio frame buffer");
@@ -305,6 +341,29 @@ srs_error_t SrsAudioTranscoder::init_enc(SrsAudioCodecId dst_codec, int dst_chan
 
 srs_error_t SrsAudioTranscoder::init_swr(AVFrame *frame)
 {
+    int error;
+    char err_buf[AV_ERROR_MAX_STRING_SIZE] = {0};
+
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    av_channel_layout_uninit(&swr_in_layout_);
+    if (frame->ch_layout.nb_channels > 0) {
+        if ((error = av_channel_layout_copy(&swr_in_layout_, &frame->ch_layout)) < 0) {
+            return srs_error_new(ERROR_RTC_RTP_MUXER, "copy swr in layout(%d:%s)", error,
+                                 av_make_error_string(err_buf, AV_ERROR_MAX_STRING_SIZE, error));
+        }
+    } else {
+        av_channel_layout_default(&swr_in_layout_, 2);
+    }
+    swr_in_format_ = frame->format;
+    swr_in_rate_ = frame->sample_rate;
+
+    error = swr_alloc_set_opts2(&swr_, &enc_->ch_layout, enc_->sample_fmt, enc_->sample_rate,
+                                &swr_in_layout_, (AVSampleFormat)swr_in_format_, swr_in_rate_, 0, NULL);
+    if (error < 0 || !swr_) {
+        return srs_error_new(ERROR_RTC_RTP_MUXER, "alloc swr(%d:%s)", error,
+                             av_make_error_string(err_buf, AV_ERROR_MAX_STRING_SIZE, error));
+    }
+#else
     swr_in_layout_ = frame->channel_layout ? frame->channel_layout : av_get_default_channel_layout(frame->channels);
     swr_in_format_ = frame->format;
     swr_in_rate_ = frame->sample_rate;
@@ -314,21 +373,25 @@ srs_error_t SrsAudioTranscoder::init_swr(AVFrame *frame)
     if (!swr_) {
         return srs_error_new(ERROR_RTC_RTP_MUXER, "alloc swr");
     }
+#endif
 
-    int error;
-    char err_buf[AV_ERROR_MAX_STRING_SIZE] = {0};
     if ((error = swr_init(swr_)) < 0) {
         return srs_error_new(ERROR_RTC_RTP_MUXER, "open swr(%d:%s)", error,
                              av_make_error_string(err_buf, AV_ERROR_MAX_STRING_SIZE, error));
     }
 
     // For interleaved formats, only the first channel pointer is used.
-    if (!(swr_data_ = (uint8_t **)calloc(enc_->channels, sizeof(*swr_data_)))) {
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    int channels = enc_->ch_layout.nb_channels;
+#else
+    int channels = enc_->channels;
+#endif
+    if (!(swr_data_ = (uint8_t **)calloc(channels, sizeof(*swr_data_)))) {
         return srs_error_new(ERROR_RTC_RTP_MUXER, "alloc swr buffer");
     }
 
     // FFmpeg puts all channels in one block at swr_data_[0], so freeing it frees them all.
-    if ((error = av_samples_alloc(swr_data_, NULL, enc_->channels, enc_->frame_size, enc_->sample_fmt, 0)) < 0) {
+    if ((error = av_samples_alloc(swr_data_, NULL, channels, enc_->frame_size, enc_->sample_fmt, 0)) < 0) {
         return srs_error_new(ERROR_RTC_RTP_MUXER, "alloc swr buffer(%d:%s)", error,
                              av_make_error_string(err_buf, AV_ERROR_MAX_STRING_SIZE, error));
     }
@@ -338,7 +401,12 @@ srs_error_t SrsAudioTranscoder::init_swr(AVFrame *frame)
 
 srs_error_t SrsAudioTranscoder::init_fifo()
 {
-    if (!(fifo_ = av_audio_fifo_alloc(enc_->sample_fmt, enc_->channels, 1))) {
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+    int channels = enc_->ch_layout.nb_channels;
+#else
+    int channels = enc_->channels;
+#endif
+    if (!(fifo_ = av_audio_fifo_alloc(enc_->sample_fmt, channels, 1))) {
         return srs_error_new(ERROR_RTC_RTP_MUXER, "Could not allocate FIFO");
     }
     return srs_success;
@@ -375,8 +443,16 @@ srs_error_t SrsAudioTranscoder::decode_and_resample(SrsParsedAudioPacket *pkt)
 
         // The decoded audio may change, such as AAC from stereo to mono, so rebuild the resampler for it, which
         // otherwise reads a channel the frame does not have.
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+        bool layout_changed = false;
+        if (swr_) {
+            layout_changed = av_channel_layout_compare(&dec_frame_->ch_layout, &swr_in_layout_) != 0;
+        }
+        if (swr_ && (layout_changed || dec_frame_->format != swr_in_format_ || dec_frame_->sample_rate != swr_in_rate_)) {
+#else
         uint64_t layout = dec_frame_->channel_layout ? dec_frame_->channel_layout : av_get_default_channel_layout(dec_frame_->channels);
         if (swr_ && (layout != swr_in_layout_ || dec_frame_->format != swr_in_format_ || dec_frame_->sample_rate != swr_in_rate_)) {
+#endif
             swr_free(&swr_);
             free_swr_samples();
         }
@@ -441,9 +517,13 @@ srs_error_t SrsAudioTranscoder::encode(std::vector<SrsParsedAudioPacket *> &pkts
                                  av_make_error_string(err_buf, AV_ERROR_MAX_STRING_SIZE, error));
         }
 
+#if LIBAVCODEC_VERSION_MAJOR >= 61
+        av_packet_unref(enc_packet_);
+#else
         av_init_packet(enc_packet_);
         enc_packet_->data = NULL;
         enc_packet_->size = 0;
+#endif
         // One frame may give any number of packets.
         while (error >= 0) {
             error = avcodec_receive_packet(enc_, enc_packet_);
