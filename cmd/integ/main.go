@@ -20,6 +20,7 @@ Commands:
   publish <file> <url>   Publish a media file in real time.
   prepare [flags]        Make the test media from doc/source.flv; -h for its flags.
   test [flags] [-- args] Run the cases with go test, and the ones that failed again; -h for its flags.
+  measure [flags] <url>  Time WebRTC setup with and without SPED; -h for its flags.
   help                   Print this help.
 `
 
@@ -45,6 +46,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return prepare(rest, stdout, stderr)
 	case "test":
 		return testCases(rest, stdout, stderr, runGoTest)
+	case "measure":
+		return measure(rest, stdout, stderr)
 	case "publish":
 		if len(rest) != 2 {
 			fmt.Fprintln(stderr, "Usage: srs-integ publish <file> <url>")
