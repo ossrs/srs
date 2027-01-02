@@ -2981,6 +2981,164 @@ VOID TEST(OriginHubForwardTest, RandomStepsGiveTheLastList)
     }
 }
 
+// A destination that switches coroutines in each call, and fails any of them at random.
+class MockRtmpClientForForwardStress : public MockRtmpClientForForwarder
+{
+public:
+    static int nn_alive_;
+
+public:
+    MockRtmpClientForForwardStress()
+    {
+        nn_alive_++;
+    }
+    virtual ~MockRtmpClientForForwardStress()
+    {
+        nn_alive_--;
+    }
+
+public:
+    srs_error_t step(int fail_in)
+    {
+        if (srs_usleep((srs_random() % 3) * SRS_UTIME_MILLISECONDS) != 0) {
+            return srs_error_new(ERROR_SOCKET_READ, "interrupted");
+        }
+        return srs_random() % fail_in ? srs_success : srs_error_new(ERROR_SOCKET_READ, "closed");
+    }
+    virtual srs_error_t connect()
+    {
+        return step(4);
+    }
+    virtual srs_error_t publish(int chunk_size, bool with_vhost, std::string *pstream)
+    {
+        return step(4);
+    }
+    virtual srs_error_t recv_message(SrsRtmpCommonMessage **pmsg)
+    {
+        srs_error_t err = step(40);
+        return err != srs_success ? err : srs_error_new(ERROR_SOCKET_TIMEOUT, "timeout");
+    }
+    virtual srs_error_t send_and_free_messages(SrsMediaPacket **msgs, int nb_msgs)
+    {
+        for (int i = 0; i < nb_msgs; i++) {
+            srs_freep(msgs[i]);
+        }
+        return step(40);
+    }
+    virtual srs_error_t send_and_free_message(SrsMediaPacket *msg)
+    {
+        return send_and_free_messages(&msg, 1);
+    }
+};
+
+int MockRtmpClientForForwardStress::nn_alive_ = 0;
+
+class MockAppFactoryForForwardStress : public SrsAppFactory
+{
+public:
+    virtual ISrsBasicRtmpClient *create_rtmp_client(std::string url, srs_utime_t cto, srs_utime_t sto)
+    {
+        return new MockRtmpClientForForwardStress();
+    }
+};
+
+// The number of forwards of a stream that the stream API shows.
+static int utest_forward_stat_count(std::string stream)
+{
+    int count = 0;
+    std::map<std::string, SrsStatisticForward *>::iterator it;
+    for (it = _srs_stat->forwards_.begin(); it != _srs_stat->forwards_.end(); ++it) {
+        count += it->second->name_ == stream;
+    }
+    return count;
+}
+
+// Changes, interrupts, media, unpublishes and republishes come at random, while the forwarders connect, publish, send and
+// wait to retry: each change is taken or refused as not live, and no forwarder, client or forward is left after an unpublish.
+VOID TEST(OriginHubForwardTest, RandomStepsOfRunningForwarders)
+{
+    srs_error_t err;
+
+    MockAppFactoryForForwardStress factory;
+    ISrsAppFactory *ov = _srs_app_factory;
+    _srs_app_factory = &factory;
+    SrsUtestRandomState random(1);
+
+    int nn_ok = 0, nn_not_live = 0;
+    if (true) {
+        UtestForwardChange u;
+        u.req_.stream_ = u.hub_->req_->stream_ = "stress";
+
+        bool live = false;
+        std::vector<UtestForwardChangeCoroutine *> changes;
+        for (int step = 0; step < 3000; step++) {
+            std::string names;
+            for (int i = 0; i < 6; i++) {
+                names += srs_random() % 2 ? std::string(" ") + (char)('a' + i) : "";
+            }
+
+            int action = srs_random() % 20;
+            if (!live) {
+                u.hooks_.urls_ = u.urls(names);
+                HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+                live = true;
+            } else if (action == 0) {
+                u.hub_->on_unpublish();
+                live = false;
+                EXPECT_EQ(0, (int)u.hub_->forwarders_.size()) << "step " << step;
+                EXPECT_EQ(0, utest_forward_stat_count("stress")) << "step " << step;
+                EXPECT_EQ(0, MockRtmpClientForForwardStress::nn_alive_) << "step " << step;
+            } else if (action < 10) {
+                UtestForwardChangeCoroutine *change = new UtestForwardChangeCoroutine(&u, names);
+                changes.push_back(change);
+                HELPER_EXPECT_SUCCESS(change->trd_->start());
+            } else if (action < 14 && !changes.empty()) {
+                changes.at(srs_random() % changes.size())->trd_->interrupt();
+            } else {
+                SrsUniquePtr<SrsMediaPacket> msg(utest_forward_metadata(step, 'm'));
+                HELPER_EXPECT_SUCCESS(u.hub_->on_meta_data(msg.get()));
+            }
+
+            if (srs_random() % 2) {
+                srs_usleep((srs_random() % 2) * SRS_UTIME_MILLISECONDS);
+            }
+
+            std::set<std::string> running;
+            for (int i = 0; i < (int)u.hub_->forwarders_.size(); i++) {
+                std::string url = u.hub_->forwarders_.at(i)->destination_url();
+                EXPECT_TRUE(running.insert(url).second) << "step " << step << " " << url << " twice";
+            }
+            if (!live) {
+                EXPECT_TRUE(running.empty()) << "step " << step;
+            }
+
+            for (int i = (int)changes.size() - 1; i >= 0; i--) {
+                UtestForwardChangeCoroutine *change = changes.at(i);
+                if (change->done_) {
+                    nn_ok += change->code_ == ERROR_SUCCESS;
+                    nn_not_live += change->code_ == ERROR_RTMP_STREAM_NOT_FOUND;
+                    EXPECT_TRUE(change->code_ == ERROR_SUCCESS || change->code_ == ERROR_RTMP_STREAM_NOT_FOUND) << change->code_;
+                    srs_freep(change);
+                    changes.erase(changes.begin() + i);
+                }
+            }
+        }
+
+        u.hub_->on_unpublish();
+        for (int i = 0; i < (int)changes.size(); i++) {
+            UtestForwardChangeCoroutine *change = changes.at(i);
+            srs_freep(change);
+        }
+        EXPECT_EQ(0, (int)u.hub_->forwarders_.size());
+    }
+
+    _srs_app_factory = ov;
+    EXPECT_EQ(0, utest_forward_stat_count("stress"));
+    EXPECT_EQ(0, MockRtmpClientForForwardStress::nn_alive_);
+    EXPECT_GT(nn_ok, 500);
+    EXPECT_GT(nn_not_live, 0);
+}
+
 MockForwardBackendExchange::MockForwardBackendExchange()
 {
     create_count_ = 0;
