@@ -137,7 +137,7 @@ func TestTimer_Forward_ChangeCallback(t *testing.T) {
 		waitHook(c, d2, "on_unpublish", stream+"-b")
 		publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, []string{a})
 		playForwarded(c, d1, "live/"+stream+"-a")
-		c.CheckEqual(len(publishesOf(d2, stream+"-b")), 1, "publishes of the url only the API gave")
+		c.CheckEqual(len(waitPublishes(c, d2, stream+"-b", 1)), 1, "publishes of the url only the API gave")
 	})
 
 	// EachPublishHasBoth publishes three times: each time the callback gives
@@ -284,7 +284,7 @@ func TestTimer_Forward_ChangeCallback(t *testing.T) {
 		before := ids(forwardsOf(c, srs, streamID))
 		c.CheckEqual(ids(changeTo(c, srs, streamID, a)), before, "the forward after the same list")
 		playForwarded(c, d1, "live/"+stream)
-		c.CheckEqual(len(publishesOf(d1, stream)), 1, "publishes of the url")
+		c.CheckEqual(len(waitPublishes(c, d1, stream, 1)), 1, "publishes of the url")
 	})
 }
 
@@ -406,10 +406,8 @@ func TestTimer_Forward_ChangeTrouble(t *testing.T) {
 		after := changeTo(c, srs, streamID, urlOf(stream))
 		c.Check(ids(after)[0] != ids(before)[0], "the new forward has the id of the old one")
 		checkForwardError(c, after[0], 0, "Success")
-		ps := dest.Publications(stream)
-		if c.CheckEqual(len(ps), 2, "publishes") {
-			c.Check(ps[1].At.Sub(ps[0].At) < forwardRetryAfter, "the new forward came after %v", ps[1].At.Sub(ps[0].At))
-		}
+		ps := waitPublications(c, dest, stream, 2)
+		c.Check(ps[1].At.Sub(ps[0].At) < forwardRetryAfter, "the new forward came after %v", ps[1].At.Sub(ps[0].At))
 	})
 
 	// RequestForms sends the change in the other ways a client may: a body of
@@ -789,7 +787,7 @@ func TestTimer_Forward_ChangeRace(t *testing.T) {
 		}()
 		time.Sleep(50 * time.Millisecond)
 		sendSignal(c, own, syscall.SIGTERM)
-		code, _ := exitWithin(c, own, 5*time.Second)
+		code, _ := exitWithin(c, own, check.Scaled(5*time.Second))
 		close(stop)
 		<-done
 		c.CheckEqual(code, 0, "exit code")

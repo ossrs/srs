@@ -144,12 +144,12 @@ func publishForwarded(c *check.C, srs *server.Server, path, file string, urls []
 	stream, _, _ = strings.Cut(stream, "?")
 	pubs := srs.Hooks.Requests(mock.Match{Action: "on_publish", Stream: stream})
 	pub := dialRTMP(c, rtmpURL(srs, path), nil)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), check.Scaled(time.Second))
 	defer cancel()
 	_, err := pub.Publish(ctx, rtmp.FMLE)
 	c.Must(err, "publish")
 	h := waitHookCountOf(c, srs, mock.Match{Action: "on_publish", Stream: stream}, len(pubs)+1)[len(pubs)]
-	waitForwards(c, srs, h.Field("stream_id"), urls, "forwarding", time.Second)
+	waitForwards(c, srs, h.Field("stream_id"), urls, "forwarding", check.Scaled(time.Second))
 	streamFile(c, pub, media.Path(c, file), publishLead)
 	return h.Field("client_id"), h.Field("stream_id")
 }
@@ -453,7 +453,7 @@ func TestTimer_Forward_Backend(t *testing.T) {
 		idA := ids(forwardsOf(c, srs, streamID))
 
 		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, a, b)), 0, "the code of the change that adds")
-		both := ids(waitForwards(c, srs, streamID, []string{a, b}, "forwarding", time.Second))
+		both := ids(waitForwards(c, srs, streamID, []string{a, b}, "forwarding", check.Scaled(time.Second)))
 		c.Check(slices.Contains(both, idA[0]), "the forwards %v, want the first still %v", both, idA)
 		playForwarded(c, d2, "live/"+stream+"-b")
 
@@ -470,7 +470,7 @@ func TestTimer_Forward_Backend(t *testing.T) {
 		c.CheckEqual(ids(forwardsOf(c, srs, streamID)), both, "the forwards after the list the API shows")
 
 		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, b)), 0, "the code of the change that removes")
-		waitForwards(c, srs, streamID, []string{b}, "forwarding", time.Second)
+		waitForwards(c, srs, streamID, []string{b}, "forwarding", check.Scaled(time.Second))
 		waitHook(c, d1, "on_unpublish", stream+"-a")
 		playForwarded(c, d2, "live/"+stream+"-b")
 		c.CheckEqual(len(d2.Hooks.Requests(mock.Match{Action: "on_publish", Stream: stream + "-b"})), 1, "publishes of the second")
@@ -508,7 +508,7 @@ func TestTimer_Forward_Backend(t *testing.T) {
 
 		forwards(stream, b)
 		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, b)), 0, "the code of the change")
-		waitForwards(c, srs, streamID, []string{b}, "forwarding", time.Second)
+		waitForwards(c, srs, streamID, []string{b}, "forwarding", check.Scaled(time.Second))
 
 		checkKicked(c, apiKick(c, srs, pubID))
 		waitHook(c, srs, "on_unpublish", stream)
@@ -552,7 +552,7 @@ func TestTimer_Forward_Backend(t *testing.T) {
 		c.CheckEqual(<-changed, 2048, "the code of a change during the callback")
 
 		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, b)), 0, "the code of the change sent again")
-		waitForwards(c, srs, streamID, []string{b}, "forwarding", time.Second)
+		waitForwards(c, srs, streamID, []string{b}, "forwarding", check.Scaled(time.Second))
 	})
 }
 

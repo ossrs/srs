@@ -193,7 +193,7 @@ func TestTimer_Forward_Change(t *testing.T) {
 			c.Must(readUntil(p, &ans[i], u, check.Scaled(4*time.Second)), "play on")
 			checkPlayed(c, &ans[i].Report, "h264", "aac")
 		}
-		c.CheckEqual(len(publishesOf(d1, stream+"-kept")), 1, "publishes of the kept forward")
+		c.CheckEqual(len(waitPublishes(c, d1, stream+"-kept", 1)), 1, "publishes of the kept forward")
 	})
 
 	// EachListApplied sends a row of lists. After each, the forwards are
@@ -356,7 +356,7 @@ func TestTimer_Forward_Change(t *testing.T) {
 		waitForwards(c, srs, streamID, []string{a, b}, "forwarding", forwardWait())
 		waitHook(c, d1, "on_publish", stream+"-a")
 		time.Sleep(forwardNothing)
-		c.CheckEqual(len(publishesOf(d1, stream+"-a")), 1, "publishes of the url")
+		c.CheckEqual(len(waitPublishes(c, d1, stream+"-a", 1)), 1, "publishes of the url")
 	})
 
 	// PublisherParams publishes with a query: a forward of the callback and
