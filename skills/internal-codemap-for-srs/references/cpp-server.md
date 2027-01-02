@@ -149,7 +149,7 @@ DVR:
 - `app_dvr` — DVR recording (FLV/MP4 to disk)
 
 Forward/Bridge:
-- `app_forward` — Forward: push stream to another RTMP server; restarts from live at a keyframe after each connect or queue overflow, retries when the destination refuses the publish, and reports its state to `app_statistic`
+- `app_forward` — Forward: push stream to another RTMP server; restarts from live at a keyframe after each connect or queue overflow, retries when the destination refuses the publish, and reports its state to `app_statistic`; the origin hub owns the forwarders, and changes them by the backend or the HTTP API
 - `app_stream_bridge` — Bridges between sources (RTMP↔RTC↔SRT, RTMP→RTSP) and their switches `SrsBridgeSwitches`
 
 Ingest/Transcode:
@@ -234,7 +234,7 @@ Windows x64 (MSVC, C++14, static `/MT`):
 - `hevc_test.go` — HEVC
 - `dvr_test.go` — DVR
 - `http_api_test.go` — HTTP API
-- `forward_test.go` — Forward (destination and backend)
+- `forward_test.go`, `forward_change_test.go`, `forward_change_race_test.go` — Forward (destination and backend), and the change of the forwards by the HTTP API
 - `mp3_test.go` — MP3
 
 `cmd/integ/` — The `srs-integ` black-box suite, the one that also runs against `srs.exe` on Windows; `cmd/integ/README.md` has its rules and catalog. The OS differences live in two files:

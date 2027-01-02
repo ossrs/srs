@@ -37,7 +37,7 @@ var (
 		"send_bytes", "recv_bytes", "kbps",
 	}
 	kbpsFields    = []string{"recv_30s", "send_30s"}
-	forwardFields = []string{"id", "stream", "vhost", "app", "name", "url", "state", "state_at"}
+	forwardFields = []string{"id", "stream", "vhost", "app", "name", "url", "state", "state_at", "err", "msg"}
 )
 
 // apiClientOf is a client of the API, by its id.
@@ -407,7 +407,7 @@ func apiStreamIDs(t *testing.T) {
 			"/api/v1/vhosts/":           {http.MethodPost, http.MethodPut, http.MethodDelete},
 			"/api/v1/streams/":          {http.MethodPost, http.MethodPut, http.MethodDelete},
 			"/api/v1/clients/":          {http.MethodPost, http.MethodPut},
-			"/api/v1/forwards/":         {http.MethodPost, http.MethodPut, http.MethodDelete},
+			"/api/v1/forwards/":         {http.MethodPut, http.MethodDelete},
 			"/api/v1/forwards/fwd-none": {http.MethodPost, http.MethodPut, http.MethodDelete},
 		} {
 			for _, m := range methods {

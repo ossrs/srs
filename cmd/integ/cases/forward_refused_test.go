@@ -5,10 +5,14 @@
 package cases
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"srs-integ/internal/check"
 	"srs-integ/internal/flv"
@@ -89,6 +93,36 @@ func TestTimer_Forward_Refused(t *testing.T) {
 		})
 	}
 
+	// The texts refuse the publish with a description that JSON can't have as
+	// is: the API still answers JSON in UTF-8, with the reason.
+	for _, tc := range []struct{ name, description, want string }{
+		{"TextWithQuotes", "\"a\\b\"\r\n in use", "\"a\\b\"\r\n in use"},
+		{"TextWithControlBytes", "in\x01 use\x1f", "in\x01 use\x1f"},
+		{"TextInUtf8", "视频 in use", "视频 in use"},
+		{"TextInGbk", "\xc1\xf7 in use", "?? in use"},
+	} {
+		check.Case(t, tc.name, check.Timer, func(c *check.C) {
+			stream := streamName(c)
+			dest.Script(stream, refusal{"error", "NetStream.Publish.BadName", tc.description}.send)
+			streamID := publishRefused(c, byDest, stream)
+			waitPublications(c, dest, stream, 1)
+
+			var r apiReply
+			c.Check(until(check.Scaled(time.Second), func() bool {
+				r = apiFetch(c, byDest, "/api/v1/forwards/?stream="+streamID)
+				return bytes.Contains(r.body, []byte("PublishRefused"))
+			}), "no refusal in %q", r.body)
+
+			c.Check(utf8.Valid(r.body), "the answer is not UTF-8: %q", r.body)
+			var v struct{ Forwards []struct{ Msg string } }
+			c.Must(json.Unmarshal(r.body, &v), fmt.Sprintf("parse %q", r.body))
+			if len(v.Forwards) != 1 {
+				c.Fatalf("%d forwards, want 1", len(v.Forwards))
+			}
+			c.Check(strings.HasSuffix(v.Forwards[0].Msg, "description="+tc.want), "msg %q, want the description %q", v.Forwards[0].Msg, tc.want)
+		})
+	}
+
 	// Backend refuses the first publish of the URL a backend answered.
 	check.Case(t, "Backend", check.Timer, func(c *check.C) {
 		stream := streamName(c)
@@ -166,7 +200,7 @@ func TestTimer_Forward_Refused(t *testing.T) {
 		checkPlayed(c, &a.Report, "h264", "aac")
 
 		after := goodForward()
-		for _, k := range []string{"id", "state", "state_at"} {
+		for _, k := range []string{"id", "state", "state_at", "err", "msg"} {
 			c.CheckEqual(after[k], before[k], "the other forward's "+k)
 		}
 		c.CheckEqual(len(good.Hooks.Requests(mock.Match{Action: "on_publish", Stream: stream})), 1, "publishes to the other destination")
@@ -231,11 +265,14 @@ func checkRefusedThenForwarded(c *check.C, srs *server.Server, dest *rtmp.Server
 	}
 	retrying := waitForwards(c, srs, streamID, []string{url}, "retrying", check.Scaled(500*time.Millisecond))
 
+	checkForwardError(c, retrying[0], 2058, "code=2058(PublishRefused) : ")
+
 	second := waitPublications(c, dest, stream, 2)[1]
 	wait := second.At.Sub(first.ClosedAt())
 	c.Check(wait >= forwardRetryAfter, "the next publish is %v after the close, want 3s", wait)
 	forwarding := waitForwards(c, srs, streamID, []string{url}, "forwarding", check.Scaled(500*time.Millisecond))
 	c.CheckEqual(ids(forwarding), ids(retrying), "the forward's id after the retry")
+	checkForwardError(c, forwarding[0], 0, "Success")
 
 	ctx, cancel := context.WithTimeout(context.Background(), check.Scaled(2500*time.Millisecond))
 	defer cancel()

@@ -208,11 +208,13 @@ func forwardRetry(c *check.C, round *restartRound, restartAt *time.Time, origin,
 	c.Must(seat.wait(0), "stop the destination")
 	retrying := waitForwards(c, origin, streamID, []string{url}, "retrying", 2*time.Second)
 	c.CheckEqual(ids(retrying), id, "the forward's id while retrying")
+	c.Check(num(c, retrying[0], "err") != 0, "the forward %v is retrying with no error", retrying[0])
 
 	c.Must(seat.wait(1), "start the destination again")
 	player := playerOf(c, url)
 	forwarding := waitForwards(c, origin, streamID, []string{url}, "forwarding", 4*time.Second)
 	c.CheckEqual(ids(forwarding), id, "the forward's id after the reconnect")
+	checkForwardError(c, forwarding[0], 0, "Success")
 
 	var a flv.Analyzer
 	c.Must(readUntil(player, &a, u, 2*time.Second), "play the destination after the reconnect")

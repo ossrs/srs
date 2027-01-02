@@ -312,7 +312,7 @@ User can access the `http://192.168.1.102:1985/api/v1`, where:
 | vhosts | /api/v1/vhosts | manage all vhosts or specified vhost |
 | streams | /api/v1/streams | manage all streams or specified stream |
 | clients | /api/v1/clients | manage all clients or specified client, default query top 10 clients |
-| forwards | /api/v1/forwards | query all forwards or specified forward, read-only, default query top 10 forwards |
+| forwards | /api/v1/forwards | query all forwards or specified forward, default query top 10 forwards; `POST` changes the forwards of a stream |
 | configs | /api/v1/configs | RAW API for CUID the configs |
 | publish | /rtc/v1/publish/ | The push stream API for WebRTC |
 | play | /rtc/v1/play/ | The play stream API for WebRTC |
@@ -419,7 +419,7 @@ To process specified client by id, for instance `http://192.168.1.102:1985/api/v
 
 ## Forwards
 
-SRS provides a read-only http api to query the forwarders of the publishing streams, see [Forward](./forward.md#forward-status).
+SRS provides a http api to query and change the forwarders of the publishing streams, see [Forward](./forward.md#forward-status).
 
 The http api forward url: `http://192.168.1.102:1985/api/v1/forwards`
 
@@ -447,7 +447,9 @@ The response has the array `forwards`, and `total`, the number of forwards after
     "name": "livestream",
     "url": "rtmp://192.168.1.6:1935/live/livestream",
     "state": "forwarding",
-    "state_at": 1760086530123
+    "state_at": 1760086530123,
+    "err": 0,
+    "msg": "Success"
   }
 }
 ```
@@ -464,6 +466,8 @@ The fields of a forward:
 | url | The RTMP url the forwarder publishes to, with the stream key and query. |
 | state | `connecting`, `forwarding` or `retrying`. |
 | state_at | When the forward entered this state, in Unix milliseconds. |
+| err | The error code of the last failure, or 0 when there is none, or after the forward works again. |
+| msg | The summary of the last failure, or `Success`. |
 
 The states of a forward:
 
@@ -471,8 +475,12 @@ The states of a forward:
 * `forwarding`: Published to the destination, and sending the stream.
 * `retrying`: Failed, and waiting 3 seconds to retry.
 
-An unknown forward id returns the error code 2057 (`ForwardNotFound`). Other methods than `GET` return HTTP 405. A
-forward is removed when its stream unpublishes; to remove a forward, kick the publisher, see [Forward](./forward.md#add-or-remove-a-forward).
+An unknown forward id returns the error code 2057 (`ForwardNotFound`). A forward is
+removed when its stream unpublishes.
+
+To change the forwards of a live stream, `POST` the full list to `/api/v1/forwards/?stream=ID`, such as
+`{"urls":["rtmp://192.168.1.6/live/livestream"]}`, see [Forward](./forward.md#add-or-remove-a-forward). Other methods
+return HTTP 405.
 
 ## Kickoff Client
 

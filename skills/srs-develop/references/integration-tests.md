@@ -144,7 +144,7 @@ Other tests:
   - `rtc_server.candidate` with several addresses: FFmpeg, which tries only the first, publishes over WHIP.
   - Two listen ports each for RTMP, the HTTP API, the HTTP server and WebRTC.
   - `SRS_TEST_BINARY` tests another SRS binary.
-- `forward-status-test.sh` — `forward.destination` and the read-only `/api/v1/forwards/` API.
+- `forward-status-test.sh` — `forward.destination` and the `/api/v1/forwards/` API.
   - An origin forwards to two destination SRS, and each forward is listed with its url and `forwarding`.
   - `{id}` returns one, an unknown id fails and `DELETE` is 405.
   - A stopped destination shows `retrying`, and after its restart it is `forwarding` again with the same id.
@@ -387,7 +387,7 @@ Each test process binds ports only from its own range, so the parallel lanes nev
 | 12000–12099 | Kept free for the proxy default 12025 | 100 | 0 | 0 |
 | 12100–12999 | The other bundled scripts, one 100-port slot each at `SRS_TEST_PORT_BASE`, by default 12100 `srs-config-file`, 12200 `srs-reload`, 12300 and 12400 `gb28181-*`, 12500 to 12800 `rtc-*`, 12900 `forward-status` | 900 | 31 | 869, inside the existing slots |
 | 13000–13999 | The regression SRS at `SRS_TEST_PORT_BASE`, by default 13000, through the `SRS_*_LISTEN` env and the `srs_test` port flags | 1,000 | 6 | 994 |
-| 14000–14999 | The `srs-integ` suite in `cmd/integ`, the main process from 14000–14799 and the timer process from 14800–14999, moved by `SRS_INTEG_PORTS` | 1,000 | Allocated per server | 0, owned by the allocator |
+| 14000–14999 | The `srs-integ` suite in `cmd/integ`, the main process from 14000–14699 and the timer process from 14700–14999, moved by `SRS_INTEG_PORTS` | 1,000 | Allocated per server | 0, owned by the allocator |
 | 15000–15099 | Isolated OBS websocket allocation, moved by `OBS_CONTROL_WS_PORTS` | 100 | Random, per instance | 0, owned by the allocator |
 | 15100–15199 | `obs-rtmp-publish-test.sh` at `SRS_TEST_PORT_BASE`: RTMP +0, HTTP +1, API +2, RTC UDP +3, SRT UDP +4 | 100 | 5 | 95, inside the existing slot |
 | 15200–15299 | `obs-srt-publish-test.sh` at `SRS_TEST_PORT_BASE`: RTMP +0, HTTP +1, API +2, RTC UDP +3, SRT UDP +4 | 100 | 5 | 95, inside the existing slot |

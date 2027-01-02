@@ -6,6 +6,8 @@ package cases
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -37,7 +39,9 @@ func forwardServerConfig() server.Config {
 // forwards nothing.
 func forwardDest1(t testing.TB) *server.Server {
 	t.Helper()
-	return server.Shared(t, "ForwardDest1", forwardServerConfig())
+	cfg := forwardServerConfig()
+	cfg.IPv6 = true
+	return server.Shared(t, "ForwardDest1", cfg)
 }
 
 // forwardDest2 is the second destination the forward groups share. It has
@@ -111,6 +115,15 @@ func waitForwards(c *check.C, srs *server.Server, streamID string, urls []string
 	return fwds
 }
 
+// checkForwardError checks the last error of a forward: its code, and the start
+// of its summary.
+func checkForwardError(c *check.C, f map[string]any, code int, msg string) {
+	c.Helper()
+	c.CheckEqual(int(num(c, f, "err")), code, "the err of the forward")
+	got, _ := f["msg"].(string)
+	c.Check(strings.HasPrefix(got, msg), "the msg of the forward %q, want %q", got, msg)
+}
+
 // checkNoForward checks a server got no publish of a stream: the case has
 // seen the stream play where it was published, and waits forwardNothing more.
 func checkNoForward(c *check.C, dest *server.Server, stream, why string) {
@@ -131,12 +144,12 @@ func publishForwarded(c *check.C, srs *server.Server, path, file string, urls []
 	stream, _, _ = strings.Cut(stream, "?")
 	pubs := srs.Hooks.Requests(mock.Match{Action: "on_publish", Stream: stream})
 	pub := dialRTMP(c, rtmpURL(srs, path), nil)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), check.Scaled(time.Second))
 	defer cancel()
 	_, err := pub.Publish(ctx, rtmp.FMLE)
 	c.Must(err, "publish")
 	h := waitHookCountOf(c, srs, mock.Match{Action: "on_publish", Stream: stream}, len(pubs)+1)[len(pubs)]
-	waitForwards(c, srs, h.Field("stream_id"), urls, "forwarding", time.Second)
+	waitForwards(c, srs, h.Field("stream_id"), urls, "forwarding", check.Scaled(time.Second))
 	streamFile(c, pub, media.Path(c, file), publishLead)
 	return h.Field("client_id"), h.Field("stream_id")
 }
@@ -258,6 +271,14 @@ func TestTimer_Forward_Destination(t *testing.T) {
 		playForwarded(c, d1, "live/"+stream)
 		playForwarded(c, d2, "live/"+stream)
 	})
+
+	// ChangeRefused sends a list to an origin that forwards by destination: only
+	// a backend can take it, so the forwards stay.
+	check.Case(t, "ChangeRefused", check.Timer, func(c *check.C) {
+		stream := streamName(c)
+		_, streamID := publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, urlsOf(stream))
+		checkChangeRefused(c, srs, d1, streamID, stream)
+	})
 }
 
 // TestTimer_Forward_OneDestination checks forward to one destination: the
@@ -285,12 +306,13 @@ func TestTimer_Forward_Off(t *testing.T) {
 	t.Parallel()
 	d1, d2 := forwardDest1(t), forwardDest2(t)
 
-	check.Case(t, "OffSendsNothing", check.Normal, func(c *check.C) {
+	check.Case(t, "OffSendsNothing", check.Timer, func(c *check.C) {
 		stream := streamName(c)
 		_, _, streamID := publishRTMP(c, d2, stream, media.H264HighAAC)
 		playForwarded(c, d2, "live/"+stream)
 		checkNoForward(c, d1, stream, "forward off")
 		c.Check(len(forwardsOf(c, d2, streamID)) == 0, "forwards of a stream with forward off, want none")
+		checkChangeRefused(c, d2, d1, streamID, stream)
 	})
 }
 
@@ -317,15 +339,16 @@ func TestTimer_Forward_Backend(t *testing.T) {
 		stream := streamName(c)
 		to := rtmpURL(d1, "live2/"+stream+"-x?token=t1")
 		forwards(stream, to)
-		pubID, _ := publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, []string{to})
+		pubID, streamID := publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, []string{to})
 		playForwarded(c, d1, "live2/"+stream+"-x")
 
 		asks := srs.Hooks.Requests(mock.Match{Action: "on_forward", Stream: stream})
 		if c.CheckEqual(len(asks), 1, "on_forward requests") {
 			h := asks[0]
-			checkFields(c, h.JSON, []string{"action", "server_id", "service_id", "client_id", "ip", "vhost", "app", "tcUrl", "stream", "param"}, "on_forward")
+			checkFields(c, h.JSON, []string{"action", "server_id", "service_id", "client_id", "ip", "vhost", "app", "tcUrl", "stream", "param", "stream_id"}, "on_forward")
 			c.CheckEqual(h.Method, "POST", "on_forward method")
 			c.CheckEqual(h.Field("client_id"), pubID, "on_forward client_id")
+			c.CheckEqual(h.Field("stream_id"), streamID, "on_forward stream_id")
 			c.CheckEqual(h.Field("app"), "live", "on_forward app")
 			c.CheckEqual(h.Field("tcUrl"), rtmpURL(srs, "live"), "on_forward tcUrl")
 			c.CheckEqual(h.Field("vhost"), "__defaultVhost__", "on_forward vhost")
@@ -418,6 +441,119 @@ func TestTimer_Forward_Backend(t *testing.T) {
 	check.Case(t, "KickAddsForward", check.Timer, func(c *check.C) {
 		forwardByKick(c, srs, d1, d2, false)
 	})
+
+	// ChangeWhileLive posts the full list of a live stream: first it adds the
+	// second destination, then it drops the first. The forward in both lists
+	// keeps its id, the publisher stays, and SRS never asks the backend again.
+	check.Case(t, "ChangeWhileLive", check.Timer, func(c *check.C) {
+		stream := streamName(c)
+		a, b := rtmpURL(d1, "live/"+stream+"-a"), rtmpURL(d2, "live/"+stream+"-b")
+		forwards(stream, a)
+		_, streamID := publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, []string{a})
+		idA := ids(forwardsOf(c, srs, streamID))
+
+		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, a, b)), 0, "the code of the change that adds")
+		both := ids(waitForwards(c, srs, streamID, []string{a, b}, "forwarding", check.Scaled(time.Second)))
+		c.Check(slices.Contains(both, idA[0]), "the forwards %v, want the first still %v", both, idA)
+		playForwarded(c, d2, "live/"+stream+"-b")
+
+		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, a, b)), 0, "the code of the same list again")
+		c.CheckEqual(ids(forwardsOf(c, srs, streamID)), both, "the forwards after the same list again")
+
+		// The API shows the urls with the port and the vhost.
+		var shown []string
+		for _, f := range forwardsOf(c, srs, streamID) {
+			u, _ := f["url"].(string)
+			shown = append(shown, u)
+		}
+		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, shown...)), 0, "the code of the list the API shows")
+		c.CheckEqual(ids(forwardsOf(c, srs, streamID)), both, "the forwards after the list the API shows")
+
+		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, b)), 0, "the code of the change that removes")
+		waitForwards(c, srs, streamID, []string{b}, "forwarding", check.Scaled(time.Second))
+		waitHook(c, d1, "on_unpublish", stream+"-a")
+		playForwarded(c, d2, "live/"+stream+"-b")
+		c.CheckEqual(len(d2.Hooks.Requests(mock.Match{Action: "on_publish", Stream: stream + "-b"})), 1, "publishes of the second")
+
+		c.CheckEqual(len(srs.Hooks.Requests(mock.Match{Action: "on_forward", Stream: stream})), 1, "on_forward requests")
+		c.CheckEqual(len(srs.Hooks.Requests(mock.Match{Action: "on_unpublish", Stream: stream})), 0, "unpublishes of the stream")
+	})
+
+	// ChangeIpv6 posts the list the API shows for a forward to an IPv6
+	// destination: the forward keeps its id, and still reaches it.
+	check.Case(t, "ChangeIpv6", check.Timer, func(c *check.C) {
+		if !server.HasIPv6() {
+			c.Skip("the host has no IPv6 loopback")
+		}
+		stream := streamName(c)
+		forwards(stream, "rtmp://[::1]:"+port(d1)+"/live/"+stream+"-a")
+		// The API shows the host without the brackets.
+		to := "rtmp://::1:" + port(d1) + "/live/" + stream + "-a"
+		_, streamID := publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, []string{to})
+		before := forwardsOf(c, srs, streamID)
+
+		shown, _ := before[0]["url"].(string)
+		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, shown)), 0, "the code of the list the API shows")
+		c.CheckEqual(ids(forwardsOf(c, srs, streamID)), ids(before), "the forwards after the list the API shows")
+		playForwarded(c, d1, "live/"+stream+"-a")
+	})
+
+	// ChangeThenRepublish changes the list the documented way: the backend
+	// saves it, then posts it. After a republish the forwards are the same.
+	check.Case(t, "ChangeThenRepublish", check.Timer, func(c *check.C) {
+		stream := streamName(c)
+		a, b := rtmpURL(d1, "live/"+stream+"-a"), rtmpURL(d2, "live/"+stream+"-b")
+		forwards(stream, a)
+		pubID, streamID := publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, []string{a})
+
+		forwards(stream, b)
+		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, b)), 0, "the code of the change")
+		waitForwards(c, srs, streamID, []string{b}, "forwarding", check.Scaled(time.Second))
+
+		checkKicked(c, apiKick(c, srs, pubID))
+		waitHook(c, srs, "on_unpublish", stream)
+		waitHook(c, d2, "on_unpublish", stream+"-b")
+		publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, []string{b})
+	})
+
+	// ChangeErrors posts lists SRS refuses: each answers its code, and the
+	// forward of the stream stays.
+	check.Case(t, "ChangeErrors", check.Timer, func(c *check.C) {
+		stream := streamName(c)
+		a := rtmpURL(d1, "live/"+stream+"-a")
+		forwards(stream, a)
+		_, streamID := publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, []string{a})
+		before := ids(forwardsOf(c, srs, streamID))
+
+		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, "rtmps://127.0.0.1/live/x")), 1100, "the code of an rtmps url")
+		c.CheckEqual(codeOf(forwardPost(c, srs, streamID, "{}")), 3052, "the code of a body with no urls")
+		c.CheckEqual(codeOf(forwardPost(c, srs, streamID, "")), 3052, "the code of an empty body")
+		c.CheckEqual(codeOf(forwardChange(c, srs, "vid-none")), 2048, "the code of an unknown stream")
+		c.CheckEqual(ids(forwardsOf(c, srs, streamID)), before, "the forwards after the errors")
+	})
+
+	// ChangeDuringCallback posts a list while SRS waits for the backend's
+	// answer, by the stream id of on_forward: SRS refuses it at once, and takes
+	// it when the stream is live.
+	check.Case(t, "ChangeDuringCallback", check.Timer, func(c *check.C) {
+		stream := streamName(c)
+		a, b := rtmpURL(d1, "live/"+stream+"-a"), rtmpURL(d2, "live/"+stream+"-b")
+		release := make(chan struct{})
+		srs.Hooks.Script(mock.Match{Action: "on_forward", Stream: stream}, forwardTo(a).Until(release))
+
+		changed := make(chan int, 1)
+		go func() {
+			defer close(release)
+			defer close(changed)
+			streamID := waitHook(c, srs, "on_forward", stream).Field("stream_id")
+			changed <- codeOf(forwardChange(c, srs, streamID, b))
+		}()
+		_, streamID := publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, []string{a})
+		c.CheckEqual(<-changed, 2048, "the code of a change during the callback")
+
+		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, b)), 0, "the code of the change sent again")
+		waitForwards(c, srs, streamID, []string{b}, "forwarding", check.Scaled(time.Second))
+	})
 }
 
 // forwardByKick changes a stream's forwards the documented way: the backend
@@ -453,4 +589,35 @@ func forwardByKick(c *check.C, srs, d1, d2 *server.Server, remove bool) {
 	} else {
 		playForwarded(c, d2, "live/"+stream+"-b")
 	}
+}
+
+// forwardChange posts the full list of the URLs to forward a stream to.
+func forwardChange(c *check.C, srs *server.Server, streamID string, urls ...string) apiReply {
+	c.Helper()
+	if urls == nil {
+		urls = []string{}
+	}
+	body, err := json.Marshal(map[string]any{"urls": urls})
+	c.Must(err, "marshal")
+	return forwardPost(c, srs, streamID, string(body))
+}
+
+// checkChangeRefused checks that an origin with no backend refuses a list, the
+// empty one too, and its forwards stay.
+func checkChangeRefused(c *check.C, srs, dest *server.Server, streamID, stream string) {
+	c.Helper()
+	before := ids(forwardsOf(c, srs, streamID))
+	for _, urls := range [][]string{{rtmpURL(dest, "live/"+stream+"-x")}, {}} {
+		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, urls...)), 1100, "the code with no backend")
+	}
+	c.CheckEqual(ids(forwardsOf(c, srs, streamID)), before, "the forwards after the change")
+	checkNoForward(c, dest, stream+"-x", "a change with no backend")
+}
+
+// forwardPost posts a body to the forwards of a stream.
+func forwardPost(c *check.C, srs *server.Server, streamID, body string) apiReply {
+	c.Helper()
+	req, err := http.NewRequest(http.MethodPost, srs.APIURL("/api/v1/forwards/?stream="+streamID), strings.NewReader(body))
+	c.Must(err, "request")
+	return apiDo(c, httpClient, req)
 }

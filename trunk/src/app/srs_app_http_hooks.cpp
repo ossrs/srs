@@ -561,6 +561,11 @@ srs_error_t SrsHttpHooks::on_forward_backend(string url, ISrsRequest *req, std::
     obj->set("stream", SrsJsonAny::str(req->stream_.c_str()));
     obj->set("param", SrsJsonAny::str(srs_net_url_normalize_param(req->param_).c_str()));
 
+    SrsStatisticStream *stream = stat->find_stream_by_url(req->get_stream_url());
+    if (stream) {
+        obj->set("stream_id", SrsJsonAny::str(stream->id_.c_str()));
+    }
+
     std::string data = obj->dumps();
     std::string res;
     int status_code;

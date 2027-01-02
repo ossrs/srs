@@ -800,6 +800,10 @@ srs_error_t SrsServer::http_handle()
     if ((err = http_api_mux_->handle("/api/v1/clients/", new SrsGoApiClients())) != srs_success) {
         return srs_error_wrap(err, "handle clients");
     }
+    // A client follows the redirect of a POST as a GET, so serve the path without the slash too.
+    if ((err = http_api_mux_->handle("/api/v1/forwards", new SrsGoApiForwards())) != srs_success) {
+        return srs_error_wrap(err, "handle forwards");
+    }
     if ((err = http_api_mux_->handle("/api/v1/forwards/", new SrsGoApiForwards())) != srs_success) {
         return srs_error_wrap(err, "handle forwards");
     }

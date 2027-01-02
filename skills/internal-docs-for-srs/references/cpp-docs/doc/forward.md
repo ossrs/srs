@@ -60,7 +60,8 @@ vhost __defaultVhost__ {
         #           "app": "live",
         #           "tcUrl": "rtmp://127.0.0.1:1935/live",
         #           "stream": "livestream",
-        #           "param": ""
+        #           "param": "",
+        #           "stream_id": "vid-a4r1n2m"
         #       }
         # if valid, the hook must return HTTP code 200(Status OK) and response
         # an int value specifies the error code(0 corresponding to success):
@@ -123,7 +124,8 @@ While client publishing to SRS, SRS will request your HTTP backend server, with 
     "app": "live",
     "tcUrl": "rtmp://127.0.0.1:1935/live",
     "stream": "livestream",
-    "param": ""
+    "param": "",
+    "stream_id": "vid-a4r1n2m"
 }
 ```
 
@@ -165,7 +167,7 @@ This is always on, with no config.
 ## Forward Status
 
 SRS lists each forwarder of each publishing stream by the HTTP API `/api/v1/forwards/`, for both `destination`
-and `backend` forwarders. It is read-only:
+and `backend` forwarders:
 
 ```bash
 curl http://127.0.0.1:1985/api/v1/forwards/
@@ -187,7 +189,9 @@ curl http://127.0.0.1:1985/api/v1/forwards/
       "name": "livestream",
       "url": "rtmp://192.168.1.6:1935/live/livestream",
       "state": "forwarding",
-      "state_at": 1760086530123
+      "state_at": 1760086530123,
+      "err": 0,
+      "msg": "Success"
     }
   ]
 }
@@ -203,10 +207,10 @@ The fields of each forward:
 * `url`: The RTMP url the forwarder publishes to, with the stream key and query. For `destination`, it is the destination with the app, stream and query of the publisher; for `backend`, it is the url the backend returned. SRS may append a `vhost` param, for example, `?vhost=localhost` when the publisher used `rtmp://localhost/live/livestream`, or the IP of a backend url without a `vhost` param.
 * `state`: `connecting` until the publish to the destination succeeds, `forwarding` while sending, or `retrying` during the 3 seconds wait after an error.
 * `state_at`: When the forward entered this state, in Unix milliseconds.
+* `err` and `msg`: The code and summary of the last error, the same as in the log of SRS. They stay while the forward retries, and are `0` and `Success` once it is forwarding.
 
-If a forward keeps going back to `retrying`, search the log of SRS for `Forwarder: Ignore error`, which has the reason.
-For example, `PublishRefused` with the code and description of the destination, such as `NetStream.Publish.BadName` when
-the stream name is in use. SRS sees a refusal only when the destination closes the connection, or sends an `onStatus` of
+If a forward keeps going back to `retrying`, its `err` and `msg` have the reason. For example, `2058` and `PublishRefused`
+with the code and description of the destination, such as `NetStream.Publish.BadName` when the stream name is in use. SRS sees a refusal only when the destination closes the connection, or sends an `onStatus` of
 level `error` with a `NetStream.Publish.*` code.
 
 A forwarder exists only while its stream is publishing; it is removed when the stream unpublishes. To query the forwards
@@ -219,23 +223,43 @@ curl http://127.0.0.1:1985/api/v1/forwards/fwd-3k9x1zq
 
 See [HTTP API: Forwards](./http-api.md#forwards) for details.
 
-> Note: The url contains the stream key, so please protect the HTTP API by `http_api.auth`.
+> Note: The url contains the stream key, and the API can forward a stream to any url, so please protect the HTTP API by
+> `http_api.auth`.
 
 ## Add or Remove a Forward
 
-SRS creates the forwarders of a stream only when the stream is published, and deletes them when it unpublishes.
-There is no API to add or remove a forward of a live stream, and `/api/v1/forwards/` is read-only: `DELETE`
-returns HTTP 405. Removing a forwarder is the same as kicking its publisher, so SRS keeps only these primitives:
+SRS creates the forwarders of a stream when the stream is published, and deletes them when it unpublishes. For dynamic
+forward, your `backend` gives the list of urls on each publish.
 
-* For dynamic forward, your backend decides which forwards to create, on each publish.
-* Kicking the publisher deletes every forwarder of the stream.
+To change the forwards of a live stream, `POST` the full list of urls, with the `stream_id` of `on_forward`:
 
-To stop a forward that is not created yet, your backend returns no url for it in the next `on_forward`.
+```bash
+curl -X POST http://127.0.0.1:1985/api/v1/forwards/?stream=vid-a4r1n2m \
+    -d '{"urls":["rtmp://192.168.1.6/live/livestream","rtmp://192.168.1.7/live/livestream?key=abc"]}'
+```
 
-To stop an active forward, your backend stops returning its url, then kicks the publisher. When the encoder
-republishes, SRS asks your backend again, and creates only the forwards it returns. Adding a forward to a live
-stream works the same way: return the new url, then kick the publisher.
+SRS makes the forwards of the stream the same as the list, without touching the publisher:
 
+* It starts a forward for each new url, and stops the forward of each url that is not in the list. An empty list stops all.
+* A forward whose url is still in the list is not touched. A url with another key is another url, but the `url` that
+  [Forward Status](#forward-status) shows is the same one.
+* To change only the key of a url, SRS stops the old forward, then starts the new one. If the destination still holds the
+  old one, it refuses the new one, and SRS tries again in 3s.
+* The API is idempotent: the same list again changes nothing, so if a request fails, send it again.
+
+The response has only the `code`. SRS answers once it has the list, and connects to the destinations after that, so query
+the state of each forward by [Forward Status](#forward-status). On these errors, nothing changes:
+
+* `1100`: The vhost has no `backend`, or a url is not an `rtmp://` url of a stream.
+* `2048`: The stream is not live, or SRS is still waiting for the answer of `on_forward`. Send the list again when it is live.
+* `3052`: The body has no list of `urls`.
+
+SRS does not save the list. When the encoder republishes, SRS asks your backend again, so your backend must:
+
+1. Save the new list first, to return it in the next `on_forward`.
+2. Then `POST` it, one request at a time for each stream, because the last list SRS gets wins.
+
+Kicking the publisher also applies a new list, but it stops every forward of the stream until the encoder republishes.
 To kick the publisher of a forward, find the stream id of the forward, then the client id of the publisher:
 
 ```bash

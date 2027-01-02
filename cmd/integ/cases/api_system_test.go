@@ -551,13 +551,18 @@ func apiSystem(t *testing.T) {
 
 	check.Case(t, "ListRedirects", check.Fast, func(c *check.C) {
 		srs := server.Common(c)
-		for _, k := range []string{"vhosts", "streams", "clients", "forwards"} {
+		for _, k := range []string{"vhosts", "streams", "clients"} {
 			req, err := http.NewRequest(http.MethodGet, srs.APIURL("/api/v1/"+k), nil)
 			c.Must(err, "request")
 			r := apiDo(c, noRedirect, req)
 			c.CheckEqual(r.status, http.StatusFound, k+" status")
 			c.CheckEqual(r.header.Get("Location"), "/api/v1/"+k+"/", k+" Location")
 		}
+
+		// The forwards take a POST, which a client follows a redirect of as a GET.
+		req, err := http.NewRequest(http.MethodGet, srs.APIURL("/api/v1/forwards"), nil)
+		c.Must(err, "request")
+		c.CheckEqual(apiDo(c, noRedirect, req).status, http.StatusOK, "forwards status")
 	})
 }
 

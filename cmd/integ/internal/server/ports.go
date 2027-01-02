@@ -39,11 +39,11 @@ func ParseRange(s string) (PortRange, error) {
 }
 
 // Split returns the part of the range one process allocates from: the first
-// four fifths for the main process and the last fifth for the timer process,
-// so 14000-14999 gives 14000-14799 and 14800-14999.
+// seven tenths for the main process and the rest for the timer process, so
+// 14000-14999 gives 14000-14699 and 14700-14999.
 func (r PortRange) Split(timer bool) PortRange {
 	n := r.Hi - r.Lo + 1
-	mid := r.Lo + n*4/5
+	mid := r.Lo + n*7/10
 	if timer {
 		return PortRange{mid, r.Hi}
 	}

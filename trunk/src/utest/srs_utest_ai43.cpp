@@ -117,6 +117,38 @@ VOID TEST(AppForwardTest, PublishFailsWhenNoCoroutineCanBeCreatedForForwarder)
     EXPECT_TRUE(_srs_stat->find_forward(id) == NULL);
 }
 
+// No coroutine can be created for the forwarder of a change: the change fails and leaves no forwarder, so the same list
+// sent again starts it.
+VOID TEST(AppForwardTest, ChangeFailsWhenNoCoroutineThenSameListStarts)
+{
+    srs_error_t err = srs_success;
+
+    SrsUniquePtr<MockAppConfigForForwardHub> config(new MockAppConfigForForwardHub());
+    SrsUniquePtr<MockHttpHooksForForwardHub> hooks(new MockHttpHooksForForwardHub());
+    SrsUniquePtr<MockRtmpSourceForOriginHub> source(new MockRtmpSourceForOriginHub());
+    SrsUniquePtr<MockRequest> req(new MockRequest("__defaultVhost__", "live", "livestream"));
+    config->set_forward_backend("http://127.0.0.1:8085/api/v1/forward");
+
+    SrsUniquePtr<SrsOriginHub> hub(utest_forward_hub(source.get(), req.get(), config.get(), hooks.get()));
+    HELPER_EXPECT_SUCCESS(hub->on_publish());
+
+    std::vector<std::string> urls;
+    urls.push_back("rtmp://127.0.0.1:19350/live/a");
+
+    _ST_THREAD_CREATE_PFN ov = _pfn_st_thread_create;
+    _pfn_st_thread_create = (_ST_THREAD_CREATE_PFN)forward_st_thread_create_out_of_memory;
+    err = hub->change_forwarders(urls);
+    _pfn_st_thread_create = ov;
+    EXPECT_EQ(ERROR_ST_CREATE_CYCLE_THREAD, srs_error_code(err));
+    srs_freep(err);
+    EXPECT_EQ(0, (int)hub->forwarders_.size());
+
+    HELPER_EXPECT_SUCCESS(hub->change_forwarders(urls));
+    EXPECT_EQ(1, (int)hub->forwarders_.size());
+
+    hub->on_unpublish();
+}
+
 // The destination server is down: the forwarder logs the connect error, shows retrying in the stream API, and waits
 // 3s before it connects again. An unpublish during that wait stops the forwarder at once, not after the wait, with no
 // second connect, and removes it from the stream API.

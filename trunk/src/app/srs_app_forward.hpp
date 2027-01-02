@@ -39,6 +39,7 @@ public:
 
 public:
     virtual srs_error_t initialize(ISrsRequest *r, std::string ep) = 0;
+    virtual std::string destination_url() = 0;
     virtual void set_queue_size(srs_utime_t queue_size) = 0;
     virtual srs_error_t on_publish() = 0;
     virtual void on_unpublish() = 0;

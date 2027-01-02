@@ -176,6 +176,61 @@ string srs_strings_trim_start(string str, string trim_chars)
     return ret;
 }
 
+// @see https://www.rfc-editor.org/rfc/rfc3629#section-4
+static int srs_utf8_char_size(const string &str, size_t pos)
+{
+    uint8_t first = str.at(pos);
+    if (first < 0x80) {
+        return 1;
+    }
+
+    int size = 0;
+    if (first >= 0xC2 && first <= 0xDF) {
+        size = 2;
+    } else if (first >= 0xE0 && first <= 0xEF) {
+        size = 3;
+    } else if (first >= 0xF0 && first <= 0xF4) {
+        size = 4;
+    }
+    if (size == 0 || pos + size > str.length()) {
+        return 0;
+    }
+
+    for (int i = 1; i < size; i++) {
+        if (((uint8_t)str.at(pos + i) & 0xC0) != 0x80) {
+            return 0;
+        }
+    }
+
+    uint8_t second = str.at(pos + 1);
+    if ((first == 0xE0 && second < 0xA0) || (first == 0xED && second > 0x9F) ||
+        (first == 0xF0 && second < 0x90) || (first == 0xF4 && second > 0x8F)) {
+        return 0;
+    }
+
+    return size;
+}
+
+string srs_strings_to_utf8(string str)
+{
+    string ret;
+
+    size_t pos = 0;
+    while (pos < str.length()) {
+        int size = srs_utf8_char_size(str, pos);
+        if (size == 0) {
+            ret += '?';
+            pos++;
+            continue;
+        }
+
+        ret += str.substr(pos, size);
+        pos += size;
+    }
+
+    return ret;
+}
+
 string srs_strings_remove(string str, string remove_chars)
 {
     std::string ret = str;

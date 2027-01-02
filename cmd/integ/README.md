@@ -393,8 +393,8 @@ Windows, has an entry until the build has it.
 
 ### Ports
 
-The suite owns ports 14000–14999: the main process allocates from 14000–14799
-and the timer process from 14800–14999. `SRS_INTEG_PORTS` moves or widens the
+The suite owns ports 14000–14999: the main process allocates from 14000–14699
+and the timer process from 14700–14999. `SRS_INTEG_PORTS` moves or widens the
 range. A server gets a port only for each listener it turns on, and one for
 its hook mock when it has one, never an SRS default port, and a port is never
 handed out twice in a run. When the range runs out, the run fails with "port
@@ -445,7 +445,7 @@ checks are in the test files under `cases/`.
 | Convert | Common, RtcToRtmp, GbSegments, TsMount, Mp3Mount, AacMount, Fmp4, Reports | The conversion matrix (see Conversion matrix), a republish to a WHEP player that stays, and WebRTC Sender Reports |
 | Hooks | Common, TsMount, Mp3Mount, AacMount, Down, Several, SlowPlay, SlowSrtPublish, HlsSession | Every HTTP hook's payload, the client's type in the publish and play hooks, refusals, a hook that is down, several hook URLs, an `on_play` or an SRT `on_publish` slower than the source cleanup, HLS sessions |
 | Security | DenyPublish, DenyPlay, AllowOthers, NoRules, Common | Allow and deny rules for each protocol, a second publisher over another protocol |
-| Forward | Destination, OneDestination, Off, Backend, Retry, Refused | Forward to destinations, by a backend, its retry, and a destination that refuses the publish |
+| Forward | Destination, OneDestination, Off, Backend, Change, ChangeAuth, ChangeProtocols, ChangeCallback, ChangeTrouble, ChangeRace, Retry, Refused | Forward to destinations, by a backend, its retry, and a destination that refuses the publish; the change of the forwards by the API: each use of it, with the callback, for SRT and WebRTC publishers, wrong lists and destinations, and lists at the same time as other lists, kicks, publishes and a quit |
 | Cluster | Origins | The origin cluster |
 | ProxyEdge | Rtmp, Flv, Cluster, Linger, Failover | The Go proxy's edge (`PROXY_EDGE=on`, see [Proxy edge](#proxy-edge)): one pull per stream over RTMP and HTTP-FLV for RTMP and HTTP-FLV viewers, the GOP cache, play before publish, publish through the edge, two origins, the linger of a pull, origin failover |
 | ProxyHooks | (main), HlsSession | The Go proxy's own HTTP hooks (`PROXY_HOOKS_ON_*`, see [Proxy hooks](#proxy-hooks)) for every protocol: the start hook and its fields, a refused client of each protocol, the end hook, the end of an HLS session |

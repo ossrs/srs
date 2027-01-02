@@ -314,6 +314,8 @@ SrsStatisticForward::SrsStatisticForward()
 {
     state_ = SrsForwardStateConnecting;
     state_at_ = 0;
+    err_ = ERROR_SUCCESS;
+    msg_ = srs_error_summary(srs_success);
 }
 
 SrsStatisticForward::~SrsStatisticForward()
@@ -332,6 +334,8 @@ srs_error_t SrsStatisticForward::dumps(SrsJsonObject *obj)
     obj->set("url", SrsJsonAny::str(url_.c_str()));
     obj->set("state", SrsJsonAny::str(srs_forward_state_string(state_).c_str()));
     obj->set("state_at", SrsJsonAny::integer(srsu2ms(state_at_)));
+    obj->set("err", SrsJsonAny::integer(err_));
+    obj->set("msg", SrsJsonAny::str(msg_.c_str()));
 
     return err;
 }
@@ -645,6 +649,23 @@ void SrsStatistic::on_forward_state(std::string id, SrsForwardState state)
 
     forward->state_ = state;
     forward->state_at_ = clk_->now();
+
+    if (state == SrsForwardStateForwarding) {
+        forward->err_ = ERROR_SUCCESS;
+        forward->msg_ = srs_error_summary(srs_success);
+    }
+}
+
+void SrsStatistic::on_forward_error(std::string id, srs_error_t err)
+{
+    SrsStatisticForward *forward = find_forward(id);
+    if (!forward) {
+        return;
+    }
+
+    forward->err_ = srs_error_code(err);
+    // The text of the destination may be in any encoding.
+    forward->msg_ = srs_strings_to_utf8(srs_error_summary(err));
 }
 
 void SrsStatistic::on_forward_stop(std::string id)

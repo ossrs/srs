@@ -184,6 +184,7 @@ public:
     MockForwarderForOriginHub();
     virtual ~MockForwarderForOriginHub();
     virtual srs_error_t initialize(ISrsRequest *r, std::string ep);
+    virtual std::string destination_url();
     virtual void set_queue_size(srs_utime_t queue_size);
     virtual srs_error_t on_publish();
     virtual void on_unpublish();
@@ -271,6 +272,7 @@ public:
     virtual SrsStatisticForward *find_forward(std::string forward_id);
     virtual void on_forward_start(std::string id, ISrsRequest *req, std::string url);
     virtual void on_forward_state(std::string id, SrsForwardState state);
+    virtual void on_forward_error(std::string id, srs_error_t err);
     virtual void on_forward_stop(std::string id);
     virtual srs_error_t dumps_metrics(int64_t &send_bytes, int64_t &recv_bytes, int64_t &nstreams, int64_t &nclients, int64_t &total_nclients, int64_t &nerrs);
 };

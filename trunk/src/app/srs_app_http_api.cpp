@@ -936,23 +936,28 @@ srs_error_t SrsGoApiClients::serve_http(ISrsHttpResponseWriter *w, ISrsHttpMessa
 SrsGoApiForwards::SrsGoApiForwards()
 {
     stat_ = _srs_stat;
+    origin_hubs_ = _srs_origin_hubs;
 }
 
 SrsGoApiForwards::~SrsGoApiForwards()
 {
     stat_ = NULL;
+    origin_hubs_ = NULL;
 }
 
 srs_error_t SrsGoApiForwards::serve_http(ISrsHttpResponseWriter *w, ISrsHttpMessage *r)
 {
     srs_error_t err = srs_success;
 
-    // Read-only: a forward is removed by kicking its publisher, see the forward doc.
+    string forward_id = r->parse_rest_id(entry_->pattern);
+
+    if (r->is_http_post() && forward_id.empty()) {
+        return srs_api_response_code(w, r, change_forwards(r));
+    }
+
     if (!r->is_http_get()) {
         return srs_go_http_error(w, SRS_CONSTS_HTTP_MethodNotAllowed);
     }
-
-    string forward_id = r->parse_rest_id(entry_->pattern);
 
     SrsStatisticForward *forward = NULL;
     if (!forward_id.empty() && (forward = stat_->find_forward(forward_id)) == NULL) {
@@ -993,6 +998,65 @@ srs_error_t SrsGoApiForwards::serve_http(ISrsHttpResponseWriter *w, ISrsHttpMess
     }
 
     return srs_api_response(w, r, obj->dumps());
+}
+
+srs_error_t SrsGoApiForwards::change_forwards(ISrsHttpMessage *r)
+{
+    srs_error_t err = srs_success;
+
+    string body;
+    if ((err = r->body_read_all(body)) != srs_success) {
+        return srs_error_wrap(err, "read body");
+    }
+
+    SrsUniquePtr<SrsJsonAny> json(SrsJsonAny::loads(body));
+    SrsJsonAny *prop = NULL;
+    if (!json.get() || !json->is_object() || (prop = json->to_object()->ensure_property_array("urls")) == NULL) {
+        return srs_error_new(ERROR_HTTP_JSON_REQUIRED, "no urls in body %s", body.c_str());
+    }
+
+    vector<string> urls;
+    SrsJsonArray *arr = prop->to_array();
+    for (int i = 0; i < arr->count(); i++) {
+        SrsJsonAny *item = arr->at(i);
+        if (!item->is_string()) {
+            return srs_error_new(ERROR_HTTP_JSON_REQUIRED, "url %d is not a string in body %s", i, body.c_str());
+        }
+
+        string url = item->to_str();
+        SrsRequest to;
+        srs_net_url_parse_rtmp_url(url, to.tcUrl_, to.stream_);
+        srs_net_url_parse_tcurl(to.tcUrl_, to.schema_, to.host_, to.vhost_, to.app_, to.stream_, to.port_, to.param_);
+
+        bool has_stream = (!to.stream_.empty() && to.stream_ != "/") || !to.param_.empty();
+        if (to.schema_ != "rtmp" || to.host_.empty() || !has_stream) {
+            return srs_error_new(ERROR_NOT_SUPPORTED, "not an rtmp stream url %d %s", i, url.c_str());
+        }
+
+        urls.push_back(url);
+    }
+
+    string stream_id = r->query_get("stream");
+    SrsStatisticStream *stream = stat_->find_stream(stream_id);
+    if (!stream || !stream->active_) {
+        return srs_error_new(ERROR_RTMP_STREAM_NOT_FOUND, "no live stream %s", stream_id.c_str());
+    }
+
+    SrsRequest req;
+    req.vhost_ = stream->vhost_->vhost_;
+    req.app_ = stream->app_;
+    req.stream_ = stream->stream_;
+
+    SrsSharedPtr<ISrsOriginHub> hub = origin_hubs_->fetch(&req);
+    if (!hub.get()) {
+        return srs_error_new(ERROR_RTMP_STREAM_NOT_FOUND, "no origin hub of %s", req.get_stream_url().c_str());
+    }
+
+    if ((err = hub->change_forwarders(urls)) != srs_success) {
+        return srs_error_wrap(err, "change forwards of %s", req.get_stream_url().c_str());
+    }
+
+    return err;
 }
 
 SrsGoApiRaw::SrsGoApiRaw(ISrsSignalHandler *handler)

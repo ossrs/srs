@@ -206,6 +206,7 @@ func TestApi_Stats(t *testing.T) {
 			c.CheckEqual(f["app"], "live", "forward app")
 			c.CheckEqual(f["name"], stream, "forward name")
 			nearNow(c, num(c, f, "state_at"), 2*time.Second, "forward state_at")
+			checkForwardError(c, f, 0, "Success")
 			u, _ := f["url"].(string)
 			got = append(got, u)
 			id, _ := f["id"].(string)

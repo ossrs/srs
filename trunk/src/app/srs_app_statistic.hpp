@@ -161,6 +161,8 @@ public:
     std::string url_;
     SrsForwardState state_;
     srs_utime_t state_at_;
+    int err_;
+    std::string msg_;
 
 public:
     SrsStatisticForward();
@@ -190,6 +192,8 @@ public:
     virtual srs_error_t on_audio_frames(ISrsRequest *req, int nb_frames) = 0;
     virtual void on_forward_start(std::string id, ISrsRequest *req, std::string url) = 0;
     virtual void on_forward_state(std::string id, SrsForwardState state) = 0;
+    // The caller still owns the err.
+    virtual void on_forward_error(std::string id, srs_error_t err) = 0;
     virtual void on_forward_stop(std::string id) = 0;
 
 public:
@@ -286,6 +290,7 @@ public:
 public:
     virtual void on_forward_start(std::string id, ISrsRequest *req, std::string url);
     virtual void on_forward_state(std::string id, SrsForwardState state);
+    virtual void on_forward_error(std::string id, srs_error_t err);
     virtual void on_forward_stop(std::string id);
 
 // clang-format off

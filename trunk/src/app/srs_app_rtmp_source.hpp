@@ -354,6 +354,9 @@ public:
     virtual srs_error_t on_hls_request_sh() = 0;
     virtual srs_error_t on_dash_request_sh() = 0;
     virtual srs_error_t on_forwarder_start(SrsForwarder *forwarder) = 0;
+
+public:
+    virtual srs_error_t change_forwarders(const std::vector<std::string> &urls) = 0;
 };
 
 // The features that run on an origin, such as DVR, HLS, forward and transcode.
@@ -385,6 +388,10 @@ SRS_DECLARE_PRIVATE: // clang-format on
     // The exec feature of nginx-rtmp.
     ISrsNgExec *ng_exec_;
     std::vector<ISrsForwarder *> forwarders_;
+    // Stopping a forwarder switches coroutines, so a change and an unpublish must not run at the same time.
+    srs_mutex_t forwarders_lock_;
+    bool forwarders_ready_;
+    SrsContextId publisher_cid_;
 
 public:
     SrsOriginHub();
@@ -414,10 +421,15 @@ public:
     virtual srs_error_t on_hls_request_sh();
     virtual srs_error_t on_dash_request_sh();
 
+public:
+    virtual srs_error_t change_forwarders(const std::vector<std::string> &urls);
+
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     virtual srs_error_t create_forwarders();
     virtual srs_error_t create_backend_forwarders(bool &applied);
+    virtual srs_error_t apply_backend_urls(const std::vector<std::string> &urls);
+    virtual srs_error_t create_backend_forwarder(std::string url, ISrsForwarder **pforwarder);
     virtual void destroy_forwarders();
 };
 
