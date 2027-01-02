@@ -235,6 +235,7 @@ srs_error_t SrsForwarder::cycle()
 
         if ((err = do_cycle()) != srs_success) {
             srs_warn("Forwarder: Ignore error, %s", srs_error_desc(err).c_str());
+            stat_->on_forward_error(id_, err);
             srs_freep(err);
         }
         sdk_->close();

@@ -115,6 +115,15 @@ func waitForwards(c *check.C, srs *server.Server, streamID string, urls []string
 	return fwds
 }
 
+// checkForwardError checks the last error of a forward: its code, and the start
+// of its summary.
+func checkForwardError(c *check.C, f map[string]any, code int, msg string) {
+	c.Helper()
+	c.CheckEqual(int(num(c, f, "err")), code, "the err of the forward")
+	got, _ := f["msg"].(string)
+	c.Check(strings.HasPrefix(got, msg), "the msg of the forward %q, want %q", got, msg)
+}
+
 // checkNoForward checks a server got no publish of a stream: the case has
 // seen the stream play where it was published, and waits forwardNothing more.
 func checkNoForward(c *check.C, dest *server.Server, stream, why string) {

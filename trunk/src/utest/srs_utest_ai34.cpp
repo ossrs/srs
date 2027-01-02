@@ -3600,6 +3600,7 @@ VOID TEST(ForwarderStatusTest, StatesFollowConnectPublishAndRetry)
         EXPECT_EQ(1, sdk->connect_count_);
         EXPECT_EQ(1, sdk->close_count_);
         utest_forward_expect_state(&stat, id, SrsForwardStateRetrying, 1002 * SRS_UTIME_SECONDS, "cycle retry wait");
+        EXPECT_EQ(ERROR_SOCKET_CONNECT, stat.find_forward(id)->err_);
     }
 
     // The retry connects and publishes: forwarding. The coroutine quits inside forward().
@@ -3611,6 +3612,7 @@ VOID TEST(ForwarderStatusTest, StatesFollowConnectPublishAndRetry)
         HELPER_EXPECT_FAILED(forwarder->do_cycle());
         EXPECT_EQ(1, factory->clients_.back()->publish_count_);
         utest_forward_expect_state(&stat, id, SrsForwardStateForwarding, 1005 * SRS_UTIME_SECONDS, "published");
+        EXPECT_EQ(ERROR_SUCCESS, stat.find_forward(id)->err_);
     }
 
     // The destination is lost while forwarding: the cycle publishes, the receive fails, and it
@@ -3627,6 +3629,7 @@ VOID TEST(ForwarderStatusTest, StatesFollowConnectPublishAndRetry)
         EXPECT_EQ(1, sdk->recv_count_);
         EXPECT_EQ(1, sdk->close_count_);
         utest_forward_expect_state(&stat, id, SrsForwardStateRetrying, 1009 * SRS_UTIME_SECONDS, "lost while forwarding");
+        EXPECT_EQ(ERROR_SOCKET_READ, stat.find_forward(id)->err_);
     }
 
     // The destination refuses the publish and keeps the connection open: the cycle closes it before the wait.

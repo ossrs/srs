@@ -2902,6 +2902,10 @@ void MockStatisticForRtcApi::on_forward_state(std::string id, SrsForwardState st
 {
 }
 
+void MockStatisticForRtcApi::on_forward_error(std::string id, srs_error_t err)
+{
+}
+
 void MockStatisticForRtcApi::on_forward_stop(std::string id)
 {
 }
@@ -6160,6 +6164,10 @@ void MockStatisticForHooks::on_forward_state(std::string id, SrsForwardState sta
 {
 }
 
+void MockStatisticForHooks::on_forward_error(std::string id, srs_error_t err)
+{
+}
+
 void MockStatisticForHooks::on_forward_stop(std::string id)
 {
 }
@@ -6784,9 +6792,9 @@ VOID TEST(StatisticForwardTest, DumpsExactFields)
     ASSERT_TRUE(arr->at(0)->is_object());
     SrsJsonObject *obj = arr->at(0)->to_object();
 
-    const char *keys[] = {"id", "stream", "vhost", "app", "name", "url", "state", "state_at"};
-    ASSERT_EQ(8, obj->count());
-    for (int i = 0; i < 8; i++) {
+    const char *keys[] = {"id", "stream", "vhost", "app", "name", "url", "state", "state_at", "err", "msg"};
+    ASSERT_EQ(10, obj->count());
+    for (int i = 0; i < 10; i++) {
         EXPECT_STREQ(keys[i], obj->key_at(i).c_str()) << "#" << i;
     }
 
@@ -6803,6 +6811,52 @@ VOID TEST(StatisticForwardTest, DumpsExactFields)
     EXPECT_EQ(1760000000123LL, state_at->to_integer());
 
     stat.clk_ = NULL;
+}
+
+// Dump the err and msg of a forward, as "err msg".
+static string utest_forward_dump_error(SrsStatistic *stat, string id)
+{
+    SrsUniquePtr<SrsJsonObject> obj(SrsJsonAny::object());
+    srs_error_t err = stat->find_forward(id)->dumps(obj.get());
+    srs_freep(err);
+
+    SrsJsonAny *code = obj->get_property("err");
+    SrsJsonAny *msg = obj->get_property("msg");
+    if (!code || !code->is_integer() || !msg || !msg->is_string()) {
+        return "no err or msg";
+    }
+    return srs_strconv_format_int(code->to_integer()) + " " + msg->to_str();
+}
+
+// The error of a forward is the code and summary of SRS. It stays while the forward retries, until it forwards. It is
+// only of the forward that failed.
+VOID TEST(StatisticForwardTest, ErrorStaysUntilForwarding)
+{
+    SrsStatistic stat;
+    MockSrsRequest req("__defaultVhost__", "live", "livestream");
+    stat.on_forward_start("fwd-1", &req, "rtmp://127.0.0.1:19350/live/livestream");
+    stat.on_forward_start("fwd-2", &req, "rtmp://127.0.0.1:19351/live/livestream");
+    EXPECT_STREQ("0 Success", utest_forward_dump_error(&stat, "fwd-1").c_str());
+
+    srs_error_t refused = srs_error_wrap(srs_error_new(ERROR_RTMP_PUBLISH_REFUSED, "name in use"), "check publish");
+    stat.on_forward_error("fwd-1", refused);
+    string failed = "2058 " + srs_error_summary(refused);
+    srs_freep(refused);
+    EXPECT_STREQ("2058 code=2058(PublishRefused) : check publish : name in use", failed.c_str());
+
+    stat.on_forward_state("fwd-1", SrsForwardStateRetrying);
+    EXPECT_STREQ(failed.c_str(), utest_forward_dump_error(&stat, "fwd-1").c_str());
+    stat.on_forward_state("fwd-1", SrsForwardStateConnecting);
+    EXPECT_STREQ(failed.c_str(), utest_forward_dump_error(&stat, "fwd-1").c_str());
+    EXPECT_STREQ("0 Success", utest_forward_dump_error(&stat, "fwd-2").c_str());
+
+    stat.on_forward_state("fwd-1", SrsForwardStateForwarding);
+    EXPECT_STREQ("0 Success", utest_forward_dump_error(&stat, "fwd-1").c_str());
+
+    srs_error_t unknown = srs_error_new(ERROR_SOCKET_CONNECT, "mock");
+    stat.on_forward_error("fwd-x", unknown);
+    srs_freep(unknown);
+    EXPECT_TRUE(stat.find_forward("fwd-x") == NULL);
 }
 
 // The stream filter dumps only the forwards of that stream; an unknown stream dumps none, and no

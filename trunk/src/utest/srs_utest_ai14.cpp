@@ -2404,6 +2404,10 @@ void MockStatisticForOriginHub::on_forward_state(std::string id, SrsForwardState
 {
 }
 
+void MockStatisticForOriginHub::on_forward_error(std::string id, srs_error_t err)
+{
+}
+
 void MockStatisticForOriginHub::on_forward_stop(std::string id)
 {
 }

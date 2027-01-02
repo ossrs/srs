@@ -189,7 +189,9 @@ curl http://127.0.0.1:1985/api/v1/forwards/
       "name": "livestream",
       "url": "rtmp://192.168.1.6:1935/live/livestream",
       "state": "forwarding",
-      "state_at": 1760086530123
+      "state_at": 1760086530123,
+      "err": 0,
+      "msg": "Success"
     }
   ]
 }
@@ -205,10 +207,10 @@ The fields of each forward:
 * `url`: The RTMP url the forwarder publishes to, with the stream key and query. For `destination`, it is the destination with the app, stream and query of the publisher; for `backend`, it is the url the backend returned. SRS may append a `vhost` param, for example, `?vhost=localhost` when the publisher used `rtmp://localhost/live/livestream`, or the IP of a backend url without a `vhost` param.
 * `state`: `connecting` until the publish to the destination succeeds, `forwarding` while sending, or `retrying` during the 3 seconds wait after an error.
 * `state_at`: When the forward entered this state, in Unix milliseconds.
+* `err` and `msg`: The code and summary of the last error, the same as in the log of SRS. They stay while the forward retries, and are `0` and `Success` once it is forwarding.
 
-If a forward keeps going back to `retrying`, search the log of SRS for `Forwarder: Ignore error`, which has the reason.
-For example, `PublishRefused` with the code and description of the destination, such as `NetStream.Publish.BadName` when
-the stream name is in use. SRS sees a refusal only when the destination closes the connection, or sends an `onStatus` of
+If a forward keeps going back to `retrying`, its `err` and `msg` have the reason. For example, `2058` and `PublishRefused`
+with the code and description of the destination, such as `NetStream.Publish.BadName` when the stream name is in use. SRS sees a refusal only when the destination closes the connection, or sends an `onStatus` of
 level `error` with a `NetStream.Publish.*` code.
 
 A forwarder exists only while its stream is publishing; it is removed when the stream unpublishes. To query the forwards

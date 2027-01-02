@@ -447,7 +447,9 @@ The response has the array `forwards`, and `total`, the number of forwards after
     "name": "livestream",
     "url": "rtmp://192.168.1.6:1935/live/livestream",
     "state": "forwarding",
-    "state_at": 1760086530123
+    "state_at": 1760086530123,
+    "err": 0,
+    "msg": "Success"
   }
 }
 ```
@@ -464,6 +466,8 @@ The fields of a forward:
 | url | The RTMP url the forwarder publishes to, with the stream key and query. |
 | state | `connecting`, `forwarding` or `retrying`. |
 | state_at | When the forward entered this state, in Unix milliseconds. |
+| err | The error code of the last failure, or 0 when there is none, or after the forward works again. |
+| msg | The summary of the last failure, or `Success`. |
 
 The states of a forward:
 

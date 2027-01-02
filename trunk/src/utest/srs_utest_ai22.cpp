@@ -276,6 +276,10 @@ void MockStatisticForRtspPlayStream::on_forward_state(std::string id, SrsForward
 {
 }
 
+void MockStatisticForRtspPlayStream::on_forward_error(std::string id, srs_error_t err)
+{
+}
+
 void MockStatisticForRtspPlayStream::on_forward_stop(std::string id)
 {
 }

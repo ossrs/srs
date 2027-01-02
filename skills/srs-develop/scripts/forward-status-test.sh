@@ -253,8 +253,8 @@ else
   fail "the stream does not have exactly two forwards."
 fi
 KEYS=$(echo "$FORWARDS" | jq -c '[.forwards[] | keys] | unique')
-if [[ "$KEYS" == '[["app","id","name","state","state_at","stream","url","vhost"]]' ]]; then
-  echo "PASS: each forward has exactly id, stream, vhost, app, name, url, state and state_at."
+if [[ "$KEYS" == '[["app","err","id","msg","name","state","state_at","stream","url","vhost"]]' ]]; then
+  echo "PASS: each forward has exactly id, stream, vhost, app, name, url, state, state_at, err and msg."
 else
   fail "forward fields are $KEYS."
 fi
