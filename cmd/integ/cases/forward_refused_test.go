@@ -5,10 +5,14 @@
 package cases
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"srs-integ/internal/check"
 	"srs-integ/internal/flv"
@@ -86,6 +90,36 @@ func TestTimer_Forward_Refused(t *testing.T) {
 			dest.Script(stream, refuseFirst(tc.r))
 			streamID := publishRefused(c, byDest, stream)
 			checkRefusedThenForwarded(c, byDest, dest, streamID, stream, urlOf("live/"+stream))
+		})
+	}
+
+	// The texts refuse the publish with a description that JSON can't have as
+	// is: the API still answers JSON in UTF-8, with the reason.
+	for _, tc := range []struct{ name, description, want string }{
+		{"TextWithQuotes", "\"a\\b\"\r\n in use", "\"a\\b\"\r\n in use"},
+		{"TextWithControlBytes", "in\x01 use\x1f", "in\x01 use\x1f"},
+		{"TextInUtf8", "视频 in use", "视频 in use"},
+		{"TextInGbk", "\xc1\xf7 in use", "?? in use"},
+	} {
+		check.Case(t, tc.name, check.Timer, func(c *check.C) {
+			stream := streamName(c)
+			dest.Script(stream, refusal{"error", "NetStream.Publish.BadName", tc.description}.send)
+			streamID := publishRefused(c, byDest, stream)
+			waitPublications(c, dest, stream, 1)
+
+			var r apiReply
+			c.Check(until(check.Scaled(time.Second), func() bool {
+				r = apiFetch(c, byDest, "/api/v1/forwards/?stream="+streamID)
+				return bytes.Contains(r.body, []byte("PublishRefused"))
+			}), "no refusal in %q", r.body)
+
+			c.Check(utf8.Valid(r.body), "the answer is not UTF-8: %q", r.body)
+			var v struct{ Forwards []struct{ Msg string } }
+			c.Must(json.Unmarshal(r.body, &v), fmt.Sprintf("parse %q", r.body))
+			if len(v.Forwards) != 1 {
+				c.Fatalf("%d forwards, want 1", len(v.Forwards))
+			}
+			c.Check(strings.HasSuffix(v.Forwards[0].Msg, "description="+tc.want), "msg %q, want the description %q", v.Forwards[0].Msg, tc.want)
 		})
 	}
 

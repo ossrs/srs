@@ -6859,6 +6859,67 @@ VOID TEST(StatisticForwardTest, ErrorStaysUntilForwarding)
     EXPECT_TRUE(stat.find_forward("fwd-x") == NULL);
 }
 
+// RFC 8259 needs each control character escaped.
+VOID TEST(ProtocolJsonTest, StringEscapesControlBytes)
+{
+    for (int i = 1; i < 0x20; i++) {
+        string text = string("a") + (char)i + "b";
+        SrsUniquePtr<SrsJsonAny> p(SrsJsonAny::str(text.c_str()));
+
+        string json = p->dumps();
+        for (int j = 0; j < (int)json.length(); j++) {
+            EXPECT_GE((uint8_t)json.at(j), 0x20) << "byte " << i;
+        }
+
+        SrsUniquePtr<SrsJsonAny> parsed(SrsJsonAny::loads(json));
+        ASSERT_TRUE(parsed.get() && parsed->is_string()) << "byte " << i;
+        EXPECT_STREQ(text.c_str(), parsed->to_str().c_str()) << "byte " << i;
+    }
+
+    SrsUniquePtr<SrsJsonAny> p(SrsJsonAny::str("a\x01\x1f\x7f"));
+    EXPECT_STREQ("\"a\\u0001\\u001f\x7f\"", p->dumps().c_str());
+}
+
+VOID TEST(KernelUtilityTest, StringsToUtf8)
+{
+    // Valid: ASCII, and 2, 3 and 4 bytes, with the first and last of each length.
+    const char *valid[] = {"", "a b\x01\x7f", "\xc2\x80", "\xdf\xbf", "\xe0\xa0\x80", "\xed\x9f\xbf", "\xee\x80\x80",
+                           "\xef\xbf\xbf", "\xf0\x90\x80\x80", "\xf4\x8f\xbf\xbf", "\xe8\xa7\x86\xe9\xa2\x91 in use"};
+    for (int i = 0; i < (int)(sizeof(valid) / sizeof(valid[0])); i++) {
+        EXPECT_STREQ(valid[i], srs_strings_to_utf8(valid[i]).c_str()) << "valid " << i;
+    }
+
+    // GBK, a lone tail, a cut char, overlong chars, a surrogate, and above U+10FFFF.
+    EXPECT_STREQ("????", srs_strings_to_utf8("\xc1\xf7\xb2\xa5").c_str());
+    EXPECT_STREQ("a?b", srs_strings_to_utf8("a\x80" "b").c_str());
+    EXPECT_STREQ("a??", srs_strings_to_utf8("a\xe8\xa7").c_str());
+    EXPECT_STREQ("??b", srs_strings_to_utf8("\xe8\xa7" "b").c_str());
+    EXPECT_STREQ("??", srs_strings_to_utf8("\xc0\x80").c_str());
+    EXPECT_STREQ("???", srs_strings_to_utf8("\xe0\x9f\xbf").c_str());
+    EXPECT_STREQ("???", srs_strings_to_utf8("\xed\xa0\x80").c_str());
+    EXPECT_STREQ("????", srs_strings_to_utf8("\xf0\x8f\xbf\xbf").c_str());
+    EXPECT_STREQ("????", srs_strings_to_utf8("\xf4\x90\x80\x80").c_str());
+    EXPECT_STREQ("?", srs_strings_to_utf8("\xff").c_str());
+}
+
+// The error has the text of the destination, in any encoding, and the API answers JSON, which is UTF-8.
+VOID TEST(StatisticForwardTest, ErrorOfAnyTextIsUtf8)
+{
+    SrsStatistic stat;
+    MockSrsRequest req("__defaultVhost__", "live", "livestream");
+    stat.on_forward_start("fwd-1", &req, "rtmp://127.0.0.1:19350/live/livestream");
+
+    srs_error_t gbk = srs_error_new(ERROR_RTMP_PUBLISH_REFUSED, "%s", "in use \xc1\xf7");
+    stat.on_forward_error("fwd-1", gbk);
+    srs_freep(gbk);
+    EXPECT_STREQ("2058 code=2058(PublishRefused) : in use ??", utest_forward_dump_error(&stat, "fwd-1").c_str());
+
+    srs_error_t utf8 = srs_error_new(ERROR_RTMP_PUBLISH_REFUSED, "%s", "in use \xe8\xa7\x86");
+    stat.on_forward_error("fwd-1", utf8);
+    srs_freep(utf8);
+    EXPECT_STREQ("2058 code=2058(PublishRefused) : in use \xe8\xa7\x86", utest_forward_dump_error(&stat, "fwd-1").c_str());
+}
+
 // The stream filter dumps only the forwards of that stream; an unknown stream dumps none, and no
 // filter dumps all.
 VOID TEST(StatisticForwardTest, DumpsFilterByStream)

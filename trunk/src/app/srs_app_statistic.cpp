@@ -664,7 +664,8 @@ void SrsStatistic::on_forward_error(std::string id, srs_error_t err)
     }
 
     forward->err_ = srs_error_code(err);
-    forward->msg_ = srs_error_summary(err);
+    // The text of the destination may be in any encoding.
+    forward->msg_ = srs_strings_to_utf8(srs_error_summary(err));
 }
 
 void SrsStatistic::on_forward_stop(std::string id)

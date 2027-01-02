@@ -47,6 +47,8 @@ extern std::string srs_strings_replace(std::string str, std::string old_str, std
 extern std::string srs_strings_trim_end(std::string str, std::string trim_chars);
 extern std::string srs_strings_trim_start(std::string str, std::string trim_chars);
 extern std::string srs_strings_remove(std::string str, std::string remove_chars);
+// Replace each byte that is not part of a valid UTF-8 char with a question mark.
+extern std::string srs_strings_to_utf8(std::string str);
 extern std::string srs_erase_first_substr(std::string str, std::string erase_string);
 extern std::string srs_erase_last_substr(std::string str, std::string erase_string);
 extern bool srs_strings_ends_with(std::string str, std::string flag);

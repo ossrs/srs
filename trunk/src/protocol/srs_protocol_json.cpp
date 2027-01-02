@@ -1609,7 +1609,13 @@ string json_serialize_string(const string &v)
             ss << '\\' << 't';
             break;
         default:
-            ss << *p;
+            if ((uint8_t)*p < 0x20) {
+                char escaped[7];
+                snprintf(escaped, sizeof(escaped), "\\u%04x", *p);
+                ss << escaped;
+            } else {
+                ss << *p;
+            }
         }
     }
 
