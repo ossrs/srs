@@ -184,6 +184,7 @@ public:
     MockForwarderForOriginHub();
     virtual ~MockForwarderForOriginHub();
     virtual srs_error_t initialize(ISrsRequest *r, std::string ep);
+    virtual std::string destination_url();
     virtual void set_queue_size(srs_utime_t queue_size);
     virtual srs_error_t on_publish();
     virtual void on_unpublish();

@@ -2426,6 +2426,7 @@ void MockHttpHooks::clear_calls()
 // Mock origin hub implementation
 MockOriginHub::MockOriginHub()
 {
+    change_forwarders_count_ = 0;
     initialize_count_ = 0;
     initialize_error_ = srs_success;
     on_hls_request_sh_count_ = 0;
@@ -2508,6 +2509,13 @@ srs_error_t MockOriginHub::on_forwarder_start(SrsForwarder *forwarder)
 {
     on_forwarder_start_count_++;
     return srs_error_copy(on_forwarder_start_error_);
+}
+
+srs_error_t MockOriginHub::change_forwarders(const std::vector<std::string> &urls)
+{
+    change_forwarders_count_++;
+    change_forwarders_urls_ = urls;
+    return srs_success;
 }
 
 srs_error_t MockOriginHub::on_hls_request_sh()

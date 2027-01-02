@@ -1356,6 +1356,8 @@ public:
     srs_error_t on_forwarder_start_error_;
     int on_dvr_request_sh_count_;
     srs_error_t on_dvr_request_sh_error_;
+    int change_forwarders_count_;
+    std::vector<std::string> change_forwarders_urls_;
 
 public:
     MockOriginHub();
@@ -1375,6 +1377,7 @@ public:
     virtual srs_error_t on_hls_request_sh();
     virtual srs_error_t on_dash_request_sh();
     virtual srs_error_t on_forwarder_start(SrsForwarder *forwarder);
+    virtual srs_error_t change_forwarders(const std::vector<std::string> &urls);
     void set_initialize_error(srs_error_t err);
     void set_on_hls_request_sh_error(srs_error_t err);
     void set_on_forwarder_start_error(srs_error_t err);

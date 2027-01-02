@@ -1709,6 +1709,11 @@ srs_error_t MockForwarderForOriginHub::initialize(ISrsRequest *r, std::string ep
     return srs_success;
 }
 
+std::string MockForwarderForOriginHub::destination_url()
+{
+    return "";
+}
+
 void MockForwarderForOriginHub::set_queue_size(srs_utime_t queue_size)
 {
 }

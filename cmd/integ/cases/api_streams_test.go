@@ -407,7 +407,7 @@ func apiStreamIDs(t *testing.T) {
 			"/api/v1/vhosts/":           {http.MethodPost, http.MethodPut, http.MethodDelete},
 			"/api/v1/streams/":          {http.MethodPost, http.MethodPut, http.MethodDelete},
 			"/api/v1/clients/":          {http.MethodPost, http.MethodPut},
-			"/api/v1/forwards/":         {http.MethodPost, http.MethodPut, http.MethodDelete},
+			"/api/v1/forwards/":         {http.MethodPut, http.MethodDelete},
 			"/api/v1/forwards/fwd-none": {http.MethodPost, http.MethodPut, http.MethodDelete},
 		} {
 			for _, m := range methods {

@@ -843,6 +843,9 @@ SrsOriginHub::SrsOriginHub()
     encoder_ = new SrsEncoder();
     ng_exec_ = new SrsNgExec();
 
+    forwarders_lock_ = srs_mutex_new();
+    forwarders_ready_ = false;
+
     config_ = _srs_config;
     stat_ = _srs_stat;
     hooks_ = _srs_hooks;
@@ -873,6 +876,7 @@ SrsOriginHub::~SrsOriginHub()
         }
         forwarders_.clear();
     }
+    srs_mutex_destroy(forwarders_lock_);
     srs_freep(ng_exec_);
 
     srs_freep(hls_);
@@ -1190,6 +1194,8 @@ srs_error_t SrsOriginHub::on_publish()
     if ((err = create_forwarders()) != srs_success) {
         return srs_error_wrap(err, "create forwarders");
     }
+    forwarders_ready_ = true;
+    publisher_cid_ = _srs_context->get_id();
 
     // TODO: FIXME: use initialize to set req.
     if ((err = encoder_->on_publish(req_)) != srs_success) {
@@ -1222,6 +1228,7 @@ void SrsOriginHub::on_unpublish()
     is_active_ = false;
     stream_die_at_ = clk_->now();
 
+    forwarders_ready_ = false;
     destroy_forwarders();
 
     encoder_->on_unpublish();
@@ -1384,46 +1391,165 @@ srs_error_t SrsOriginHub::create_backend_forwarders(bool &applied)
         return srs_error_wrap(err, "get forward backend failed, backend=%s", backend_url.c_str());
     }
 
-    std::vector<std::string>::iterator it;
-    for (it = urls.begin(); it != urls.end(); ++it) {
-        std::string url = *it;
-
-        SrsUniquePtr<ISrsRequest> req(new SrsRequest());
-        srs_net_url_parse_rtmp_url(url, req->tcUrl_, req->stream_);
-        srs_net_url_parse_tcurl(req->tcUrl_, req->schema_, req->host_, req->vhost_, req->app_, req->stream_, req->port_, req->param_);
-
-        // The forwarder belongs to the publishing stream, not to the app and stream of the url.
-        ISrsForwarder *forwarder = new SrsForwarder(this, req_);
-        forwarders_.push_back(forwarder);
-
-        std::stringstream forward_server;
-        forward_server << req->host_ << ":" << req->port_;
-
-        if ((err = forwarder->initialize(req.get(), forward_server.str())) != srs_success) {
-            return srs_error_wrap(err, "init backend forwarder failed, forward-to=%s", forward_server.str().c_str());
-        }
-
-        srs_utime_t queue_size = config_->get_queue_length(req_->vhost_);
-        forwarder->set_queue_size(queue_size);
-
-        if ((err = forwarder->on_publish()) != srs_success) {
-            return srs_error_wrap(err, "start backend forwarder failed, vhost=%s, app=%s, stream=%s, forward-to=%s",
-                                  req_->vhost_.c_str(), req_->app_.c_str(), req_->stream_.c_str(), forward_server.str().c_str());
-        }
+    if ((err = apply_backend_urls(urls)) != srs_success) {
+        return srs_error_wrap(err, "apply urls of backend=%s", backend_url.c_str());
     }
 
     return err;
 }
 
+srs_error_t SrsOriginHub::change_forwarders(const std::vector<std::string> &urls)
+{
+    srs_error_t err = srs_success;
+
+    SrsConfDirective *conf = config_->get_forward_backend(req_->vhost_);
+    if (!config_->get_forward_enabled(req_->vhost_) || !conf || conf->arg0().empty()) {
+        return srs_error_new(ERROR_NOT_SUPPORTED, "no forward backend, vhost=%s", req_->vhost_.c_str());
+    }
+
+    SrsLocker(&forwarders_lock_);
+
+    if (!forwarders_ready_) {
+        return srs_error_new(ERROR_RTMP_STREAM_NOT_FOUND, "stream %s is not live", req_->get_stream_url().c_str());
+    }
+
+    SrsContextRestore(_srs_context->get_id());
+    _srs_context->set_id(publisher_cid_);
+
+    if ((err = apply_backend_urls(urls)) != srs_success) {
+        return srs_error_wrap(err, "apply urls");
+    }
+
+    return err;
+}
+
+srs_error_t SrsOriginHub::apply_backend_urls(const std::vector<std::string> &urls)
+{
+    srs_error_t err = srs_success;
+
+    std::map<std::string, ISrsForwarder *> forwarders;
+    std::vector<std::string> destinations;
+    for (int i = 0; i < (int)urls.size(); i++) {
+        ISrsForwarder *forwarder = NULL;
+        if ((err = create_backend_forwarder(urls.at(i), &forwarder)) != srs_success) {
+            break;
+        }
+
+        std::string destination = forwarder->destination_url();
+        if (forwarders.find(destination) != forwarders.end()) {
+            srs_freep(forwarder);
+            continue;
+        }
+        forwarders[destination] = forwarder;
+        destinations.push_back(destination);
+    }
+
+    std::map<std::string, ISrsForwarder *>::iterator it;
+    if (err != srs_success) {
+        for (it = forwarders.begin(); it != forwarders.end(); ++it) {
+            srs_freep(it->second);
+        }
+        return srs_error_wrap(err, "create forwarders");
+    }
+
+    std::vector<ISrsForwarder *> kept, removed;
+    for (int i = 0; i < (int)forwarders_.size(); i++) {
+        ISrsForwarder *forwarder = forwarders_.at(i);
+        if ((it = forwarders.find(forwarder->destination_url())) == forwarders.end()) {
+            removed.push_back(forwarder);
+            continue;
+        }
+
+        kept.push_back(forwarder);
+        srs_freep(it->second);
+        forwarders.erase(it);
+    }
+    forwarders_.swap(kept);
+
+    // The destination refuses a stream name in use, so stop the old forwarders before starting the new ones.
+    for (int i = 0; i < (int)removed.size(); i++) {
+        ISrsForwarder *forwarder = removed.at(i);
+        forwarder->on_unpublish();
+        srs_freep(forwarder);
+    }
+
+    // Stopping a forwarder switches coroutines, so the publisher may have left.
+    if (!removed.empty() && !forwarders_ready_) {
+        err = srs_error_new(ERROR_RTMP_STREAM_NOT_FOUND, "stream is unpublished");
+    }
+
+    int nn_started = 0;
+    for (int i = 0; i < (int)destinations.size(); i++) {
+        if ((it = forwarders.find(destinations.at(i))) == forwarders.end()) {
+            continue;
+        }
+
+        ISrsForwarder *forwarder = it->second;
+        if (err == srs_success && (err = forwarder->on_publish()) == srs_success) {
+            forwarders_.push_back(forwarder);
+            nn_started++;
+            continue;
+        }
+
+        forwarder->on_unpublish();
+        srs_freep(forwarder);
+    }
+
+    srs_trace("forward %s by backend urls, started=%d, stopped=%d, total=%d", req_->get_stream_url().c_str(),
+              nn_started, (int)removed.size(), (int)forwarders_.size());
+
+    if (err != srs_success) {
+        return srs_error_wrap(err, "start backend forwarder failed, vhost=%s, app=%s, stream=%s",
+                              req_->vhost_.c_str(), req_->app_.c_str(), req_->stream_.c_str());
+    }
+
+    return err;
+}
+
+srs_error_t SrsOriginHub::create_backend_forwarder(std::string url, ISrsForwarder **pforwarder)
+{
+    srs_error_t err = srs_success;
+
+    SrsUniquePtr<ISrsRequest> req(new SrsRequest());
+    srs_net_url_parse_rtmp_url(url, req->tcUrl_, req->stream_);
+    srs_net_url_parse_tcurl(req->tcUrl_, req->schema_, req->host_, req->vhost_, req->app_, req->stream_, req->port_, req->param_);
+
+    // The url of a running forward shows an IPv6 host without the brackets.
+    std::string host = req->host_;
+    if (host.find(":") != std::string::npos && host.at(0) != '[') {
+        host = "[" + host + "]";
+    }
+
+    std::stringstream forward_server;
+    forward_server << host << ":" << req->port_;
+
+    // The forwarder belongs to the publishing stream, not to the app and stream of the url.
+    ISrsForwarder *forwarder = new SrsForwarder(this, req_);
+    if ((err = forwarder->initialize(req.get(), forward_server.str())) != srs_success) {
+        srs_freep(forwarder);
+        return srs_error_wrap(err, "init backend forwarder failed, forward-to=%s", forward_server.str().c_str());
+    }
+
+    srs_utime_t queue_size = config_->get_queue_length(req_->vhost_);
+    forwarder->set_queue_size(queue_size);
+
+    *pforwarder = forwarder;
+    return err;
+}
+
 void SrsOriginHub::destroy_forwarders()
 {
+    SrsLocker(&forwarders_lock_);
+
+    std::vector<ISrsForwarder *> forwarders;
+    forwarders_.swap(forwarders);
+
     std::vector<ISrsForwarder *>::iterator it;
-    for (it = forwarders_.begin(); it != forwarders_.end(); ++it) {
+    for (it = forwarders.begin(); it != forwarders.end(); ++it) {
         ISrsForwarder *forwarder = *it;
         forwarder->on_unpublish();
         srs_freep(forwarder);
     }
-    forwarders_.clear();
 }
 
 SrsMetaCache::SrsMetaCache()

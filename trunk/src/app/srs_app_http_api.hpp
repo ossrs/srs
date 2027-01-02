@@ -21,6 +21,7 @@ class ISrsHttpResponseWriter;
 class SrsHttpConn;
 class ISrsSignalHandler;
 class ISrsStatistic;
+class ISrsOriginHubManager;
 class ISrsReloadStatus;
 class ISrsAppConfig;
 class ISrsCoWorkers;
@@ -258,6 +259,7 @@ class SrsGoApiForwards : public ISrsHttpHandler
 // clang-format off
 SRS_DECLARE_PRIVATE: // clang-format on
     ISrsStatistic *stat_;
+    ISrsOriginHubManager *origin_hubs_;
 
 public:
     SrsGoApiForwards();
@@ -265,6 +267,10 @@ public:
 
 public:
     virtual srs_error_t serve_http(ISrsHttpResponseWriter *w, ISrsHttpMessage *r);
+
+// clang-format off
+SRS_DECLARE_PRIVATE: // clang-format on
+    virtual srs_error_t change_forwards(ISrsHttpMessage *r);
 };
 
 class SrsGoApiRaw : public ISrsHttpHandler, public ISrsReloadHandler

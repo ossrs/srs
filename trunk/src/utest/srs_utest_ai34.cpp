@@ -1868,6 +1868,11 @@ srs_error_t MockForwarderForFanOut::initialize(ISrsRequest *r, std::string ep)
     return srs_success;
 }
 
+std::string MockForwarderForFanOut::destination_url()
+{
+    return name_;
+}
+
 void MockForwarderForFanOut::set_queue_size(srs_utime_t queue_size)
 {
 }
@@ -2421,6 +2426,400 @@ VOID TEST(OriginHubForwardTest, UnpublishFreesForwardersAndRepublishCreatesThem)
     }
 }
 
+// The real hub of a live stream with a forward backend, and the urls of its forwarders.
+class UtestForwardChange
+{
+public:
+    MockAppConfigForForwardHub config_;
+    MockHttpHooksForForwardHub hooks_;
+    MockRtmpSourceForOriginHub source_;
+    MockRequest req_;
+    SrsUniquePtr<SrsOriginHub> hub_;
+
+public:
+    UtestForwardChange() : req_("__defaultVhost__", "live", "livestream"), hub_(utest_forward_hub(&source_, &req_, &config_, &hooks_))
+    {
+        config_.set_forward_backend("http://127.0.0.1:8085/api/v1/forward");
+    }
+    ~UtestForwardChange()
+    {
+        hub_->on_unpublish();
+    }
+
+public:
+    // The list of the names in s, such as "a b", each a stream of the same destination server.
+    static std::vector<std::string> urls(std::string s)
+    {
+        std::vector<std::string> r;
+        std::stringstream ss(s);
+        for (std::string name; ss >> name;) {
+            r.push_back("rtmp://127.0.0.1:19350/live/" + name);
+        }
+        return r;
+    }
+    // The stream names the forwarders publish, in order, and whether each is started.
+    std::string forwards()
+    {
+        std::string r;
+        for (int i = 0; i < (int)hub_->forwarders_.size(); i++) {
+            SrsForwarder *forwarder = utest_forward_at(hub_.get(), i);
+            r += i ? " " : "";
+            r += !forwarder ? "mock" : forwarder->req_->stream_ + (utest_forward_started(forwarder) ? "" : ":idle");
+        }
+        return r;
+    }
+    int change(std::string s)
+    {
+        srs_error_t err = hub_->change_forwarders(urls(s));
+        int code = srs_error_code(err);
+        srs_freep(err);
+        return code;
+    }
+};
+
+// Each list is the full list: a new url starts, a missing one stops, and one still there is not touched.
+VOID TEST(OriginHubForwardTest, ChangeAppliesFullList)
+{
+    srs_error_t err;
+
+    UtestForwardChange u;
+    u.hooks_.urls_ = u.urls("a b");
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    EXPECT_STREQ("a b", u.forwards().c_str());
+    ISrsForwarder *b = u.hub_->forwarders_.at(1);
+
+    EXPECT_EQ(ERROR_SUCCESS, u.change("b c"));
+    EXPECT_STREQ("b c", u.forwards().c_str());
+    EXPECT_TRUE(b == u.hub_->forwarders_.at(0));
+
+    // The same list again, in another order, changes nothing.
+    std::vector<ISrsForwarder *> before = u.hub_->forwarders_;
+    EXPECT_EQ(ERROR_SUCCESS, u.change("b c"));
+    EXPECT_EQ(ERROR_SUCCESS, u.change("c b"));
+    EXPECT_TRUE(before == u.hub_->forwarders_);
+
+    EXPECT_EQ(ERROR_SUCCESS, u.change(""));
+    EXPECT_STREQ("", u.forwards().c_str());
+
+    EXPECT_EQ(ERROR_SUCCESS, u.change("a"));
+    EXPECT_STREQ("a", u.forwards().c_str());
+
+    // Only the publish asks the backend.
+    EXPECT_EQ(1, u.hooks_.count_);
+}
+
+// The forwards API shows each url with the port and vhost, so a list made from it must keep the same forwarders.
+VOID TEST(OriginHubForwardTest, ChangeWithShownUrlsKeepsForwards)
+{
+    srs_error_t err;
+
+    std::vector<std::string> urls;
+    urls.push_back("rtmp://127.0.0.1/live/a");
+    urls.push_back("rtmp://localhost/live/b?key=1");
+    urls.push_back("rtmp://127.0.0.1/live-bvc/?streamname=c&key=2");
+    urls.push_back("rtmp://127.0.0.1/live?vhost=v.com/d");
+    urls.push_back("rtmp://127.0.0.1/live/e?vhost=__defaultVhost__");
+    urls.push_back("rtmp://[::1]:19350/live/f");
+    urls.push_back("rtmp://[2001:db8::1]/live/g?key=3");
+
+    UtestForwardChange u;
+    u.hooks_.urls_ = urls;
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    std::vector<ISrsForwarder *> before = u.hub_->forwarders_;
+    ASSERT_EQ((int)urls.size(), (int)before.size());
+
+    std::vector<std::string> shown;
+    for (int i = 0; i < (int)urls.size(); i++) {
+        shown.push_back(utest_forward_at(u.hub_.get(), i)->destination_url());
+        EXPECT_STRNE(urls.at(i).c_str(), shown.at(i).c_str());
+    }
+    HELPER_EXPECT_SUCCESS(u.hub_->change_forwarders(shown));
+    EXPECT_TRUE(before == u.hub_->forwarders_);
+
+    // Both spellings of a url are one forward.
+    shown.insert(shown.end(), urls.begin(), urls.end());
+    HELPER_EXPECT_SUCCESS(u.hub_->change_forwarders(shown));
+    EXPECT_TRUE(before == u.hub_->forwarders_);
+}
+
+// The vhost changes from destinations to a backend by a config reload while the stream is live: the list of a change
+// replaces the forwards of the destinations too.
+VOID TEST(OriginHubForwardTest, ChangeReplacesDestinationsAfterReload)
+{
+    srs_error_t err;
+
+    UtestForwardChange u;
+    u.config_.set_forward_backend("");
+    std::vector<std::string> destinations;
+    destinations.push_back("127.0.0.1:19351");
+    u.config_.set_forward_destinations(destinations);
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    EXPECT_STREQ("livestream", u.forwards().c_str());
+
+    u.config_.set_forward_backend("http://127.0.0.1:8085/api/v1/forward");
+    EXPECT_EQ(ERROR_SUCCESS, u.change("a"));
+    EXPECT_STREQ("a", u.forwards().c_str());
+}
+
+// A forwarder of a change logs the id of the publisher as its source, not the id of the API request.
+VOID TEST(OriginHubForwardTest, ChangeKeepsPublisherAsSource)
+{
+    srs_error_t err;
+
+    SrsContextRestore(_srs_context->get_id());
+    SrsContextId publisher, api;
+    publisher.set_value("publisher");
+    api.set_value("api");
+
+    UtestForwardChange u;
+    _srs_context->set_id(publisher);
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+
+    _srs_context->set_id(api);
+    EXPECT_EQ(ERROR_SUCCESS, u.change("a"));
+    ASSERT_EQ(1, (int)u.hub_->forwarders_.size());
+    EXPECT_STREQ("publisher", utest_forward_at(u.hub_.get(), 0)->source_cid_.c_str());
+    EXPECT_STREQ("api", _srs_context->get_id().c_str());
+}
+
+// The same list gives the same forwards by the callback and by a change, also when it repeats a url.
+VOID TEST(OriginHubForwardTest, CallbackAndChangeGiveSameForwards)
+{
+    srs_error_t err;
+
+    std::vector<std::string> urls = UtestForwardChange::urls("a a b");
+    urls.push_back("rtmp://127.0.0.1:19350/live-bvc/?streamname=live_1&key=abc");
+
+    UtestForwardChange by_callback;
+    by_callback.hooks_.urls_ = urls;
+    HELPER_EXPECT_SUCCESS(by_callback.hub_->on_publish());
+
+    UtestForwardChange by_change;
+    HELPER_EXPECT_SUCCESS(by_change.hub_->on_publish());
+    HELPER_EXPECT_SUCCESS(by_change.hub_->change_forwarders(urls));
+
+    ASSERT_EQ(3, (int)by_callback.hub_->forwarders_.size());
+    ASSERT_EQ(3, (int)by_change.hub_->forwarders_.size());
+    for (int i = 0; i < 3; i++) {
+        EXPECT_STREQ(utest_forward_at(by_callback.hub_.get(), i)->destination_url().c_str(),
+                     utest_forward_at(by_change.hub_.get(), i)->destination_url().c_str());
+    }
+}
+
+// The list of a change lives as long as the publish: a republish gets the list of the callback.
+VOID TEST(OriginHubForwardTest, RepublishUsesCallbackNotLastChange)
+{
+    srs_error_t err;
+
+    UtestForwardChange u;
+    u.hooks_.urls_ = u.urls("a");
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    EXPECT_EQ(ERROR_SUCCESS, u.change("b"));
+    EXPECT_STREQ("b", u.forwards().c_str());
+
+    u.hub_->on_unpublish();
+    EXPECT_STREQ("", u.forwards().c_str());
+
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    EXPECT_STREQ("a", u.forwards().c_str());
+    EXPECT_EQ(2, u.hooks_.count_);
+}
+
+// A change needs a live stream, and a backend that gives the list again on a republish.
+VOID TEST(OriginHubForwardTest, ChangeNeedsPublisherAndBackend)
+{
+    srs_error_t err;
+
+    UtestForwardChange u;
+    EXPECT_EQ(ERROR_RTMP_STREAM_NOT_FOUND, u.change("a"));
+
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    u.hub_->on_unpublish();
+    EXPECT_EQ(ERROR_RTMP_STREAM_NOT_FOUND, u.change("a"));
+    EXPECT_STREQ("", u.forwards().c_str());
+
+    UtestForwardChange no_backend;
+    no_backend.config_.set_forward_backend("");
+    HELPER_EXPECT_SUCCESS(no_backend.hub_->on_publish());
+    EXPECT_EQ(ERROR_NOT_SUPPORTED, no_backend.change("a"));
+
+    UtestForwardChange off;
+    off.config_.forward_enabled_ = false;
+    HELPER_EXPECT_SUCCESS(off.hub_->on_publish());
+    EXPECT_EQ(ERROR_NOT_SUPPORTED, off.change("a"));
+}
+
+// A backend that changes the forwards of the stream while SRS waits for its answer.
+class MockHttpHooksChangeInCallback : public MockHttpHooksForForwardHub
+{
+public:
+    UtestForwardChange *u_;
+    int code_;
+
+public:
+    virtual srs_error_t on_forward_backend(std::string url, ISrsRequest *req, std::vector<std::string> &rtmp_urls)
+    {
+        code_ = u_->change("x");
+        return MockHttpHooksForForwardHub::on_forward_backend(url, req, rtmp_urls);
+    }
+};
+
+// A change is refused, not blocked, while the callback runs, and the answer of the callback applies.
+VOID TEST(OriginHubForwardTest, ChangeDuringCallbackRefused)
+{
+    srs_error_t err;
+
+    UtestForwardChange u;
+    MockHttpHooksChangeInCallback hooks;
+    hooks.u_ = &u;
+    hooks.code_ = ERROR_SUCCESS;
+    hooks.urls_ = u.urls("a");
+    u.hub_->hooks_ = &hooks;
+
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    EXPECT_EQ(ERROR_RTMP_STREAM_NOT_FOUND, hooks.code_);
+    EXPECT_STREQ("a", u.forwards().c_str());
+
+    EXPECT_EQ(ERROR_SUCCESS, u.change("x"));
+    EXPECT_STREQ("x", u.forwards().c_str());
+    u.hub_->hooks_ = &u.hooks_;
+}
+
+// A forwarder that takes a while to stop, and keeps how many forwarders the hub had then.
+class MockForwarderSlowStop : public MockForwarderForFanOut
+{
+public:
+    SrsOriginHub *hub_;
+    int *nn_forwarders_;
+
+public:
+    MockForwarderSlowStop(SrsOriginHub *hub, int *nn_forwarders, std::vector<std::string> *log) : MockForwarderForFanOut("slow", log)
+    {
+        hub_ = hub;
+        nn_forwarders_ = nn_forwarders;
+    }
+    virtual void on_unpublish()
+    {
+        *nn_forwarders_ = (int)hub_->forwarders_.size();
+        srs_usleep(20 * SRS_UTIME_MILLISECONDS);
+        MockForwarderForFanOut::on_unpublish();
+    }
+};
+
+class UtestForwardChangeCoroutine : public ISrsCoroutineHandler
+{
+public:
+    UtestForwardChange *u_;
+    std::string urls_;
+    int code_;
+    bool done_;
+    SrsUniquePtr<SrsSTCoroutine> trd_;
+
+public:
+    UtestForwardChangeCoroutine(UtestForwardChange *u, std::string urls) : trd_(new SrsSTCoroutine("change", this))
+    {
+        u_ = u;
+        urls_ = urls;
+        code_ = -1;
+        done_ = false;
+    }
+    virtual srs_error_t cycle()
+    {
+        code_ = u_->change(urls_);
+        done_ = true;
+        return srs_success;
+    }
+};
+
+// Add a forwarder that is slow to stop, as if the callback gave it.
+static void utest_forward_slow_stop(UtestForwardChange *u, int *nn_forwarders, std::vector<std::string> *log)
+{
+    ISrsForwarder *slow = new MockForwarderSlowStop(u->hub_.get(), nn_forwarders, log);
+    u->hub_->forwarders_.push_back(slow);
+}
+
+// A url with a new key is another url for the same stream of the destination, which refuses the new publish while the old
+// one holds the name, so the old forwarder stops first.
+VOID TEST(OriginHubForwardTest, ChangeStopsOldBeforeStartsNew)
+{
+    srs_error_t err;
+
+    int nn_forwarders = -1;
+    std::vector<std::string> log;
+    UtestForwardChange u;
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    utest_forward_slow_stop(&u, &nn_forwarders, &log);
+
+    EXPECT_EQ(ERROR_SUCCESS, u.change("a?key=2"));
+    EXPECT_EQ(0, nn_forwarders);
+    EXPECT_STREQ("a", u.forwards().c_str());
+    ASSERT_EQ(2, (int)log.size());
+    EXPECT_STREQ("slow:freed", log.at(1).c_str());
+}
+
+// Two changes at the same time run one by one, and the last one wins.
+VOID TEST(OriginHubForwardTest, ConcurrentChangesLastWins)
+{
+    srs_error_t err;
+
+    int nn_forwarders = -1;
+    std::vector<std::string> log;
+    UtestForwardChange u;
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    utest_forward_slow_stop(&u, &nn_forwarders, &log);
+
+    UtestForwardChangeCoroutine first(&u, "b");
+    HELPER_EXPECT_SUCCESS(first.trd_->start());
+    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    EXPECT_FALSE(first.done_);
+
+    EXPECT_EQ(ERROR_SUCCESS, u.change("c d"));
+    EXPECT_TRUE(first.done_);
+    EXPECT_EQ(ERROR_SUCCESS, first.code_);
+    EXPECT_STREQ("c d", u.forwards().c_str());
+}
+
+// The publisher leaves while a change stops a forwarder: the change fails, and no forwarder is left running.
+VOID TEST(OriginHubForwardTest, UnpublishDuringChangeStopsAll)
+{
+    srs_error_t err;
+
+    int nn_forwarders = -1;
+    std::vector<std::string> log;
+    UtestForwardChange u;
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    utest_forward_slow_stop(&u, &nn_forwarders, &log);
+
+    UtestForwardChangeCoroutine change(&u, "b");
+    HELPER_EXPECT_SUCCESS(change.trd_->start());
+    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+    EXPECT_FALSE(change.done_);
+
+    u.hub_->on_unpublish();
+    srs_usleep(30 * SRS_UTIME_MILLISECONDS);
+    EXPECT_TRUE(change.done_);
+    EXPECT_EQ(ERROR_RTMP_STREAM_NOT_FOUND, change.code_);
+    EXPECT_STREQ("", u.forwards().c_str());
+    ASSERT_EQ(2, (int)log.size());
+    EXPECT_STREQ("slow:freed", log.at(1).c_str());
+}
+
+// The hub has no forwarders once an unpublish starts to stop them.
+VOID TEST(OriginHubForwardTest, UnpublishTakesForwardersBeforeStop)
+{
+    srs_error_t err;
+
+    int nn_forwarders = -1;
+    std::vector<std::string> log;
+    UtestForwardChange u;
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    utest_forward_slow_stop(&u, &nn_forwarders, &log);
+
+    u.hub_->on_unpublish();
+    EXPECT_EQ(0, nn_forwarders);
+    EXPECT_EQ(0, (int)u.hub_->forwarders_.size());
+}
+
 MockForwardBackendExchange::MockForwardBackendExchange()
 {
     create_count_ = 0;
@@ -2589,6 +2988,28 @@ VOID TEST(HttpHooksForwardBackendTest, PostsPublisherRequestFields)
         ASSERT_TRUE(prop != NULL && prop->is_string()) << fields[i][0];
         EXPECT_STREQ(fields[i][1], prop->to_str().c_str()) << fields[i][0];
     }
+}
+
+// The backend gets the id of the stream, like the other hooks, to change its forwards later.
+VOID TEST(HttpHooksForwardBackendTest, PostsStreamId)
+{
+    srs_error_t err;
+
+    SrsStatistic stat;
+    stat.server_id_ = "vid-forward";
+    MockRequest req("test.vhost", "live", "stream1");
+    stat.on_stream_publish(&req, "publisher");
+
+    UtestForwardBackendHooks h;
+    h.hooks_.stat_ = &stat;
+    std::vector<std::string> urls;
+    HELPER_EXPECT_SUCCESS(h.hooks_.on_forward_backend("http://127.0.0.1:8085/api/v1/forward", &req, urls));
+
+    SrsUniquePtr<SrsJsonAny> body(SrsJsonAny::loads(h.factory_.exchange_.body_));
+    ASSERT_TRUE(body.get() && body->is_object()) << h.factory_.exchange_.body_;
+    SrsJsonAny *prop = body->to_object()->get_property("stream_id");
+    ASSERT_TRUE(prop && prop->is_string()) << h.factory_.exchange_.body_;
+    EXPECT_STREQ(stat.find_stream_by_url(req.get_stream_url())->id_.c_str(), prop->to_str().c_str());
 }
 
 // A post that fails, or an HTTP status other than 200 or 201, fails the hook with no urls.

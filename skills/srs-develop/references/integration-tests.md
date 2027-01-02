@@ -144,7 +144,7 @@ Other tests:
   - `rtc_server.candidate` with several addresses: FFmpeg, which tries only the first, publishes over WHIP.
   - Two listen ports each for RTMP, the HTTP API, the HTTP server and WebRTC.
   - `SRS_TEST_BINARY` tests another SRS binary.
-- `forward-status-test.sh` — `forward.destination` and the read-only `/api/v1/forwards/` API.
+- `forward-status-test.sh` — `forward.destination` and the `/api/v1/forwards/` API.
   - An origin forwards to two destination SRS, and each forward is listed with its url and `forwarding`.
   - `{id}` returns one, an unknown id fails and `DELETE` is 405.
   - A stopped destination shows `retrying`, and after its restart it is `forwarding` again with the same id.

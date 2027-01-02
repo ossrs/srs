@@ -15,6 +15,7 @@ using namespace std;
 #include <srs_app_http_hooks.hpp>
 #include <srs_app_rtc_api.hpp>
 #include <srs_app_rtc_server.hpp>
+#include <srs_app_rtmp_source.hpp>
 #include <srs_app_statistic.hpp>
 #include <srs_app_utility.hpp>
 #include <srs_core_autofree.hpp>
@@ -7109,7 +7110,7 @@ VOID TEST(ApiForwardsTest, UnknownIdReturnsErrorCode)
     EXPECT_EQ(ERROR_RTMP_FORWARD_NOT_FOUND, prop->to_integer());
 }
 
-// The API is read-only: POST, PUT and DELETE return 405, and a DELETE leaves the forward running.
+// Only the list takes a POST: other methods return 405, and a DELETE leaves the forward running.
 VOID TEST(ApiForwardsTest, OtherMethodsNotAllowed)
 {
     srs_error_t err;
@@ -7119,7 +7120,7 @@ VOID TEST(ApiForwardsTest, OtherMethodsNotAllowed)
     stat.on_forward_start("fwd-a1", &a, "rtmp://127.0.0.1:19350/live/a");
 
     llhttp_method_t methods[] = {HTTP_POST, HTTP_PUT, HTTP_DELETE, HTTP_DELETE};
-    const char *urls[] = {"http://127.0.0.1/api/v1/forwards/", "http://127.0.0.1/api/v1/forwards/fwd-a1",
+    const char *urls[] = {"http://127.0.0.1/api/v1/forwards/fwd-a1", "http://127.0.0.1/api/v1/forwards/fwd-a1",
                           "http://127.0.0.1/api/v1/forwards/fwd-a1", "http://127.0.0.1/api/v1/forwards/"};
     for (int i = 0; i < 4; i++) {
         MockResponseWriter w;
@@ -7130,6 +7131,119 @@ VOID TEST(ApiForwardsTest, OtherMethodsNotAllowed)
     }
 
     EXPECT_TRUE(stat.find_forward("fwd-a1") != NULL);
+}
+
+// The forwards API on a live stream, live/a, with a mock hub that keeps the list of each change.
+class UtestForwardChangeApi
+{
+public:
+    SrsStatistic stat_;
+    SrsOriginHubManager hubs_;
+    MockOriginHub *hub_;
+    SrsGoApiForwards api_;
+    string stream_id_;
+
+public:
+    UtestForwardChangeApi()
+    {
+        MockSrsRequest a("__defaultVhost__", "live", "a");
+        stat_.on_stream_publish(&a, "publisher");
+        stream_id_ = stat_.find_stream_by_url(a.get_stream_url())->id_;
+
+        hubs_.assemble();
+        hub_ = new MockOriginHub();
+        hubs_.pool_[a.get_stream_url()] = SrsSharedPtr<ISrsOriginHub>(hub_);
+
+        api_.stat_ = &stat_;
+        api_.origin_hubs_ = &hubs_;
+        api_.entry_ = new SrsHttpMuxEntry();
+        api_.entry_->pattern = "/api/v1/forwards/";
+    }
+    ~UtestForwardChangeApi()
+    {
+        srs_freep(api_.entry_);
+    }
+
+public:
+    // POST the body for the stream, and return the code of the answer, or -1 if there is none.
+    int post(string stream_id, string body)
+    {
+        MockHttpMessageForRtcApi r;
+        srs_error_t err = r.set_url("/api/v1/forwards/?stream=" + stream_id, false);
+        srs_freep(err);
+        r.query_params_["stream"] = stream_id;
+        r.body_content_ = body;
+
+        MockResponseWriter w;
+        err = api_.serve_http(&w, &r);
+        srs_freep(err);
+
+        SrsUniquePtr<SrsJsonAny> json(utest_forward_api_body(&w));
+        SrsJsonAny *code = json.get() && json->is_object() ? json->to_object()->get_property("code") : NULL;
+        return code && code->is_integer() ? (int)code->to_integer() : -1;
+    }
+};
+
+// A POST changes the forwards of a live stream to the list, which may be empty.
+VOID TEST(ApiForwardsTest, PostChangesForwards)
+{
+    UtestForwardChangeApi u;
+
+    EXPECT_EQ(ERROR_SUCCESS, u.post(u.stream_id_, "{\"urls\":[\"rtmp://127.0.0.1/live/a\",\"rtmp://127.0.0.1/live-bvc/?streamname=b&key=c\"]}"));
+    EXPECT_EQ(1, u.hub_->change_forwarders_count_);
+    ASSERT_EQ(2, (int)u.hub_->change_forwarders_urls_.size());
+    EXPECT_STREQ("rtmp://127.0.0.1/live/a", u.hub_->change_forwarders_urls_.at(0).c_str());
+    EXPECT_STREQ("rtmp://127.0.0.1/live-bvc/?streamname=b&key=c", u.hub_->change_forwarders_urls_.at(1).c_str());
+
+    // A publish forwards these too: the vhost in the app, and no app.
+    EXPECT_EQ(ERROR_SUCCESS, u.post(u.stream_id_, "{\"urls\":[\"rtmp://127.0.0.1/live?vhost=v/a\",\"rtmp://127.0.0.1/live\"]}"));
+    EXPECT_EQ(2, u.hub_->change_forwarders_count_);
+
+    EXPECT_EQ(ERROR_SUCCESS, u.post(u.stream_id_, "{\"urls\":[]}"));
+    EXPECT_EQ(3, u.hub_->change_forwarders_count_);
+    EXPECT_EQ(0, (int)u.hub_->change_forwarders_urls_.size());
+}
+
+// A body without a list of urls is an error, never an empty list, which would stop every forward.
+VOID TEST(ApiForwardsTest, PostWithoutUrlsChangesNothing)
+{
+    UtestForwardChangeApi u;
+
+    const char *bodies[] = {"", "urls", "[]", "{}", "{\"urls\":null}", "{\"urls\":\"rtmp://127.0.0.1/live/a\"}",
+                            "{\"urls\":[1]}", "{\"urls\":[\"rtmp://127.0.0.1/live/a\",null]}"};
+    for (int i = 0; i < (int)(sizeof(bodies) / sizeof(bodies[0])); i++) {
+        EXPECT_EQ(ERROR_HTTP_JSON_REQUIRED, u.post(u.stream_id_, bodies[i])) << bodies[i];
+    }
+    EXPECT_EQ(0, u.hub_->change_forwarders_count_);
+}
+
+// One url that SRS can't forward to refuses the whole list.
+VOID TEST(ApiForwardsTest, PostWithBadUrlChangesNothing)
+{
+    UtestForwardChangeApi u;
+
+    const char *urls[] = {"", "abc", "rtmps://127.0.0.1/live/b", "http://127.0.0.1/live/b.flv", "rtmp:///live/b",
+                          "rtmp://127.0.0.1", "rtmp://127.0.0.1/"};
+    for (int i = 0; i < (int)(sizeof(urls) / sizeof(urls[0])); i++) {
+        string body = string("{\"urls\":[\"rtmp://127.0.0.1/live/a\",\"") + urls[i] + "\"]}";
+        EXPECT_EQ(ERROR_NOT_SUPPORTED, u.post(u.stream_id_, body)) << urls[i];
+    }
+    EXPECT_EQ(0, u.hub_->change_forwarders_count_);
+}
+
+// Without a live stream there is nothing to change.
+VOID TEST(ApiForwardsTest, PostNeedsLiveStream)
+{
+    UtestForwardChangeApi u;
+    string body = "{\"urls\":[\"rtmp://127.0.0.1/live/a\"]}";
+
+    EXPECT_EQ(ERROR_RTMP_STREAM_NOT_FOUND, u.post("", body));
+    EXPECT_EQ(ERROR_RTMP_STREAM_NOT_FOUND, u.post("vid-unknown", body));
+
+    MockSrsRequest a("__defaultVhost__", "live", "a");
+    u.stat_.on_stream_close(&a);
+    EXPECT_EQ(ERROR_RTMP_STREAM_NOT_FOUND, u.post(u.stream_id_, body));
+    EXPECT_EQ(0, u.hub_->change_forwarders_count_);
 }
 
 // /api/v1/ lists the forwards API.
