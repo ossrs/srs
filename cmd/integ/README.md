@@ -393,8 +393,8 @@ Windows, has an entry until the build has it.
 
 ### Ports
 
-The suite owns ports 14000–14999: the main process allocates from 14000–14799
-and the timer process from 14800–14999. `SRS_INTEG_PORTS` moves or widens the
+The suite owns ports 14000–14999: the main process allocates from 14000–14699
+and the timer process from 14700–14999. `SRS_INTEG_PORTS` moves or widens the
 range. A server gets a port only for each listener it turns on, and one for
 its hook mock when it has one, never an SRS default port, and a port is never
 handed out twice in a run. When the range runs out, the run fails with "port

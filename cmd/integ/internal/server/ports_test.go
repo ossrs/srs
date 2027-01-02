@@ -38,9 +38,9 @@ func TestRangeSplit(t *testing.T) {
 		r           PortRange
 		main, timer PortRange
 	}{
-		{PortRange{14000, 14999}, PortRange{14000, 14799}, PortRange{14800, 14999}},
-		{PortRange{20000, 21999}, PortRange{20000, 21599}, PortRange{21600, 21999}},
-		{PortRange{30000, 30009}, PortRange{30000, 30007}, PortRange{30008, 30009}},
+		{PortRange{14000, 14999}, PortRange{14000, 14699}, PortRange{14700, 14999}},
+		{PortRange{20000, 21999}, PortRange{20000, 21399}, PortRange{21400, 21999}},
+		{PortRange{30000, 30009}, PortRange{30000, 30006}, PortRange{30007, 30009}},
 	}
 	for _, c := range cases {
 		if got := c.r.Split(false); got != c.main {
