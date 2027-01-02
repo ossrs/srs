@@ -2522,6 +2522,7 @@ VOID TEST(OriginHubForwardTest, ChangeWithShownUrlsKeepsForwards)
     urls.push_back("rtmp://127.0.0.1/live/e?vhost=__defaultVhost__");
     urls.push_back("rtmp://[::1]:19350/live/f");
     urls.push_back("rtmp://[2001:db8::1]/live/g?key=3");
+    urls.push_back("rtmp://[fe80::1%eth0]:19350/live/h");
 
     UtestForwardChange u;
     u.hooks_.urls_ = urls;
@@ -2541,6 +2542,38 @@ VOID TEST(OriginHubForwardTest, ChangeWithShownUrlsKeepsForwards)
     shown.insert(shown.end(), urls.begin(), urls.end());
     HELPER_EXPECT_SUCCESS(u.hub_->change_forwarders(shown));
     EXPECT_TRUE(before == u.hub_->forwarders_);
+}
+
+// An IPv6 host without the brackets has no clear port, so its last group is a port only when the rest is an address.
+VOID TEST(OriginHubForwardTest, BackendIpv6Urls)
+{
+    srs_error_t err;
+
+    struct {
+        string url;
+        string server;
+    } cases[] = {
+        {"rtmp://[::1]/live/a", "rtmp://::1:1935/live/a"},
+        {"rtmp://[::1]:19350/live/a", "rtmp://::1:19350/live/a"},
+        {"rtmp://::1/live/a", "rtmp://::1:1935/live/a"},
+        {"rtmp://::1:19350/live/a", "rtmp://::1:19350/live/a"},
+        {"rtmp://2001:db8::5/live/a", "rtmp://2001:db8::5:1935/live/a"},
+        {"rtmp://fe80::a/live/a", "rtmp://fe80::a:1935/live/a"},
+        {"rtmp://[fe80::1%eth0]:19350/live/a", "rtmp://fe80::1%eth0:19350/live/a"},
+        {"rtmp://fe80::1%eth0:19350/live/a", "rtmp://fe80::1%eth0:19350/live/a"},
+        {"rtmp://127.0.0.1/live/a", "rtmp://127.0.0.1:1935/live/a"},
+        {"rtmp://localhost:19350/live/a", "rtmp://localhost:19350/live/a"},
+    };
+
+    for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++) {
+        UtestForwardChange u;
+        u.hooks_.urls_.push_back(cases[i].url);
+        HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+        ASSERT_EQ(1, (int)u.hub_->forwarders_.size());
+
+        string url = utest_forward_at(u.hub_.get(), 0)->destination_url();
+        EXPECT_STREQ(cases[i].server.c_str(), url.substr(0, url.find("?")).c_str()) << cases[i].url;
+    }
 }
 
 // The vhost changes from destinations to a backend by a config reload while the stream is live: the list of a change

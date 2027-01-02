@@ -1516,7 +1516,7 @@ srs_error_t SrsOriginHub::create_backend_forwarder(std::string url, ISrsForwarde
 
     // The url of a running forward shows an IPv6 host without the brackets.
     std::string host = req->host_;
-    if (host.find(":") != std::string::npos && host.at(0) != '[') {
+    if (host.find(":") != std::string::npos && srs_net_is_valid_ip(host.substr(0, host.find("%")))) {
         host = "[" + host + "]";
     }
 
