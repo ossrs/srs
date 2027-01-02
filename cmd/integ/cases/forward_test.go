@@ -271,6 +271,14 @@ func TestTimer_Forward_Destination(t *testing.T) {
 		playForwarded(c, d1, "live/"+stream)
 		playForwarded(c, d2, "live/"+stream)
 	})
+
+	// ChangeRefused sends a list to an origin that forwards by destination: only
+	// a backend can take it, so the forwards stay.
+	check.Case(t, "ChangeRefused", check.Timer, func(c *check.C) {
+		stream := streamName(c)
+		_, streamID := publishForwarded(c, srs, "live/"+stream, media.H264HighAAC, urlsOf(stream))
+		checkChangeRefused(c, srs, d1, streamID, stream)
+	})
 }
 
 // TestTimer_Forward_OneDestination checks forward to one destination: the
@@ -298,12 +306,13 @@ func TestTimer_Forward_Off(t *testing.T) {
 	t.Parallel()
 	d1, d2 := forwardDest1(t), forwardDest2(t)
 
-	check.Case(t, "OffSendsNothing", check.Normal, func(c *check.C) {
+	check.Case(t, "OffSendsNothing", check.Timer, func(c *check.C) {
 		stream := streamName(c)
 		_, _, streamID := publishRTMP(c, d2, stream, media.H264HighAAC)
 		playForwarded(c, d2, "live/"+stream)
 		checkNoForward(c, d1, stream, "forward off")
 		c.Check(len(forwardsOf(c, d2, streamID)) == 0, "forwards of a stream with forward off, want none")
+		checkChangeRefused(c, d2, d1, streamID, stream)
 	})
 }
 
@@ -591,6 +600,18 @@ func forwardChange(c *check.C, srs *server.Server, streamID string, urls ...stri
 	body, err := json.Marshal(map[string]any{"urls": urls})
 	c.Must(err, "marshal")
 	return forwardPost(c, srs, streamID, string(body))
+}
+
+// checkChangeRefused checks that an origin with no backend refuses a list, the
+// empty one too, and its forwards stay.
+func checkChangeRefused(c *check.C, srs, dest *server.Server, streamID, stream string) {
+	c.Helper()
+	before := ids(forwardsOf(c, srs, streamID))
+	for _, urls := range [][]string{{rtmpURL(dest, "live/"+stream+"-x")}, {}} {
+		c.CheckEqual(codeOf(forwardChange(c, srs, streamID, urls...)), 1100, "the code with no backend")
+	}
+	c.CheckEqual(ids(forwardsOf(c, srs, streamID)), before, "the forwards after the change")
+	checkNoForward(c, dest, stream+"-x", "a change with no backend")
 }
 
 // forwardPost posts a body to the forwards of a stream.

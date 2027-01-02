@@ -25,6 +25,7 @@
 #include <srs_utest_manual_config.hpp>
 #include <srs_utest_manual_mock.hpp>
 
+#include <set>
 #include <sstream>
 #include <string.h>
 
@@ -2818,6 +2819,133 @@ VOID TEST(OriginHubForwardTest, UnpublishTakesForwardersBeforeStop)
     u.hub_->on_unpublish();
     EXPECT_EQ(0, nn_forwarders);
     EXPECT_EQ(0, (int)u.hub_->forwarders_.size());
+}
+
+// The publisher leaves while one change runs and another waits for it: both fail, and the next publish has only the
+// callback's list.
+VOID TEST(OriginHubForwardTest, UnpublishRefusesWaitingChanges)
+{
+    srs_error_t err;
+
+    int nn_forwarders = -1;
+    std::vector<std::string> log;
+    UtestForwardChange u;
+    u.hooks_.urls_ = u.urls("a");
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+    utest_forward_slow_stop(&u, &nn_forwarders, &log);
+
+    UtestForwardChangeCoroutine running(&u, "a b"), waiting(&u, "a c");
+    HELPER_EXPECT_SUCCESS(running.trd_->start());
+    HELPER_EXPECT_SUCCESS(waiting.trd_->start());
+    srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+
+    u.hub_->on_unpublish();
+    EXPECT_STREQ("", u.forwards().c_str());
+    HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+
+    srs_usleep(30 * SRS_UTIME_MILLISECONDS);
+    EXPECT_TRUE(running.done_ && waiting.done_);
+    EXPECT_EQ(ERROR_RTMP_STREAM_NOT_FOUND, running.code_);
+    EXPECT_EQ(ERROR_RTMP_STREAM_NOT_FOUND, waiting.code_);
+    EXPECT_STREQ("a", u.forwards().c_str());
+}
+
+// A quit of the server interrupts the API connections, in any state of their changes: each change still ends, the
+// forwards are one of the lists, never a mix, and no forwarder is left after the unpublish. An interrupted change waits
+// for its turn again, so it may come last.
+VOID TEST(OriginHubForwardTest, InterruptedChangesStillApply)
+{
+    srs_error_t err;
+
+    for (int mask = 0; mask < 8; mask++) {
+        int nn_forwarders = -1;
+        std::vector<std::string> log;
+        UtestForwardChange u;
+        u.hooks_.urls_ = u.urls("a");
+        HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+        utest_forward_slow_stop(&u, &nn_forwarders, &log);
+
+        UtestForwardChangeCoroutine first(&u, "b"), second(&u, ""), third(&u, "b c");
+        UtestForwardChangeCoroutine *changes[] = {&first, &second, &third};
+        for (int i = 0; i < 3; i++) {
+            HELPER_EXPECT_SUCCESS(changes[i]->trd_->start());
+            srs_usleep(1 * SRS_UTIME_MILLISECONDS);
+        }
+        for (int i = 0; i < 3; i++) {
+            if (mask & (1 << i)) {
+                changes[i]->trd_->interrupt();
+            }
+        }
+
+        srs_usleep(60 * SRS_UTIME_MILLISECONDS);
+        for (int i = 0; i < 3; i++) {
+            EXPECT_TRUE(changes[i]->done_) << "mask=" << mask << " #" << i;
+            EXPECT_EQ(ERROR_SUCCESS, changes[i]->code_) << "mask=" << mask << " #" << i;
+        }
+        std::string forwards = u.forwards();
+        EXPECT_TRUE(forwards == "b" || forwards == "" || forwards == "b c") << "mask=" << mask << " " << forwards;
+
+        u.hub_->on_unpublish();
+        EXPECT_STREQ("", u.forwards().c_str()) << "mask=" << mask;
+    }
+}
+
+// Publishes, changes and unpublishes in a random order: after each, the started forwarders are the last list, and one
+// that was in the list before is the same forwarder.
+VOID TEST(OriginHubForwardTest, RandomStepsGiveTheLastList)
+{
+    srs_error_t err;
+
+    UtestForwardChange u;
+    bool live = false;
+    std::map<std::string, ISrsForwarder *> last;
+    unsigned int seed = 1;
+    for (int step = 0; step < 400; step++) {
+        seed = seed * 1103515245 + 12345;
+        unsigned int bits = seed >> 16;
+
+        std::string names;
+        std::set<std::string> want;
+        for (int i = 0; i < 5; i++) {
+            if (bits & (1 << i)) {
+                std::string name(1, 'a' + (i + step) % 5);
+                names += " " + name;
+                want.insert(name);
+            }
+        }
+
+        bool republish = (bits >> 5) % 4 == 0;
+        if (republish && live) {
+            u.hub_->on_unpublish();
+            live = false;
+            last.clear();
+            EXPECT_STREQ("", u.forwards().c_str()) << "step " << step;
+            EXPECT_EQ(ERROR_RTMP_STREAM_NOT_FOUND, u.change(names)) << "step " << step;
+        }
+        if (!live) {
+            u.hooks_.urls_ = u.urls(names);
+            HELPER_EXPECT_SUCCESS(u.hub_->on_publish());
+            live = true;
+        } else {
+            EXPECT_EQ(ERROR_SUCCESS, u.change(names)) << "step " << step;
+        }
+
+        std::map<std::string, ISrsForwarder *> now;
+        for (int i = 0; i < (int)u.hub_->forwarders_.size(); i++) {
+            SrsForwarder *forwarder = utest_forward_at(u.hub_.get(), i);
+            ASSERT_TRUE(forwarder && utest_forward_started(forwarder)) << "step " << step;
+
+            std::string name = forwarder->req_->stream_;
+            EXPECT_TRUE(now.find(name) == now.end()) << "step " << step << " " << name << " twice";
+            EXPECT_TRUE(want.find(name) != want.end()) << "step " << step << " " << name;
+            if (last.find(name) != last.end()) {
+                EXPECT_TRUE(last[name] == forwarder) << "step " << step << " " << name << " restarted";
+            }
+            now[name] = forwarder;
+        }
+        EXPECT_EQ(want.size(), now.size()) << "step " << step;
+        last = now;
+    }
 }
 
 MockForwardBackendExchange::MockForwardBackendExchange()

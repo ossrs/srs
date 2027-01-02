@@ -243,6 +243,8 @@ SRS makes the forwards of the stream the same as the list, without touching the 
 * It starts a forward for each new url, and stops the forward of each url that is not in the list. An empty list stops all.
 * A forward whose url is still in the list is not touched. A url with another key is another url, but the `url` that
   [Forward Status](#forward-status) shows is the same one.
+* To change only the key of a url, SRS stops the old forward, then starts the new one. If the destination still holds the
+  old one, it refuses the new one, and SRS tries again in 3s.
 * The API is idempotent: the same list again changes nothing, so if a request fails, send it again.
 
 The response has only the `code`. SRS answers once it has the list, and connects to the destinations after that, so query
